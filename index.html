@@ -93,11 +93,18 @@ td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
   <div class="card">
     <h2>Message settings</h2>
     <div class="row">
-      <label>CAN ID<input id="wId" value="386" maxlength="3" class="mono"></label>
-      <label>Format<select id="wFmt"><option value="h14">Hyundai 14-bit (WHL_SPD11)</option><option value="le16">16-bit little-endian</option><option value="be16">16-bit big-endian</option></select></label>
+      <label>CAN ID<input id="wId" value="4B1" maxlength="3" class="mono"></label>
+      <label>Format<select id="wFmt"><option value="pulse" selected>Pulse counters (1 byte per wheel)</option><option value="h14">Hyundai 14-bit speed</option><option value="le16">16-bit little-endian</option><option value="be16">16-bit big-endian</option></select></label>
+      <label>Bytes FL,FR,RL,RR<input id="wOff" value="1,2,3,4" class="mono"></label>
+    </div>
+    <div class="row" id="pulseOpts">
+      <label>Teeth FL,FR,RL,RR<input id="wTeeth" value="46,46,47,47" class="mono"></label>
+      <label>Tire circumference (m)<input id="wCirc" value="2.00" inputmode="decimal"></label>
+    </div>
+    <div class="row" id="facOpts" style="display:none">
       <label>Factor (km/h per bit)<input id="wFac" value="0.03125" inputmode="decimal"></label>
     </div>
-    <p class="note">Wheels read from bytes 1–2 FL, 3–4 FR, 5–6 RL, 7–8 RR. If 386 shows nothing, use the Find ID tab first.</p>
+    <p class="note">Default: ID 4B1, which looks like the four wheel pulse counters. Speed = pulses per second ÷ teeth × circumference. Teeth from the shop manual (46 front, 47 rear). If the km/h reads off against your speedometer at a steady speed, scale the circumference. A dead or noisy sensor shows as its counter stalling while the others keep counting.</p>
   </div>
 </section>
 
@@ -245,15 +252,33 @@ function parseFrame(l){
 // ---------- Wheels ----------
 const W=['FL','FR','RL','RR'],COL=['--fl','--fr','--rl','--rr'].map(v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim());
 let wheelRun=false,hist=[],drops=[0,0,0,0],lastSpeeds=[null,null,null,null],alarmLog=[],dropState=[false,false,false,false];
+const offsets=()=>$('wOff').value.split(/[ ,;]+/).map(x=>parseInt(x,10)-1);
+$('wFmt').onchange=()=>{const p=$('wFmt').value==='pulse';$('wOff').value=p?'1,2,3,4':'1,3,5,7';$('pulseOpts').style.display=p?'':'none';$('facOpts').style.display=p?'none':''};
 function decode(d){
-  const f=parseFloat($('wFac').value)||0.03125,fmt=$('wFmt').value,o=[0,2,4,6];
-  if(d.length<8)return null;
+  const f=parseFloat($('wFac').value)||0.03125,fmt=$('wFmt').value,o=offsets();
+  if(o.length<4||o.some(i=>isNaN(i)||i<0||i+1>=d.length+(fmt==='pulse'?1:0)))return null;
   return o.map(i=>fmt==='h14'?(d[i]|((d[i+1]&0x3f)<<8))*f:fmt==='le16'?(d[i]|(d[i+1]<<8))*f:((d[i]<<8)|d[i+1])*f);
+}
+// pulse-counter mode: unwrap 8-bit counters, speed from pulses over the last 0.5 s
+let pulse={prev:null,total:[0,0,0,0],ring:[]};
+function resetPulse(){pulse={prev:null,total:[0,0,0,0],ring:[]}}
+function decodePulse(d,t){
+  const o=offsets();if(o.length<4||o.some(i=>isNaN(i)||i<0||i>=d.length))return null;
+  const c=o.map(i=>d[i]);
+  if(pulse.prev&&t-pulse.prev.t<600){for(let i=0;i<4;i++)pulse.total[i]+=(c[i]-pulse.prev.c[i]+256)%256}
+  else pulse.ring=[];
+  pulse.prev={t,c};pulse.ring.push([t,...pulse.total]);
+  while(pulse.ring.length>2&&t-pulse.ring[0][0]>500)pulse.ring.shift();
+  const a=pulse.ring[0],dt=(t-a[0])/1000;if(dt<0.2)return {s:null,c};
+  const teeth=$('wTeeth').value.split(/[ ,;]+/).map(Number),circ=parseFloat($('wCirc').value)||2;
+  return {s:[0,1,2,3].map(i=>(pulse.total[i]-a[i+1])/dt/(teeth[i]||47)*circ*3.6),c};
 }
 function onWheelFrame(fr,id){
   if(!fr||fr.id!==id)return;
-  const s=decode(fr.d);if(!s)return;
-  const t=performance.now();hist.push([t,...s]);
+  const t=performance.now();let s;
+  if($('wFmt').value==='pulse'){const r=decodePulse(fr.d,t);if(!r)return;r.c.forEach((v,i)=>logRow('CAN',id,W[i]+'_count',fr.raw,v,'count'));s=r.s;if(!s)return}
+  else{s=decode(fr.d);if(!s)return}
+  hist.push([t,...s]);
   while(hist.length&&t-hist[0][0]>30000)hist.shift();
   lastSpeeds=s;
   W.forEach((w,i)=>logRow('CAN',id,w,fr.raw,s[i].toFixed(2),'km/h'));
@@ -273,7 +298,7 @@ $('wReset').onclick=()=>{drops=[0,0,0,0];alarmLog=[];$('alarms').textContent='No
 $('wStart').onclick=async()=>{
   const id=$('wId').value.trim().toUpperCase();
   if(!/^[0-7][0-9A-F]{2}$/.test(id)){alert('Enter a 3-digit hex CAN ID, e.g. 386');return}
-  wheelRun=true;setBusy(true,'Streaming '+id+'…');$('wStop').disabled=false;
+  resetPulse();hist=[];wheelRun=true;setBusy(true,'Streaming '+id+'…');$('wStop').disabled=false;
   let frames=0,t=performance.now();
   await enqueue(async()=>{
     await ensureMon(id);

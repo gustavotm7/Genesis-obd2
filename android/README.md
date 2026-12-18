@@ -80,6 +80,18 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 Not in Phase 0 (by plan): the wheel monitor, the foreground service, DTC decoding, CAN explorer.
 
+## Vehicle roadmap
+
+Each car gets its own `VehicleProfile`, which also sets the vehicle name in the session CSV.
+Protocols marked "to verify" are expectations, not yet tested on the car.
+
+| Car | Engine | Expected OBD protocol | Status |
+|---|---|---|---|
+| 2014 Hyundai Genesis Coupe 2.0T (BK2) | Theta II 2.0T | ISO 15765-4 CAN 11/500 (`ATSP6`) | confirmed, main car |
+| 2000 Honda S2000 (AP1) | F20C | ISO 9141-2 K-line (`ATSP3`) | planned, engine data only |
+| Honda Civic Si (FA5) | K20Z3 | ISO 15765-4 CAN (to verify) | planned |
+| BMW 330i (E46) | M54B30 | ISO 9141-2 K-line (to verify) | planned |
+
 ## What to test in the car (Phase 0)
 
 1. Install the APK. Open it once with no car: **Connect → Use demo adapter**. It should show

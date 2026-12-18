@@ -32,6 +32,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Diagnose plugin download (temporary)
+        run: |
+          for u in https://repo.maven.apache.org/maven2 https://plugins.gradle.org/m2 https://dl.google.com/dl/android/maven2; do
+            echo "DIAG $u $(curl -s -o /dev/null -w '%{http_code} %{url_effective}' -L $u/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.4.21/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.4.21.pom)"
+          done
+          chmod +x gradlew
+          ./gradlew --no-daemon help --info 2>&1 | grep -iE "compose|not found|could not|status|resource" | head -60 || true
+
       - name: Unit tests
         run: |
           chmod +x gradlew

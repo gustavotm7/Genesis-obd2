@@ -22,7 +22,7 @@ The first install asks you to allow installs from your browser or Files app.
 
 ## Building locally (optional)
 
-JDK 17+, Android SDK with platform 37.2, then from `android/`: `./gradlew testDebugUnitTest assembleDebug`.
+JDK 21, Android SDK with platform 37.2, then from `android/`: `./gradlew testDebugUnitTest assembleDebug`.
 
 Toolchain: AGP 9.5.3 (built-in Kotlin), Gradle 9.9.4, Kotlin 2.4.21, Compose BOM 2026.12.00,
 `compileSdk` 37.2, `targetSdk` 37, `minSdk` 26.

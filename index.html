@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genesis OBD Tool</title>
+<style>
+/* VOICE: garage tool, dark, high contrast, one-handed.
+   IDEA: a scan-tool screen: status strip on top, one job per tab.
+   PICTURE: the live four-wheel graph is the centre of the Wheels tab.
+   COLOUR/TYPE: near-black ground, cobalt actions, one colour per wheel; system sans, mono for bytes.
+   LAYOUT: single column, 48px buttons, tabs across the top. */
+:root{color-scheme:dark;--bg:#0b0e17;--card:#151a28;--ink:#eceef5;--mut:#9299ad;--line:#262e44;--act:#3d6bff;--ok:#3fcf86;--bad:#ff5a5f;--warn:#ffb020;--fl:#4fc3f7;--fr:#b388ff;--rl:#ff7043;--rr:#9ccc65}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--act);border:0;border-radius:10px;padding:12px 14px;min-height:48px;font-weight:600;cursor:pointer}
+button.sec{background:var(--card);border:1px solid var(--line)}
+button.danger{background:#5a1d24}
+button:disabled{opacity:.4}
+input,select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px;font-size:16px;width:100%}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--line)}
+.status{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--bad);flex:none}
+.dot.on{background:var(--ok)}
+#stat{flex:1;font-size:14px;color:var(--mut)}
+.tabs{display:flex;overflow-x:auto;gap:4px;padding:0 8px 8px}
+.tabs button{flex:none;background:transparent;border:1px solid var(--line);min-height:40px;padding:8px 14px;font-size:14px}
+.tabs button.on{background:var(--act);border-color:var(--act)}
+main{max-width:720px;margin:0 auto;padding:14px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 8px;font-size:18px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.note{font-size:14px;color:var(--mut);margin:6px 0}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.w{background:var(--bg);border-radius:10px;padding:8px;text-align:center;border:2px solid transparent}
+.w b{display:block;font-size:13px;color:var(--mut)}
+.w span{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.w small{display:block;font-size:12px;color:var(--mut)}
+.w.alarm{border-color:var(--bad)}
+.fig{position:relative;height:260px}.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+#alarms{font-size:14px}
+.al{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+#term{height:320px;overflow:auto;background:#05070c;border-radius:10px;padding:10px;white-space:pre-wrap;word-break:break-all}
+.q{display:flex;gap:6px;overflow-x:auto;margin:8px 0}.q button{flex:none;min-height:40px;padding:8px 10px;font-size:13px}
+</style>
+<div class="top">
+  <div class="status"><span class="dot" id="dot"></span><span id="stat">Not connected</span><button class="sec" id="csvBtn" style="min-height:40px;padding:8px 12px">CSV</button></div>
+  <nav class="tabs" id="tabs">
+    <button data-t="connect" class="on">Connect</button><button data-t="wheels">Wheels</button><button data-t="explore">Find ID</button><button data-t="abs">ABS module</button><button data-t="terminal">Terminal</button>
+  </nav>
+</div>
+<main>
+
+<section id="connect" class="on">
+  <div class="card">
+    <h2>Connect adapter</h2>
+    <p class="note">Disconnect Car Scanner first: the adapter takes one connection at a time. Ignition on. Open this page in Chrome (not inside another app).</p>
+    <div class="row"><button id="connBtn">Connect Veepeak (BLE)</button><button class="sec" id="discBtn" disabled>Disconnect</button></div>
+    <p class="note mono" id="connInfo"></p>
+  </div>
+  <div class="card">
+    <h2>Session log</h2>
+    <p class="note">A CSV was started when this page opened: <span class="mono" id="csvName"></span>. Everything is recorded into it. Tap <b>CSV</b> (top right) to save it before closing the page.</p>
+  </div>
+</section>
+
+<section id="wheels">
+  <div class="card">
+    <h2>Live wheel speeds</h2>
+    <div class="grid4">
+      <div class="w" id="wFL"><b>FL</b><span>–</span><small>0 drops</small></div>
+      <div class="w" id="wFR"><b>FR</b><span>–</span><small>0 drops</small></div>
+      <div class="w" id="wRL"><b>RL</b><span>–</span><small>0 drops</small></div>
+      <div class="w" id="wRR"><b>RR</b><span>–</span><small>0 drops</small></div>
+    </div>
+    <div class="fig"><canvas id="chart"></canvas></div>
+    <p class="note">km/h, last 30 s. FL <span style="color:var(--fl)">■</span> FR <span style="color:var(--fr)">■</span> RL <span style="color:var(--rl)">■</span> RR <span style="color:var(--rr)">■</span></p>
+    <div id="alarms" class="note">No alarms.</div>
+    <div class="row"><button id="wStart" disabled>Start</button><button class="sec" id="wStop" disabled>Stop</button><button class="sec" id="wReset">Reset counters</button></div>
+    <p class="note">Driving test: a passenger runs the phone. Crawl under 10 km/h, steady 20–40 km/h, a few bumps, gentle stop.</p>
+  </div>
+  <div class="card">
+    <h2>Message settings</h2>
+    <div class="row">
+      <label>CAN ID<input id="wId" value="386" maxlength="3" class="mono"></label>
+      <label>Format<select id="wFmt"><option value="h14">Hyundai 14-bit (WHL_SPD11)</option><option value="le16">16-bit little-endian</option><option value="be16">16-bit big-endian</option></select></label>
+      <label>Factor (km/h per bit)<input id="wFac" value="0.03125" inputmode="decimal"></label>
+    </div>
+    <p class="note">Wheels read from bytes 1–2 FL, 3–4 FR, 5–6 RL, 7–8 RR. If 386 shows nothing, use the Find ID tab first.</p>
+  </div>
+</section>
+
+<section id="explore">
+  <div class="card">
+    <h2>1 · Discover IDs</h2>
+    <p class="note">Listens to all traffic in short bursts and lists the message IDs on the bus.</p>
+    <button id="eDisc" disabled>Discover IDs</button>
+    <p class="note mono" id="eIds"></p>
+  </div>
+  <div class="card">
+    <h2>2 · Find what changes</h2>
+    <p class="note">Capture A with the wheel still, then capture B while spinning the rear left by hand (car on a stand) or rolling slowly. Bytes that change only in B are wheel-speed candidates.</p>
+    <div class="row"><button id="eA" disabled>Capture A (still)</button><button id="eB" disabled>Capture B (moving)</button></div>
+    <div id="eRes"></div>
+  </div>
+</section>
+
+<section id="abs">
+  <div class="card">
+    <h2>ABS / ESC module (7D1)</h2>
+    <div class="row"><button id="aRead" disabled>Read ABS codes</button><button class="danger" id="aClear" disabled>Clear ABS codes</button></div>
+    <div id="aDtc" class="note"></div>
+  </div>
+  <div class="card">
+    <h2>Data blocks (21 01 – 21 10)</h2>
+    <p class="note">Read once still (A), once with the wheel spinning (B). Changed bytes are listed.</p>
+    <div class="row"><button id="aA" disabled>Read A (still)</button><button id="aB" disabled>Read B (moving)</button></div>
+    <div id="aBlk" class="mono"></div>
+  </div>
+</section>
+
+<section id="terminal">
+  <div class="card">
+    <div id="term" class="mono"></div>
+    <div class="q" id="quick"></div>
+    <div class="row"><input id="tIn" class="mono" placeholder="Command, e.g. 0100 or ATRV" autocapitalize="characters" autocomplete="off"><button id="tSend" disabled style="flex:0 0 90px">Send</button></div>
+    <p class="note">Write, reset and security commands are blocked. ATCM/ATCF are blocked because they lock this adapter.</p>
+  </div>
+</section>
+</main>
+
+<script>
+{
+// ---------- session CSV, created at start ----------
+const p2=n=>String(n).padStart(2,'0');
+const t0=new Date();
+const CSV_NAME=`OBD_Genesis_${t0.getFullYear()}${p2(t0.getMonth()+1)}${p2(t0.getDate())}_${p2(t0.getHours())}${p2(t0.getMinutes())}${p2(t0.getSeconds())}.csv`;
+const csv=['timestamp_ms,source,id,name,raw_hex,value,unit'];
+const q=s=>{s=String(s??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+function logRow(src,id,name,raw,val,unit){csv.push([Date.now(),src,id,name,raw,val,unit].map(q).join(','))}
+document.getElementById('csvName').textContent=CSV_NAME;
+document.getElementById('csvBtn').onclick=()=>{const b=new Blob([csv.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=CSV_NAME;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+window.addEventListener('beforeunload',e=>{if(csv.length>1){e.preventDefault();e.returnValue=''}});
+
+// ---------- UI helpers ----------
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.t));if(b.dataset.t==='wheels')draw()});
+function status(t){$('stat').textContent=t}
+const term=$('term');
+function tlog(t,cls){const d=document.createElement('div');if(cls)d.style.color=cls;d.textContent=t;term.appendChild(d);while(term.childNodes.length>400)term.removeChild(term.firstChild);term.scrollTop=term.scrollHeight}
+const actionBtns=['wStart','eDisc','eA','eB','aRead','aClear','aA','aB','tSend'];
+let busy=false;
+function setBusy(b,label){busy=b;actionBtns.forEach(id=>$(id).disabled=!connected||b);$('wStop').disabled=!wheelRun;if(label)status(label);else if(connected)status('Connected · '+devName)}
+
+// ---------- BLE transport ----------
+const SERVICES=[0xfff0,0xffe0,0x18f0,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const enc=new TextEncoder(),dec=new TextDecoder();
+let dev=null,tx=null,rx=null,connected=false,devName='';
+async function connect(){
+  if(!navigator.bluetooth){alert('This browser has no Web Bluetooth. Open the page in Chrome on Android, from an https address.');return}
+  try{
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+    devName=dev.name||'adapter';status('Connecting to '+devName+'…');
+    dev.addEventListener('gattserverdisconnected',onDisc);
+    const srv=await dev.gatt.connect();
+    const svcs=await srv.getPrimaryServices();
+    for(const s of svcs){
+      const ch=await s.getCharacteristics();
+      const n=ch.find(c=>c.properties.notify||c.properties.indicate);
+      const w=ch.find(c=>c.properties.write||c.properties.writeWithoutResponse);
+      if(n&&w){rx=n;tx=w;$('connInfo').textContent='Service '+s.uuid+'\nnotify '+n.uuid+'\nwrite '+w.uuid;break}
+    }
+    if(!rx)throw new Error('No serial characteristics found on this device');
+    await rx.startNotifications();
+    rx.addEventListener('characteristicvaluechanged',e=>onData(dec.decode(e.target.value)));
+    connected=true;$('dot').classList.add('on');$('discBtn').disabled=false;$('connBtn').disabled=true;
+    logRow('SYS','','connected',devName,'','');
+    await baseInit();
+  }catch(err){status('Connect failed: '+err.message);tlog('! '+err.message,'#ff5a5f')}
+}
+function onDisc(){connected=false;wheelRun=false;$('dot').classList.remove('on');$('connBtn').disabled=false;$('discBtn').disabled=true;setBusy(false,'Disconnected');logRow('SYS','','disconnected','','','')}
+$('connBtn').onclick=connect;
+$('discBtn').onclick=()=>{wheelRun=false;if(dev&&dev.gatt.connected)dev.gatt.disconnect()};
+async function write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const c=b.slice(i,i+20);if(tx.properties.writeWithoutResponse)await tx.writeValueWithoutResponse(c);else await tx.writeValueWithResponse(c)}}
+
+// ---------- ELM session ----------
+let rxBuf='',waiter=null,stream=null,lineBuf='',queue=Promise.resolve();
+function onData(t){
+  if(stream){lineBuf+=t;const parts=lineBuf.split(/[\r\n]+/);lineBuf=parts.pop();for(const l of parts){const s=l.trim();if(s)stream(s)}}
+  rxBuf+=t;
+  const i=rxBuf.indexOf('>');
+  if(i>=0&&waiter){const r=rxBuf.slice(0,i);rxBuf=rxBuf.slice(i+1);const w=waiter;waiter=null;w(r)}
+  else if(stream&&rxBuf.length>300)rxBuf=rxBuf.slice(-50);
+}
+function waitPrompt(ms){return new Promise(res=>{waiter=res;setTimeout(()=>{if(waiter===res){waiter=null;res('TIMEOUT')}},ms)})}
+function enqueue(fn){const p=queue.then(fn);queue=p.catch(()=>{});return p}
+async function rawCmd(c,ms=4000){
+  rxBuf='';const pr=waitPrompt(ms);await write(c+'\r');const r=await pr;
+  const lines=r.split(/[\r\n]+/).map(s=>s.trim()).filter(s=>s&&s!==c&&!/^SEARCHING/i.test(s));
+  logRow('ELM','',c,lines.join(' | '),'','');return lines;
+}
+const cmd=(c,ms)=>enqueue(()=>rawCmd(c,ms));
+let mode='',filt=null;
+async function baseInit(){
+  setBusy(true,'Initialising adapter…');
+  for(const c of ['ATD','ATE0','ATL0','ATS1','ATH1','ATSP6','ATAT1']){const r=await cmd(c,c==='ATD'?3000:2000);tlog('> '+c+'   '+r.join(' '))}
+  const v=await cmd('ATI');tlog('Adapter: '+v.join(' '));
+  mode='base';filt=null;setBusy(false);
+}
+async function ensureMon(id){
+  if(id===null){if(mode!=='mon'||filt!==null){for(const c of ['ATD','ATE0','ATL0','ATS1','ATH1','ATSP6'])await rawCmd(c,3000);await rawCmd('ATCAF0');mode='mon';filt=null}}
+  else{if(mode!=='mon'){await rawCmd('ATH1');await rawCmd('ATCAF0')}if(filt!==id){await rawCmd('ATCRA'+id)}mode='mon';filt=id}
+}
+async function ensureDiag(){if(mode!=='diag'){for(const c of ['ATH0','ATCAF1','ATSH7D1','ATCRA7D9'])await rawCmd(c);mode='diag';filt='7D9'}}
+// one ATMA window inside the queue; returns when the prompt is back
+async function monitorWindow(ms,onLine){
+  rxBuf='';lineBuf='';stream=onLine;await write('ATMA\r');
+  const end=Date.now()+ms;
+  while(Date.now()<end){await sleep(50);if(rxBuf.includes('>'))break}
+  stream=null;
+  // stop with a single character and no carriage return: a bare CR would repeat ATMA
+  if(!rxBuf.includes('>')){const pr=waitPrompt(2500);await write('X');const r=await pr;if(r==='TIMEOUT'){tlog('! adapter did not stop, retrying','#ffb020');const pr2=waitPrompt(2500);await write('X');await pr2}}
+  rxBuf='';
+}
+function parseFrame(l){
+  l=l.replace(/<.*$/,'').trim();
+  const m=l.match(/^([0-9A-F]{3})\s+((?:[0-9A-F]{2}\s*){1,8})$/i);
+  if(!m)return null;
+  return {id:m[1].toUpperCase(),d:m[2].trim().split(/\s+/).map(h=>parseInt(h,16)),raw:m[2].trim()};
+}
+
+// ---------- Wheels ----------
+const W=['FL','FR','RL','RR'],COL=['--fl','--fr','--rl','--rr'].map(v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim());
+let wheelRun=false,hist=[],drops=[0,0,0,0],lastSpeeds=[null,null,null,null],alarmLog=[],dropState=[false,false,false,false];
+function decode(d){
+  const f=parseFloat($('wFac').value)||0.03125,fmt=$('wFmt').value,o=[0,2,4,6];
+  if(d.length<8)return null;
+  return o.map(i=>fmt==='h14'?(d[i]|((d[i+1]&0x3f)<<8))*f:fmt==='le16'?(d[i]|(d[i+1]<<8))*f:((d[i]<<8)|d[i+1])*f);
+}
+function onWheelFrame(fr,id){
+  if(!fr||fr.id!==id)return;
+  const s=decode(fr.d);if(!s)return;
+  const t=performance.now();hist.push([t,...s]);
+  while(hist.length&&t-hist[0][0]>30000)hist.shift();
+  lastSpeeds=s;
+  W.forEach((w,i)=>logRow('CAN',id,w,fr.raw,s[i].toFixed(2),'km/h'));
+  // alarms
+  for(let i=0;i<4;i++){
+    const others=s.filter((_,j)=>j!==i),avg=others.reduce((a,b)=>a+b,0)/3;
+    const drop=s[i]<0.5&&Math.min(...others)>5;
+    if(drop&&!dropState[i]){drops[i]++;alarm(`${W[i]} dropout at ${avg.toFixed(1)} km/h`)}
+    dropState[i]=drop;
+    if(avg>20&&Math.abs(s[i]-avg)/avg>0.03&&!drop)devFlag[i]=t;
+  }
+  needDraw=true;
+}
+let devFlag=[0,0,0,0],needDraw=false;
+function alarm(msg){const ts=new Date().toLocaleTimeString();alarmLog.unshift(ts+'  '+msg);alarmLog=alarmLog.slice(0,8);logRow('ALARM','',msg,'','','');$('alarms').innerHTML=alarmLog.map(a=>'<div class="al">'+esc(a)+'</div>').join('')}
+$('wReset').onclick=()=>{drops=[0,0,0,0];alarmLog=[];$('alarms').textContent='No alarms.';needDraw=true};
+$('wStart').onclick=async()=>{
+  const id=$('wId').value.trim().toUpperCase();
+  if(!/^[0-7][0-9A-F]{2}$/.test(id)){alert('Enter a 3-digit hex CAN ID, e.g. 386');return}
+  wheelRun=true;setBusy(true,'Streaming '+id+'…');$('wStop').disabled=false;
+  let frames=0,t=performance.now();
+  await enqueue(async()=>{
+    await ensureMon(id);
+    while(wheelRun&&connected){
+      await monitorWindow(1500,l=>{const f=parseFrame(l);if(f){frames++;onWheelFrame(f,id)}});
+      const dt=(performance.now()-t)/1000;if(dt>3){status(`Streaming ${id} · ${(frames/dt).toFixed(0)} frames/s`+(frames===0?' · no frames: try Find ID':''));frames=0;t=performance.now()}
+    }
+  });
+  wheelRun=false;setBusy(false);
+};
+$('wStop').onclick=()=>{wheelRun=false;$('wStop').disabled=true;status('Stopping…')};
+const cv=$('chart');
+function draw(){
+  const r=cv.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  if(!r.width)return;
+  cv.width=r.width*dpr;cv.height=r.height*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);
+  const Wd=r.width,H=r.height,pad=28;
+  g.clearRect(0,0,Wd,H);
+  const now=performance.now();
+  let mx=10;for(const h of hist)for(let i=1;i<5;i++)mx=Math.max(mx,h[i]);mx=Math.ceil(mx/10)*10;
+  g.strokeStyle='#262e44';g.fillStyle='#9299ad';g.font='11px system-ui';g.lineWidth=1;
+  for(let k=0;k<=4;k++){const y=H-pad+(-(H-pad-8))*k/4;g.beginPath();g.moveTo(pad,y);g.lineTo(Wd-4,y);g.stroke();g.fillText(String(Math.round(mx*k/4)),2,y+4)}
+  for(let i=0;i<4;i++){
+    g.strokeStyle=COL[i];g.lineWidth=i===2?2.5:1.5;g.beginPath();let st=false;
+    for(const h of hist){const x=pad+(Wd-pad-4)*(1-(now-h[0])/30000),y=H-pad-(H-pad-8)*h[i+1]/mx;if(!st){g.moveTo(x,y);st=true}else g.lineTo(x,y)}
+    g.stroke();
+  }
+  W.forEach((w,i)=>{const el=$('w'+w);el.querySelector('span').textContent=lastSpeeds[i]==null?'–':lastSpeeds[i].toFixed(1);el.querySelector('small').textContent=drops[i]+' drops'+(now-devFlag[i]<2000?' · off':'');el.classList.toggle('alarm',dropState[i]||now-devFlag[i]<2000)});
+}
+(function loop(){if(needDraw&&$('wheels').classList.contains('on')){needDraw=false;draw()}requestAnimationFrame(loop)})();
+new ResizeObserver(()=>{if($('wheels').classList.contains('on'))draw()}).observe(cv);
+
+// ---------- Find ID ----------
+let ids=new Map(),snapA=null,snapB=null;
+$('eDisc').onclick=async()=>{
+  setBusy(true,'Discovering IDs…');ids=new Map();
+  await enqueue(async()=>{await ensureMon(null);for(let k=0;k<10;k++){await monitorWindow(500,l=>{const f=parseFrame(l);if(f)ids.set(f.id,(ids.get(f.id)||0)+1)});status(`Discovering… ${ids.size} IDs`)}});
+  const list=[...ids.keys()].sort();$('eIds').textContent=list.length?list.join('  '):'No frames seen.';
+  logRow('EXPLORE','','ids',list.join(' '),list.length,'');setBusy(false);
+};
+async function snapshot(){
+  const list=[...ids.keys()].sort();if(!list.length){alert('Run Discover IDs first');return null}
+  const st={};
+  await enqueue(async()=>{for(const id of list){status('Capturing '+id+'…');await ensureMon(id);const fr=[];await monitorWindow(700,l=>{const f=parseFrame(l);if(f&&f.id===id)fr.push(f.d)});st[id]=fr}});
+  return st;
+}
+function stats(frames){const out=[];for(let b=0;b<8;b++){const v=frames.map(f=>f[b]).filter(x=>x!==undefined);if(!v.length){out.push(null);continue}const mn=Math.min(...v),mx=Math.max(...v),mean=v.reduce((a,c)=>a+c,0)/v.length;out.push({mn,mx,mean,n:v.length})}return out}
+function showDiff(){
+  if(!snapA||!snapB){$('eRes').innerHTML='<p class="note">'+(snapA?'A captured. Now capture B while moving.':'B captured. Capture A (still) too.')+'</p>';return}
+  const rows=[];
+  for(const id of Object.keys(snapB)){const a=stats(snapA[id]||[]),b=stats(snapB[id]||[]);for(let i=0;i<8;i++){if(!a[i]||!b[i])continue;const score=Math.max(0,(b[i].mx-b[i].mn)-(a[i].mx-a[i].mn))+Math.abs(b[i].mean-a[i].mean)*0.5;if(score>0.5)rows.push({id,byte:i+1,a:a[i],b:b[i],score})}}
+  rows.sort((x,y)=>y.score-x.score);
+  $('eRes').innerHTML=rows.length?'<table><tr><th>ID</th><th>Byte</th><th>A range</th><th>B range</th><th>Score</th></tr>'+rows.slice(0,25).map(r=>`<tr><td class="mono">${esc(r.id)}</td><td>${r.byte}</td><td class="mono">${r.a.mn}–${r.a.mx}</td><td class="mono">${r.b.mn}–${r.b.mx}</td><td>${r.score.toFixed(1)}</td></tr>`).join('')+'</table><p class="note">Look for one ID with two or more adjacent bytes high on the list (a wheel speed is usually 2 bytes). Put that ID in the Wheels tab.</p>':'<p class="note">No clear changes. Spin faster or roll the car slowly during B.</p>';
+  logRow('EXPLORE','','diff',rows.slice(0,25).map(r=>r.id+':'+r.byte+'='+r.score.toFixed(1)).join(' '),'','');
+}
+$('eA').onclick=async()=>{setBusy(true);snapA=await snapshot();setBusy(false);showDiff()};
+$('eB').onclick=async()=>{setBusy(true);snapB=await snapshot();setBusy(false);showDiff()};
+
+// ---------- ABS module ----------
+function parseDiag(lines){
+  let bytes=[],len=null;
+  for(let l of lines){
+    if(/NO DATA|ERROR|^\?$|STOPPED|UNABLE|TIMEOUT|CAN ERROR/i.test(l))return {err:l};
+    if(/^[0-9A-F]{3}$/i.test(l)){len=parseInt(l,16);continue}
+    l=l.replace(/^[0-9A-F]:\s*/i,'');
+    const h=l.match(/\b[0-9A-F]{2}\b/gi);if(h)bytes.push(...h.map(x=>parseInt(x,16)));
+  }
+  if(len)bytes=bytes.slice(0,len);
+  return {bytes};
+}
+const hex=a=>a.map(b=>b.toString(16).toUpperCase().padStart(2,'0')).join(' ');
+function dtcName(b1,b2){return 'PCBU'[b1>>6]+((b1>>4)&3)+(b1&15).toString(16).toUpperCase()+b2.toString(16).toUpperCase().padStart(2,'0')}
+$('aRead').onclick=async()=>{
+  setBusy(true,'Reading ABS codes…');let out='';
+  await enqueue(async()=>{
+    await ensureDiag();
+    let r=parseDiag(await rawCmd('19 02 FF',5000));
+    if(r.bytes&&r.bytes[0]===0x59){const c=[];for(let i=3;i+3<r.bytes.length;i+=4)c.push(dtcName(r.bytes[i],r.bytes[i+1])+' (status '+hex([r.bytes[i+3]])+')');out='UDS: '+(c.length?c.join(', '):'no codes')}
+    else{
+      const r2=parseDiag(await rawCmd('18 00 FF 00',5000));
+      if(r2.bytes&&r2.bytes[0]===0x58){const c=[];for(let i=2;i+2<r2.bytes.length;i+=3)c.push(dtcName(r2.bytes[i],r2.bytes[i+1])+' (status '+hex([r2.bytes[i+2]])+')');out='KWP: '+(c.length?c.join(', '):'no codes')}
+      else out='No valid reply. UDS: '+(r.err||hex(r.bytes||[]))+' · KWP: '+(r2.err||hex(r2.bytes||[]));
+    }
+  });
+  $('aDtc').textContent=out;logRow('ABS','7D1','dtc',out,'','');setBusy(false);
+};
+$('aClear').onclick=async()=>{
+  if(!confirm('Clear all ABS/ESC codes? Only do this after a repair.'))return;
+  setBusy(true,'Clearing ABS codes…');let out='';
+  await enqueue(async()=>{await ensureDiag();let r=parseDiag(await rawCmd('14 FF FF FF',5000));if(r.bytes&&r.bytes[0]===0x54)out='Cleared (UDS).';else{const r2=parseDiag(await rawCmd('14 FF 00',5000));out=r2.bytes&&r2.bytes[0]===0x54?'Cleared (KWP).':'Clear failed: '+(r2.err||hex(r2.bytes||[]))}});
+  $('aDtc').textContent=out;logRow('ABS','7D1','clear',out,'','');setBusy(false);
+};
+let blkA=null,blkB=null;
+async function readBlocks(){const res={};await enqueue(async()=>{await ensureDiag();for(let k=1;k<=16;k++){const lid=k.toString(16).toUpperCase().padStart(2,'0');status('Reading 21 '+lid+'…');const r=parseDiag(await rawCmd('21 '+lid,3000));res[lid]=r.bytes&&r.bytes[0]===0x61?r.bytes:null}});return res}
+function showBlocks(){
+  const src=blkB||blkA;if(!src)return;let h='';
+  for(const lid of Object.keys(src)){const a=blkA&&blkA[lid],b=blkB&&blkB[lid];if(!a&&!b)continue;let line='21 '+lid+': ';const ref=b||a;line+=ref.map((v,i)=>{const ch=a&&b&&a[i]!==b[i];return ch?'<b style="color:#ff7043">'+hex([v])+'</b>':hex([v])}).join(' ');h+='<div style="margin:4px 0">'+line+'</div>'}
+  $('aBlk').innerHTML=h||'<p class="note">No data blocks answered. The module may only use UDS (22 xx xx).</p>';
+}
+$('aA').onclick=async()=>{setBusy(true);blkA=await readBlocks();Object.entries(blkA).forEach(([k,v])=>v&&logRow('ABS','7D1','21 '+k+' A',hex(v),'',''));setBusy(false);showBlocks()};
+$('aB').onclick=async()=>{setBusy(true);blkB=await readBlocks();Object.entries(blkB).forEach(([k,v])=>v&&logRow('ABS','7D1','21 '+k+' B',hex(v),'',''));setBusy(false);showBlocks()};
+
+// ---------- Terminal ----------
+const BLOCK=/^(11|27|28|2E|2F|31|34|35|36|37|3B|3D|85)\b/i,CONFIRM=/^(04|14)\b/i;
+async function termSend(c){
+  c=c.trim().toUpperCase();if(!c)return;
+  if(/^ATC[MF]/.test(c)){tlog('blocked: '+c+' locks up this adapter','#ff5a5f');return}
+  if(/^ATMA/.test(c)){tlog('Use the Wheels or Find ID tabs for monitoring.','#ffb020');return}
+  const svc=c.replace(/\s+/g,' ');
+  if(!/^AT/.test(svc)&&BLOCK.test(svc)){tlog('blocked: '+c+' (writes, resets or unlocks a module)','#ff5a5f');return}
+  if(!/^AT/.test(svc)&&CONFIRM.test(svc)&&!confirm('This clears codes. Send '+c+'?'))return;
+  tlog('> '+c,'#86a2ff');setBusy(true);
+  const r=await cmd(c,5000);mode='';filt=null;
+  r.forEach(l=>tlog(l));setBusy(false);
+}
+$('tSend').onclick=()=>{termSend($('tIn').value);$('tIn').value=''};
+$('tIn').addEventListener('keydown',e=>{if(e.key==='Enter')$('tSend').click()});
+['ATI','ATRV','ATDP','0100','010C','010D','03','ATSH7D1','ATCRA7D9','21 01','19 02 FF'].forEach(c=>{const b=document.createElement('button');b.className='sec';b.textContent=c;b.onclick=()=>{if(connected&&!busy)termSend(c)};$('quick').appendChild(b)});
+}
+</script>
+</body>
+</html>

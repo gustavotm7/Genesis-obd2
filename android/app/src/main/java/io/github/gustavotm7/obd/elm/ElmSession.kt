@@ -1,0 +1,311 @@
+package io.github.gustavotm7.obd.elm
+
+import io.github.gustavotm7.obd.log.SessionLogger
+import io.github.gustavotm7.obd.log.Source
+import io.github.gustavotm7.obd.transport.LinkState
+import io.github.gustavotm7.obd.transport.Transport
+import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+
+/** What the adapter told us during the capability probe. */
+data class AdapterInfo(
+    val transport: String,
+    val transportDetails: String,
+    val version: String,
+    val description: String,
+    val voltage: String,
+    val protocol: String,
+    val protocolNumber: String,
+    /** Reply to 0100, or the error, e.g. "UNABLE TO CONNECT" with the ignition off. */
+    val vehicleReply: String,
+    val vehicleResponds: Boolean,
+    /** Init commands that did not answer OK. */
+    val initProblems: List<String>,
+    val drainedOnConnect: String,
+)
+
+sealed interface SessionState {
+    data object Disconnected : SessionState
+    data class Connecting(val label: String) : SessionState
+    data class Initialising(val label: String, val step: String) : SessionState
+    data class Ready(val info: AdapterInfo) : SessionState
+    data class Failed(val message: String) : SessionState
+}
+
+class NotConnectedException : IOException("Not connected to an adapter")
+class LinkLostException : IOException("The adapter link was lost")
+
+/**
+ * Owns the adapter. Every byte to and from the adapter goes through here, and a single lock
+ * makes sure only one command (or monitor window) is on the wire at a time.
+ */
+class ElmSession(
+    private val scope: CoroutineScope,
+    private val logger: SessionLogger,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val _state = MutableStateFlow<SessionState>(SessionState.Disconnected)
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val lock = Mutex()
+
+    @Volatile
+    private var transport: Transport? = null
+    private var watchJob: Job? = null
+
+    /** Text received after the last prompt; only touched while holding [lock]. */
+    private val carry = StringBuilder()
+
+    // ---------------------------------------------------------------- connect / disconnect
+
+    suspend fun connect(t: Transport, profile: VehicleProfile) {
+        disconnect()
+        _state.value = SessionState.Connecting(t.label)
+        logger.log(Source.SYS, name = "connect", rawHex = t.label)
+        try {
+            t.connect()
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            logger.log(Source.SYS, name = "connect_failed", rawHex = msg)
+            runCatching { t.close() }
+            _state.value = SessionState.Failed(msg)
+            return
+        }
+        transport = t
+        logger.log(Source.SYS, name = "link_up", rawHex = t.details)
+        watchJob = scope.launch {
+            t.state.first { it == LinkState.DISCONNECTED }
+            if (transport === t) onLinkLost(t)
+        }
+        try {
+            val info = locked { initialise(t, profile) }
+            _state.value = SessionState.Ready(info)
+            logger.log(Source.SYS, name = "ready", rawHex = info.version, value = info.voltage)
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            logger.log(Source.SYS, name = "init_failed", rawHex = msg)
+            // If disconnect() or a lost link already took the transport, they set the state.
+            if (transport === t) {
+                transport = null
+                watchJob?.cancel()
+                runCatching { t.close() }
+                _state.value = SessionState.Failed("Init failed: $msg")
+            }
+        }
+    }
+
+    /** Closes the link without waiting for a running command; that command fails at once. */
+    suspend fun disconnect() {
+        val t = transport ?: return
+        transport = null
+        watchJob?.cancel()
+        runCatching { t.close() }
+        logger.log(Source.SYS, name = "disconnect", rawHex = t.label)
+        _state.value = SessionState.Disconnected
+    }
+
+    private fun onLinkLost(t: Transport) {
+        transport = null
+        logger.log(Source.SYS, name = "link_lost", rawHex = t.label)
+        _state.value = SessionState.Failed("Connection to ${t.label} lost")
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    /** Sends one command through the queue and returns the parsed reply. */
+    suspend fun command(cmd: String, timeoutMs: Long = defaultTimeout(cmd)): ElmResponse = locked {
+        val t = transport ?: throw NotConnectedException()
+        exec(t, cmd, timeoutMs)
+    }
+
+    /**
+     * Runs [block] with exclusive use of the adapter. Later phases use this for ATMA windows,
+     * which need to write the stop character themselves.
+     */
+    suspend fun <T> exclusive(block: suspend AdapterLink.() -> T): T = locked {
+        val t = transport ?: throw NotConnectedException()
+        AdapterLink(t).block()
+    }
+
+    inner class AdapterLink internal constructor(private val t: Transport) {
+        suspend fun exec(cmd: String, timeoutMs: Long = defaultTimeout(cmd)) = this@ElmSession.exec(t, cmd, timeoutMs)
+        suspend fun writeRaw(text: String) = this@ElmSession.writeRaw(t, text)
+        suspend fun readUntilPrompt(timeoutMs: Long, onText: ((String) -> Unit)? = null) =
+            this@ElmSession.readUntilPrompt(t, timeoutMs, onText)
+    }
+
+    private suspend fun <T> locked(block: suspend () -> T): T = lock.withLock {
+        _busy.value = true
+        try {
+            block()
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    // ---------------------------------------------------------------- init and probe
+
+    private suspend fun initialise(t: Transport, profile: VehicleProfile): AdapterInfo {
+        // 1. The adapter may still be monitoring from an earlier session. One character with no
+        //    carriage return stops ATMA; a bare CR would repeat the last command instead.
+        step(t, "Stopping any running monitor")
+        writeRaw(t, "X")
+        val drained = drain(t, quietMs = 300, maxMs = 2500)
+        logger.log(Source.RX, name = "connect_drain", rawHex = drained)
+
+        // 2. Init. If the adapter was idle, the stop character is still in its input buffer,
+        //    so the first command can come back "?"; resend it once.
+        step(t, "Initialising adapter")
+        val problems = mutableListOf<String>()
+        profile.initCommands.forEachIndexed { i, cmd ->
+            var r = exec(t, cmd)
+            if (i == 0 && !r.isOk) r = exec(t, cmd)
+            if (!r.isOk) problems += "$cmd → ${r.text.ifEmpty { r.error?.text ?: "no reply" }}"
+        }
+
+        // 3. Capability probe.
+        step(t, "Reading adapter information")
+        val version = exec(t, "ATI")
+        val description = exec(t, "AT@1")
+        val voltage = exec(t, "ATRV")
+        val protocol = exec(t, "ATDP")
+        val protocolNumber = exec(t, "ATDPN")
+        step(t, "Checking the car (0100)")
+        val vehicle = exec(t, "0100", 6000)
+
+        return AdapterInfo(
+            transport = t.label,
+            transportDetails = t.details,
+            version = version.answer(),
+            description = description.answer(),
+            voltage = voltage.answer(),
+            protocol = protocol.answer(),
+            protocolNumber = protocolNumber.answer(),
+            vehicleReply = vehicle.answer(),
+            vehicleResponds = vehicle.ok && vehicle.lines.any { it.replace(" ", "").contains("4100") },
+            initProblems = problems,
+            drainedOnConnect = drained.trim(),
+        )
+    }
+
+    private fun step(t: Transport, s: String) {
+        _state.value = SessionState.Initialising(t.label, s)
+    }
+
+    private fun ElmResponse.answer(): String =
+        if (error == ElmError.TIMEOUT) "no reply" else text.ifEmpty { error?.text ?: "" }
+
+    // ---------------------------------------------------------------- wire level (lock held)
+
+    private suspend fun exec(t: Transport, cmd: String, timeoutMs: Long = defaultTimeout(cmd)): ElmResponse {
+        discardPending(t)
+        val start = clock()
+        writeRaw(t, cmd + "\r")
+        val raw = readUntilPrompt(t, timeoutMs)
+        val elapsed = clock() - start
+        val resp = if (raw == null) {
+            val partial = ElmParser.parse(cmd, carry.toString(), elapsed)
+            carry.setLength(0)
+            partial.copy(error = ElmError.TIMEOUT)
+        } else {
+            ElmParser.parse(cmd, raw, elapsed)
+        }
+        logger.log(
+            Source.ELM,
+            name = cmd,
+            rawHex = if (resp.error == ElmError.TIMEOUT) "TIMEOUT ${resp.text}".trim() else resp.text,
+            value = elapsed.toString(),
+            unit = "ms",
+        )
+        return resp
+    }
+
+    private suspend fun writeRaw(t: Transport, text: String) {
+        if (text.length == 1 && text != "\r") logger.log(Source.TX, name = "stop_char", rawHex = text)
+        t.write(text.toByteArray(Charsets.ISO_8859_1))
+    }
+
+    /**
+     * Reads until the '>' prompt. Returns the text before it, or null on timeout (the partial
+     * text stays in [carry]). [onText] sees every chunk as it arrives, for streaming use.
+     */
+    private suspend fun readUntilPrompt(t: Transport, timeoutMs: Long, onText: ((String) -> Unit)? = null): String? {
+        promptIn(carry)?.let { return it }
+        return withTimeoutOrNull(timeoutMs) {
+            var found: String? = null
+            while (found == null) {
+                val s = String(receive(t), Charsets.ISO_8859_1)
+                onText?.invoke(s)
+                carry.append(s)
+                found = promptIn(carry)
+            }
+            found
+        }
+    }
+
+    private suspend fun receive(t: Transport): ByteArray = try {
+        t.incoming.receive()
+    } catch (e: ClosedReceiveChannelException) {
+        throw LinkLostException()
+    }
+
+    /** If [buf] holds a prompt, removes everything up to it and returns the text before it. */
+    private fun promptIn(buf: StringBuilder): String? {
+        val i = buf.indexOf(ElmParser.PROMPT.toString())
+        if (i < 0) return null
+        val before = buf.substring(0, i)
+        buf.delete(0, i + 1)
+        return before
+    }
+
+    /** Throws away anything that arrived between commands (logged, never silently lost). */
+    private fun discardPending(t: Transport) {
+        val sb = StringBuilder(carry)
+        carry.setLength(0)
+        while (true) {
+            val r = t.incoming.tryReceive()
+            if (r.isClosed) throw LinkLostException()
+            val chunk = r.getOrNull() ?: break
+            sb.append(String(chunk, Charsets.ISO_8859_1))
+        }
+        val stray = sb.toString().trim()
+        if (stray.isNotEmpty() && stray != ">") logger.log(Source.RX, name = "stray", rawHex = stray)
+    }
+
+    /** Collects input until nothing has arrived for [quietMs], or [maxMs] has passed. */
+    private suspend fun drain(t: Transport, quietMs: Long, maxMs: Long): String {
+        val sb = StringBuilder(carry)
+        carry.setLength(0)
+        val end = clock() + maxMs
+        while (clock() < end) {
+            val chunk = withTimeoutOrNull(quietMs) { receive(t) } ?: break
+            sb.append(String(chunk, Charsets.ISO_8859_1))
+        }
+        return sb.toString()
+    }
+
+    companion object {
+        fun defaultTimeout(cmd: String): Long {
+            val n = ElmParser.normalise(cmd)
+            return when {
+                n == "ATD" || n == "ATZ" || n == "ATWS" -> 3000
+                n.startsWith("AT") -> 2000
+                else -> 5000
+            }
+        }
+    }
+}

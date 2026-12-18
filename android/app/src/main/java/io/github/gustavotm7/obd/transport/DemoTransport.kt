@@ -1,0 +1,323 @@
+package io.github.gustavotm7.obd.transport
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * A scripted ELM327 v1.5 clone that behaves like the Veepeak on the Genesis Coupe:
+ * - it is still monitoring 4B1 from a "previous session" when you connect;
+ * - any character stops ATMA (a lone CR repeats the last command);
+ * - unfiltered ATMA hits BUFFER FULL after a few frames;
+ * - ATCM/ATCF lock it up until you reconnect;
+ * - 4B1 carries wheel pulse counters advancing at about [speedKmh];
+ * - the ABS module at 7D1/7D9 answers KWP2000 and rejects UDS 19.
+ * Output is split into 20-byte chunks like BLE notifications.
+ */
+class DemoTransport(
+    private val speedKmh: Double = 36.0,
+    private val responseDelayMs: Long = 25,
+    private val startMonitoring: Boolean = true,
+) : Transport {
+    override val label = "Demo adapter"
+    override val details = "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
+
+    private val _state = MutableStateFlow(LinkState.IDLE)
+    override val state: StateFlow<LinkState> = _state.asStateFlow()
+    override val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Any()
+
+    // Adapter settings (ATD defaults)
+    private var echo = true
+    private var linefeeds = false
+    private var spaces = true
+    private var headers = false
+    private var caf = true
+    private var protocol = "0"
+    private var searched = false
+    private var txHeader = "7DF"
+    private var filter: String? = null
+
+    private val input = StringBuilder()
+    private var lastLine = ""
+    private var monitorJob: Job? = null
+    private var lockedUp = false
+
+    // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference)
+    private val counters = doubleArrayOf(0xF0.toDouble(), 0x09.toDouble(), 0x33.toDouble(), 0xCD.toDouble())
+    private var byte8 = 0xF9
+
+    override suspend fun connect() {
+        _state.value = LinkState.CONNECTING
+        delay(300)
+        _state.value = LinkState.CONNECTED
+        if (startMonitoring) synchronized(lock) {
+            headers = true
+            echo = false
+            protocol = "6"
+            filter = "4B1"
+            startMonitor()
+        }
+        if (startMonitoring) delay(150) // frames are already streaming when the app starts talking
+    }
+
+    override suspend fun write(bytes: ByteArray) {
+        if (_state.value != LinkState.CONNECTED) throw java.io.IOException("Demo adapter is not connected")
+        synchronized(lock) {
+            for (b in bytes) onChar((b.toInt() and 0xFF).toChar())
+        }
+    }
+
+    override suspend fun close() {
+        scope.cancel()
+        _state.value = LinkState.DISCONNECTED
+        incoming.close()
+    }
+
+    // ------------------------------------------------------------------ input handling
+
+    private fun onChar(c: Char) {
+        if (lockedUp) return
+        if (monitorJob != null) {
+            // Any received character stops monitoring; it is not kept as input.
+            stopMonitor()
+            emit("${eol()}STOPPED${eol()}${eol()}>")
+            return
+        }
+        when (c) {
+            '\r' -> {
+                val line = input.toString()
+                input.setLength(0)
+                if (echo) emit(line + "\r")
+                val cmd = (if (line.isBlank()) lastLine else line).filterNot { it.isWhitespace() }.uppercase()
+                lastLine = cmd
+                respondLater(cmd)
+            }
+            '\n', ' ' -> Unit
+            else -> input.append(c)
+        }
+    }
+
+    private fun respondLater(cmd: String) {
+        scope.launch {
+            delay(responseDelayMs)
+            synchronized(lock) {
+                val reply = handle(cmd) ?: return@synchronized
+                emit(reply)
+            }
+        }
+    }
+
+    /** Returns the full output including the prompt, or null if the adapter stays silent. */
+    private fun handle(cmd: String): String? {
+        if (cmd.startsWith("AT")) return handleAt(cmd.substring(2))
+        if (cmd.isEmpty() || cmd.any { it !in "0123456789ABCDEF" } || cmd.length % 2 != 0) return reply("?")
+        if (protocol != "6" && protocol != "0") return reply("NO DATA")
+        val searching = if (protocol == "0" && !searched) {
+            searched = true; protocol = "6"; "SEARCHING...${eol()}"
+        } else ""
+        val bytes = cmd.chunked(2).map { it.toInt(16) }
+        val (rxId, payload) = ecuReply(bytes) ?: return searching + reply("NO DATA")
+        return searching + reply(*formatIsoTp(rxId, payload).toTypedArray())
+    }
+
+    private fun handleAt(a: String): String? {
+        fun ok(): String = reply("OK")
+        return when {
+            a == "D" -> { defaults(); ok() }
+            a == "Z" || a == "WS" -> { defaults(); "${eol()}${eol()}ELM327 v1.5${eol()}${eol()}>" }
+            a == "I" -> reply("ELM327 v1.5")
+            a == "@1" -> reply("OBDII to RS232 Interpreter")
+            a == "RV" -> reply("12.4V")
+            a == "DP" -> reply(if (protocol == "6") "ISO 15765-4 (CAN 11/500)" else "AUTO")
+            a == "DPN" -> reply(if (protocol == "6") "6" else "A0")
+            a == "E0" -> { echo = false; ok() }
+            a == "E1" -> { echo = true; ok() }
+            a == "L0" -> { linefeeds = false; ok() }
+            a == "L1" -> { linefeeds = true; ok() }
+            a == "S0" -> { spaces = false; ok() }
+            a == "S1" -> { spaces = true; ok() }
+            a == "H0" -> { headers = false; ok() }
+            a == "H1" -> { headers = true; ok() }
+            a == "CAF0" -> { caf = false; ok() }
+            a == "CAF1" -> { caf = true; ok() }
+            a.startsWith("SP") && a.length == 3 -> { protocol = a.substring(2); searched = false; ok() }
+            a.startsWith("AT") && a.length == 3 -> ok()
+            a.startsWith("ST") -> ok()
+            a.startsWith("SH") && a.length == 5 -> { txHeader = a.substring(2); ok() }
+            a.startsWith("CRA") && a.length == 6 -> { filter = a.substring(3); ok() }
+            a == "CRA" -> reply("?")
+            a.startsWith("CM") || a.startsWith("CF") -> { lockedUp = true; null }
+            a == "MA" -> { startMonitor(); null }
+            else -> reply("?")
+        }
+    }
+
+    private fun defaults() {
+        echo = true; linefeeds = false; spaces = true; headers = false; caf = true
+        protocol = "0"; searched = false; txHeader = "7DF"; filter = null
+    }
+
+    // ------------------------------------------------------------------ simulated ECUs
+
+    private fun ecuReply(req: List<Int>): Pair<String, List<Int>>? {
+        return when (txHeader) {
+            "7D1" -> "7D9" to absReply(req)
+            "7DF", "7E0" -> engineReply(req)?.let { "7E8" to it }
+            else -> null
+        }
+    }
+
+    private fun absReply(req: List<Int>): List<Int> = when {
+        req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
+        req == listOf(0x14, 0xFF, 0x00) -> listOf(0x54, 0xFF, 0x00)
+        req[0] == 0x21 && req.size == 2 -> listOf(0x61, req[1], 0x00, 0x00, 0x12, 0x34)
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req[0] == 0x10 && req.size == 2 -> listOf(0x50, req[1])
+        else -> listOf(0x7F, req[0], 0x11) // service not supported (UDS 19 lands here)
+    }
+
+    private fun engineReply(req: List<Int>): List<Int>? {
+        val vin = "KMHHT6KD4EU115970"
+        return when {
+            req.size == 2 && req[0] == 0x01 -> pid(req[1])?.let { listOf(0x41, req[1]) + it }
+            req == listOf(0x03) -> listOf(0x43, 0x00)
+            req == listOf(0x07) -> listOf(0x47, 0x00)
+            req == listOf(0x0A) -> listOf(0x4A, 0x00)
+            req == listOf(0x04) -> listOf(0x44)
+            req == listOf(0x09, 0x02) -> listOf(0x49, 0x02, 0x01) + vin.map { it.code }
+            else -> null
+        }
+    }
+
+    private fun pid(p: Int): List<Int>? = when (p) {
+        0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
+        0x04 -> listOf(0x40)                 // load 25 %
+        0x05 -> listOf(0x5A)                 // coolant 50 °C
+        0x0B -> listOf(0x64)                 // MAP 100 kPa
+        0x0C -> listOf(0x0C, 0x80)           // 800 rpm
+        0x0D -> listOf(speedKmh.toInt())     // speed
+        0x0E -> listOf(0x94)                 // timing 10°
+        0x0F -> listOf(0x41)                 // IAT 25 °C
+        0x11 -> listOf(0x26)                 // throttle 15 %
+        0x33 -> listOf(0x65)                 // baro 101 kPa
+        0x42 -> listOf(0x30, 0x70)           // 12.4 V
+        else -> null
+    }
+
+    /** Formats a reply the way an ELM327 prints it with the current H/S/CAF settings. */
+    private fun formatIsoTp(rxId: String, payload: List<Int>): List<String> {
+        fun hex(bs: List<Int>) = bs.joinToString(if (spaces) " " else "") { "%02X".format(it) }
+        val sp = if (spaces) " " else ""
+        if (payload.size <= 7) {
+            val frame = listOf(payload.size) + payload
+            return listOf(if (headers) rxId + sp + hex(frame) else hex(if (caf) payload else frame))
+        }
+        val frames = mutableListOf<List<Int>>()
+        frames += listOf(0x10 or (payload.size shr 8), payload.size and 0xFF) + payload.take(6)
+        var seq = 1
+        payload.drop(6).chunked(7).forEach { frames += listOf(0x20 or (seq and 0x0F)) + it; seq++ }
+        return if (headers || !caf) {
+            frames.map { (if (headers) rxId + sp else "") + hex(it) }
+        } else {
+            listOf("%03X".format(payload.size)) +
+                payload.take(6).let { listOf("0:$sp" + hex(it)) } +
+                payload.drop(6).chunked(7).mapIndexed { i, c -> "${(i + 1) % 16}:$sp" + hex(c) }
+        }
+    }
+
+    // ------------------------------------------------------------------ ATMA
+
+    private fun startMonitor() {
+        val f = filter
+        monitorJob = scope.launch {
+            var n = 0
+            var t = 0L
+            while (isActive) {
+                delay(20)
+                t += 20
+                synchronized(lock) {
+                    if (monitorJob == null) return@synchronized
+                    val line = when (f) {
+                        null -> {
+                            if (++n > 12) { // the clone's buffer overflows quickly without a filter
+                                stopMonitor()
+                                emit("BUFFER FULL${eol()}${eol()}>")
+                                return@synchronized
+                            }
+                            broadcastFrame(n)
+                        }
+                        "4B1" -> wheelFrame(t)
+                        in BUS_IDS -> genericFrame(f, t)
+                        else -> null // ID not on this bus: monitor stays silent
+                    }
+                    if (line != null) emit(line + eol())
+                }
+            }
+        }
+    }
+
+    private fun stopMonitor() {
+        monitorJob?.cancel()
+        monitorJob = null
+    }
+
+    private fun frameText(id: String, data: List<Int>): String {
+        val sp = if (spaces) " " else ""
+        val hexd = data.joinToString(sp) { "%02X".format(it) }
+        return if (headers) id + sp + hexd else hexd
+    }
+
+    private fun wheelFrame(tMs: Long): String {
+        val v = speedKmh / 3.6 * (1 + 0.02 * kotlin.math.sin(tMs / 4000.0))
+        val revPerFrame = v / 2.0 * 0.020
+        counters[0] += revPerFrame * 46
+        counters[1] += revPerFrame * 46
+        counters[2] += revPerFrame * 47 * 0.999
+        counters[3] += revPerFrame * 47
+        byte8 = (byte8 + 0x11) and 0xFF
+        val c = counters.map { it.toLong().toInt() and 0xFF }
+        return frameText("4B1", c + listOf(0, 0, 0, byte8))
+    }
+
+    private fun genericFrame(id: String, tMs: Long): String {
+        val k = (tMs / 100).toInt()
+        return frameText(id, listOf(id.hashCode() and 0xFF, k and 0xFF, 0x00, 0x10, (k * 3) and 0xFF, 0x00, 0x00, k and 0x0F))
+    }
+
+    private fun broadcastFrame(n: Int): String = genericFrame(BUS_IDS[n % BUS_IDS.size], n * 20L)
+
+    // ------------------------------------------------------------------ output
+
+    private fun eol() = if (linefeeds) "\r\n" else "\r"
+
+    private fun reply(vararg lines: String) = lines.joinToString("") { it + eol() } + eol() + ">"
+
+    private fun emit(text: String) {
+        val bytes = text.toByteArray(Charsets.ISO_8859_1)
+        var i = 0
+        while (i < bytes.size) {
+            val end = minOf(i + 20, bytes.size)
+            incoming.trySend(bytes.copyOfRange(i, end))
+            i = end
+        }
+    }
+
+    companion object {
+        val BUS_IDS = listOf(
+            "153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0",
+            "316", "329", "350", "382", "430", "4B1", "4F0", "545",
+        )
+    }
+}

@@ -37,6 +37,12 @@ class AppGraph(context: Context) {
     val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
     val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
     val obd = io.github.gustavotm7.obd.obd.ObdService(session, logger, profile)
+    val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
+
+    /** Signals mapped with the CAN explorer, saved per vehicle profile. */
+    var mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping>
+        get() = io.github.gustavotm7.obd.vehicles.SignalMapping.decodeAll(prefs.getString("mappings_${profile.id}", "") ?: "")
+        set(v) { prefs.edit().putString("mappings_${profile.id}", io.github.gustavotm7.obd.vehicles.SignalMapping.encodeAll(v)).apply() }
 
     init {
         logger.log(

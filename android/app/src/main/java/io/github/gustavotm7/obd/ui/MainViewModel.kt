@@ -292,6 +292,109 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- CAN explorer
+
+    data class ExplorerState(
+        val seen: List<io.github.gustavotm7.obd.can.SeenId> = emptyList(),
+        val selected: Set<String> = emptySet(),
+        val a: io.github.gustavotm7.obd.can.Capture? = null,
+        val b: io.github.gustavotm7.obd.can.Capture? = null,
+        val ranking: List<io.github.gustavotm7.obd.can.DiffRank> = emptyList(),
+        val busy: String? = null,
+        val message: String? = null,
+        val mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping> = emptyList(),
+        val watching: io.github.gustavotm7.obd.vehicles.SignalMapping? = null,
+        val watchValue: Double? = null,
+        val watchRaw: String? = null,
+    )
+
+    private val _explorer = MutableStateFlow(ExplorerState(mappings = g.mappings))
+    val explorer: StateFlow<ExplorerState> = _explorer.asStateFlow()
+    private var watchJob: Job? = null
+
+    private fun explorerTask(label: String, block: suspend () -> Unit) {
+        if (_explorer.value.busy != null || wheels.isRunning) {
+            if (wheels.isRunning) _explorer.update { it.copy(message = "Stop the wheel monitor first: both use ATMA.") }
+            return
+        }
+        stopWatch()
+        _explorer.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _explorer.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _explorer.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun discoverIds() = explorerTask("Listening to the bus…") {
+        val n = 25
+        val seen = g.explorer.discover(bursts = n) { k -> _explorer.update { it.copy(busy = "Listening to the bus… $k/$n") } }
+        _explorer.update { st -> st.copy(seen = seen, selected = seen.map { it.id }.toSet(), a = null, b = null, ranking = emptyList()) }
+    }
+
+    fun toggleId(id: String) = _explorer.update { st ->
+        st.copy(selected = if (id in st.selected) st.selected - id else st.selected + id)
+    }
+
+    fun capture(which: Char) {
+        val ids = _explorer.value.selected.sorted()
+        if (ids.isEmpty()) {
+            _explorer.update { it.copy(message = "Find IDs first, then pick at least one.") }
+            return
+        }
+        explorerTask("Capturing $which…") {
+            val c = g.explorer.capture(which.toString(), ids, perIdMs = 1000) { k ->
+                _explorer.update { it.copy(busy = "Capturing $which… ${ids[k - 1]} ($k/${ids.size})") }
+            }
+            _explorer.update { st ->
+                val a = if (which == 'A') c else st.a
+                val b = if (which == 'B') c else st.b
+                st.copy(a = a, b = b, ranking = if (a != null && b != null) io.github.gustavotm7.obd.can.ByteDiff.rank(a.frames, b.frames) else emptyList())
+            }
+        }
+    }
+
+    fun saveMapping(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        val list = g.mappings.filter { it.name != m.name } + m
+        g.mappings = list
+        logger.log(Source.SYS, name = "mapping_saved", id = m.id, rawHex = m.name, value = m.describe())
+        _explorer.update { it.copy(mappings = list, message = "Saved \"${m.name}\" to ${profile.displayName}") }
+    }
+
+    fun deleteMapping(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        val list = g.mappings.filter { it != m }
+        g.mappings = list
+        if (_explorer.value.watching == m) stopWatch()
+        _explorer.update { it.copy(mappings = list) }
+    }
+
+    fun watch(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        if (wheels.isRunning) {
+            _explorer.update { it.copy(message = "Stop the wheel monitor first: both use ATMA.") }
+            return
+        }
+        stopWatch()
+        _explorer.update { it.copy(watching = m, watchValue = null, watchRaw = null) }
+        watchJob = g.scope.launch {
+            try {
+                while (_explorer.value.watching == m) {
+                    g.explorer.watch(m.id, 1000) { data ->
+                        _explorer.update { it.copy(watchValue = m.decode(data), watchRaw = data.joinToString(" ") { b -> "%02X".format(b) }) }
+                    }
+                }
+                g.explorer.restore()
+            } catch (e: Exception) {
+                _explorer.update { it.copy(message = e.message, watching = null) }
+            }
+        }
+    }
+
+    fun stopWatch() = _explorer.update { it.copy(watching = null) }
+
     // ---------------------------------------------------------------- ABS module
 
     private val _absResult = MutableStateFlow<io.github.gustavotm7.obd.diag.DiagResult?>(null)

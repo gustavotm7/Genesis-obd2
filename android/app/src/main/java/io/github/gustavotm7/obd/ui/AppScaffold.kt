@@ -42,7 +42,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     CONNECT("Connect", Icons.Filled.Settings),
     WHEELS("Wheels", Icons.Filled.Refresh),
     DIAG("Diag", Icons.Filled.Warning),
-    TERMINAL("Terminal", Icons.Filled.Build),
+    TOOLS("Tools", Icons.Filled.Build),
     LOG("Log", Icons.Filled.Info),
 }
 
@@ -72,7 +72,7 @@ fun AppScaffold(vm: MainViewModel) {
                 Tab.CONNECT -> ConnectScreen(vm, onConnected = { tab = Tab.WHEELS })
                 Tab.WHEELS -> WheelsScreen(vm, onGoConnect = { tab = Tab.CONNECT })
                 Tab.DIAG -> DiagScreen(vm, onGoConnect = { tab = Tab.CONNECT })
-                Tab.TERMINAL -> TerminalScreen(vm)
+                Tab.TOOLS -> ToolsScreen(vm)
                 Tab.LOG -> LogScreen(vm)
             }
         }

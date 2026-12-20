@@ -34,20 +34,42 @@ app/src/main/java/io/github/gustavotm7/obd/
   transport/  Transport, BleTransport (GATT serial, runtime discovery), ClassicTransport (SPP),
               DemoTransport (scripted lap, or replay of a recorded log)
   elm/        ElmParser, ElmSession (single queue, '>' detection, timeouts, stop-then-init, probe)
-  can/        CanMonitor (ATMA windows, one-ID filter, stop with one character)
+  can/        CanMonitor (ATMA windows, one-ID filter, stop with one character),
+              CanExplorer (discovery bursts, A/B capture), ByteDiff (ranking)
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
   diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), AbsDiagnostics (read/clear 7D1)
   safety/     CommandGuard (allow / confirm / block)
   log/        SessionLogger (CSV created at app start), LogReader (app and web-tool CSVs)
-  vehicles/   VehicleProfile, GenesisBK2 (4B1 mapping, 92/94 pulses per rev, 7D1/7D9)
+  vehicles/   VehicleProfile, GenesisBK2 (4B1 mapping, 92/94 pulses per rev, 7D1/7D9),
+              SignalMapping (signals saved from the CAN explorer)
   service/    WheelService (foreground service, screen-off monitoring)
   gps/        GpsSpeed (calibration)
   bt/         BLE scanner, paired devices, permissions
-  ui/         Connect, Wheels, Terminal, Log screens
+  obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN)
+  ui/         Connect, Wheels, Diag, Tools (Terminal + CAN explorer), Log screens
 ```
 
 ## Changelog
+
+### Phase 3 — CAN explorer
+
+- **Tools tab** now holds the Terminal and the **CAN explorer**.
+- **Find IDs:** 25 short unfiltered ATMA bursts (each ends at BUFFER FULL on this clone), pooled
+  into a list of IDs with how often each was heard and its last data. The adapter is
+  re-initialised afterwards so the filter is clear.
+- **Capture A / B:** each ticked ID gets a 1 s filtered window. Capture A in one state (parked,
+  wheel straight) and B in another (rolling, wheel turned).
+- **Ranking:** every byte and 16-bit pair of every ID, scored by how differently it behaved in A
+  and B (mean shift, change rate, number of distinct values). Alive counters and checksums, which
+  change in both, are recognised and pushed down.
+- **Mapping:** tap a ranked row to save it as a signal (name, first byte, 8/16-bit, endianness,
+  signed, scale, offset, metric unit) on the vehicle profile; **Watch live** decodes it from a
+  filtered monitor. Mappings are saved per vehicle.
+- The demo bus has signals to practise on: 1F1 bytes 2–3 = speed × 100, 2B0 bytes 1–2 = steering
+  angle × 10 (signed, little-endian), 316 bytes 3–4 = rpm × 4, and an alive counter in byte 8.
+- Tests (78): counter detection, ranking (signal above counters), mapping decode and storage, and
+  discovery plus A/B capture on the demo bus.
 
 ### Phase 2 — engine OBD-II and ABS module
 

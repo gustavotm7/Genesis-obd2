@@ -395,12 +395,42 @@ class DemoTransport(
         return frameText("4B1", c + listOf(0, 0, 0, byte8))
     }
 
-    private fun genericFrame(id: String, tMs: Long): String {
-        val k = (tMs / 100).toInt()
-        return frameText(id, listOf(id.hashCode() and 0xFF, k and 0xFF, 0x00, 0x10, (k * 3) and 0xFF, 0x00, 0x00, k and 0x0F))
+    private var aliveCounter = 0
+
+    /**
+     * Other broadcast IDs, with a few signals to find with the CAN explorer:
+     * 1F1 bytes 2–3 = speed × 100 (0 when parked), 2B0 bytes 1–2 = steering angle × 10, signed
+     * little-endian, 316 bytes 3–4 = rpm × 4. Every ID has an alive counter in byte 8.
+     */
+    private fun genericFrame(id: String, @Suppress("UNUSED_PARAMETER") tMs: Long): String {
+        aliveCounter = (aliveCounter + 1) and 0xFF
+        val kmh = currentKmh()
+        val turn = if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).turn else 0.0
+        val data = when (id) {
+            "1F1" -> {
+                val v = (kmh * 100).toInt().coerceIn(0, 65535)
+                listOf(0x00, v shr 8, v and 0xFF, 0x00, if (kmh > 0) 0x30 else 0x00, 0x00, 0x00, aliveCounter)
+            }
+            "2B0" -> {
+                val a = (turn * 900).toInt() and 0xFFFF
+                listOf(a and 0xFF, a shr 8, 0x00, 0x07, 0x00, 0x00, 0x00, aliveCounter)
+            }
+            "316" -> {
+                val rpm = (if (kmh > 0) 1500 + kmh * 20 else 800.0).toInt() * 4
+                listOf(0x05, 0x10, rpm shr 8, rpm and 0xFF, 0x2A, 0x00, 0x00, aliveCounter)
+            }
+            else -> listOf(id.hashCode() and 0xFF, 0x00, 0x00, 0x10, 0x20, 0x00, 0x00, aliveCounter)
+        }
+        return frameText(id, data)
     }
 
-    private fun broadcastFrame(n: Int): String = genericFrame(BUS_IDS[n % BUS_IDS.size], n * 20L)
+    private var busIndex = 0
+
+    /** Unfiltered traffic: the IDs in turn, continuing across bursts like a real bus. */
+    private fun broadcastFrame(@Suppress("UNUSED_PARAMETER") n: Int): String {
+        busIndex = (busIndex + 1) % BUS_IDS.size
+        return genericFrame(BUS_IDS[busIndex], 0)
+    }
 
     // ------------------------------------------------------------------ output
 

@@ -27,7 +27,8 @@ class ObdService(
 ) {
     private var setupGeneration = -1L
     private var supported: Set<Int>? = null
-    private var multiPidWorks: Boolean? = null
+    /** Several PIDs per request is a CAN feature; K-line ECUs answer one at a time. */
+    private var multiPidWorks: Boolean? = if (profile.can) null else false
 
     /** Engine replies come from 7E8 on 11-bit CAN; other ECUs (e.g. 7E9) are ignored. */
     private val ecu = "7E8"
@@ -112,6 +113,12 @@ class ObdService(
         if (r.error != null) {
             notes += "Mode $mode: ${r.error.text}"
             return emptyList()
+        }
+        if (!profile.can) {
+            // K-line: each line is its own message, "43 A1 B1 A2 B2 A3 B3", no count byte.
+            return r.lines.map { l -> l.split(" ").filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) } }
+                .filter { it.firstOrNull() == positive }
+                .flatMap { parseCodes(it.drop(1), can = false) }
         }
         val m = message(r) ?: return emptyList()
         if (m.firstOrNull() != positive) {

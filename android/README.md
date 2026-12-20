@@ -52,6 +52,34 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Phase 4 — logs, dashboard, more vehicles
+
+- **Log viewer:** View any session (this one or earlier) with filter chips per source (SYS, ELM,
+  CAN, CALC, FAULT, ALARM, DIAG, REPORT, TERM …; CAN and CALC hidden by default as they are
+  ~50/s). Each earlier session also has **Analyse**, **Replay** and **Share**; **Share all
+  sessions** sends every CSV at once.
+- **Genesis 2.0T dashboard** (Diag → Dashboard): **boost** (MAP − baro, bar, with peak),
+  **power ≈ in CV** with torque (N·m) and peak, RPM, **timing** (with minimum, to spot
+  retard), **IAT**, **lambda** (wide-band; amber when very rich, red when lean), throttle,
+  coolant, MAP, speed. Polls a smaller PID set faster; the screen stays on.
+  Power is estimated from air flow (MAF, else absolute load × displacement, else speed-density
+  from MAP and IAT) at 30 % thermal efficiency, ignoring extra fuel when rich: for comparing runs,
+  not a dyno figure. Logged as `power_estimate` rows.
+- **Vehicles** (Connect → Vehicle → Change): Genesis Coupe 2.0T (BK2); **S2000 (AP1)** on
+  K-line ISO 9141-2 (`ATSP3`, headers off, one PID per request, codes over several lines);
+  **Civic Si (FA5)** and **BMW 330i (E46)**, engine data only, with automatic protocol
+  detection until their protocols are confirmed. Changing vehicle starts a new session CSV named
+  after it (the app restarts). Vehicles without a wheel or ABS mapping say so instead of failing;
+  calibration and CAN mappings are saved per vehicle.
+- **K-line:** the ELM's `BUS INIT: ...OK` notice is no longer taken for an error.
+- **CAN explorer:** the ID list folds away once captures exist, so the ranking is near the top.
+- Tests (83): BUS INIT handling, the power estimate (MAF, rich/lean, speed-density), profiles,
+  the S2000 over K-line on the demo adapter (protocol 3, live data, codes, no wheel/ABS
+  mapping), and K-line multi-line codes.
+
+**Not done yet:** Wi-Fi adapters (TCP 35000) and the FA5/E46 protocol confirmation, which needs
+the cars.
+
 ### Phase 3 — CAN explorer
 
 - **Tools tab** now holds the Terminal and the **CAN explorer**.

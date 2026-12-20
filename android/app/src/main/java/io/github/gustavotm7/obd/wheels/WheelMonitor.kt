@@ -57,7 +57,9 @@ class WheelMonitor(
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val windowMs: Long = 1500,
 ) {
-    private val cfg = requireNotNull(profile.wheels) { "${profile.id} has no wheel mapping" }
+    /** False for vehicles without a wheel-counter mapping; then nothing can be started. */
+    val supported = profile.wheels != null
+    private val cfg = profile.wheels ?: io.github.gustavotm7.obd.vehicles.WheelConfig("000", listOf(0, 1, 2, 3), listOf(1, 1, 1, 1), 1, 2.0)
     private val canMonitor = CanMonitor(session, logger, monoClock)
     private val calc = PulseSpeedCalculator(cfg.pulsesPerRev.toIntArray(), circumferenceM)
 
@@ -109,6 +111,10 @@ class WheelMonitor(
 
     fun start() {
         if (isRunning) return
+        if (!supported) {
+            _state.value = _state.value.copy(error = "${profile.displayName} has no wheel-speed mapping yet")
+            return
+        }
         if (session.state.value !is SessionState.Ready) {
             _state.value = _state.value.copy(error = "Connect to the adapter first")
             return

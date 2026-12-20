@@ -40,6 +40,17 @@ import java.io.File
 
 @Composable
 fun LogScreen(vm: MainViewModel) {
+    var viewing by remember { mutableStateOf<File?>(null) }
+    androidx.activity.compose.BackHandler(enabled = viewing != null) { viewing = null }
+    viewing?.let { f ->
+        LogViewer(f, onBack = { viewing = null })
+        return
+    }
+    LogList(vm, onView = { vm.logger.flush(); viewing = it })
+}
+
+@Composable
+private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
     val context = LocalContext.current
     val current = vm.logger.file
     var rows by remember { mutableLongStateOf(vm.logger.rowCount) }
@@ -70,6 +81,11 @@ fun LogScreen(vm: MainViewModel) {
                 Text("$rows rows · ${current.length() / 1024} KB", color = Palette.muted)
                 Spacer(Modifier.height(12.dp))
                 BigButton("Share CSV", { vm.logger.flush(); share(context, current) })
+                androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BigOutlinedButton("View", { onView(current) }, Modifier.weight(1f))
+                    BigOutlinedButton("Analyse", { vm.analyseFile(current) }, Modifier.weight(1f))
+                }
             }
         }
         item {
@@ -86,17 +102,19 @@ fun LogScreen(vm: MainViewModel) {
                     Label("Earlier sessions")
                     older.forEachIndexed { i, f ->
                         if (i > 0) HorizontalDivider(color = Palette.line)
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(f.name, style = MaterialTheme.typography.bodyMedium)
-                                Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+                        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                            Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+                            Row {
+                                TextButton(onClick = { onView(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("View") }
+                                TextButton(onClick = { vm.analyseFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Analyse") }
+                                TextButton(onClick = { vm.replayFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replay") }
+                                TextButton(onClick = { share(context, f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") }
                             }
-                            TextButton(onClick = { share(context, f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") }
                         }
                     }
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                    BigOutlinedButton("Share all sessions", { vm.logger.flush(); shareAll(context, listOf(current) + older) })
                 }
             }
         }
@@ -150,4 +168,14 @@ private fun AnalyseCard(vm: MainViewModel) {
             }
         }
     }
+}
+
+private fun shareAll(context: Context, files: List<File>) {
+    val uris = ArrayList(files.map { FileProvider.getUriForFile(context, context.packageName + ".files", it) })
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+        type = "text/csv"
+        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, "Share ${files.size} sessions"))
 }

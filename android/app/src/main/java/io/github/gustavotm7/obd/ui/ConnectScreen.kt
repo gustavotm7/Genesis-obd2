@@ -154,6 +154,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Spacer(Modifier.height(4.dp)) }
+        item { VehicleCard(vm) }
         if (error != null) {
             item {
                 SectionCard {
@@ -284,5 +285,52 @@ private fun DeviceRow(d: FoundDevice, onClick: () -> Unit) {
             )
             d.rssi?.let { Text("$it dBm", style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
         }
+    }
+}
+
+@Composable
+private fun VehicleCard(vm: MainViewModel) {
+    val context = LocalContext.current
+    var picking by remember { mutableIntStateOf(0) }
+    SectionCard {
+        Label("Vehicle")
+        Text(vm.profile.displayName, style = MaterialTheme.typography.titleMedium)
+        Text(vm.profile.notes, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        Spacer(Modifier.height(8.dp))
+        BigOutlinedButton("Change vehicle", { picking = 1 })
+    }
+    if (picking == 1) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { picking = 0 },
+            title = { Text("Vehicle") },
+            text = {
+                Column {
+                    Text(
+                        "Changing vehicle starts a new session file named after it; the app restarts.",
+                        style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+                    )
+                    io.github.gustavotm7.obd.vehicles.Vehicles.all.forEach { v ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
+                                picking = 0
+                                vm.selectVehicle(v.id) {
+                                    val i = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                    context.startActivity(i)
+                                    Runtime.getRuntime().exit(0)
+                                }
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                (if (v.id == vm.profile.id) "● " else "○ ") + v.displayName,
+                                fontWeight = if (v.id == vm.profile.id) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { picking = 0 }) { Text("Close") } },
+        )
     }
 }

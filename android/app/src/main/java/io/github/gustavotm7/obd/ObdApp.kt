@@ -17,14 +17,16 @@ import java.io.File
 /** App-wide singletons. Created once per process, so the adapter link survives screen changes. */
 class AppGraph(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val profile = Vehicles.default
+    val prefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
+
+    /** Chosen on the Connect tab; changing it starts a new session (and session CSV). */
+    val profile = Vehicles.byId(prefs.getString("vehicle", null))
     val logDir = File(context.filesDir, "logs")
 
     /** The session CSV is created here, at app start, and used for the whole session. */
     val logger = SessionLogger(logDir, profile.id)
     val session = ElmSession(scope, logger)
     val scanner = BluetoothScanner(context)
-    val prefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
 
     /** Tyre circumference in metres, calibrated per vehicle. */
     var circumferenceM: Double

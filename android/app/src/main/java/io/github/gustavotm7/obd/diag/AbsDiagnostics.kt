@@ -72,7 +72,10 @@ class AbsDiagnostics(
         }
     }
 
+    val supported = profile.absRequestId != null
+
     private suspend fun run(what: String, block: suspend () -> DiagResult): DiagResult {
+        if (!supported) return DiagResult(false, message = "No ABS module address for ${profile.displayName} yet")
         val result = try {
             session.exclusive {
                 link = this

@@ -143,11 +143,23 @@ class DemoTransport(
     private fun handle(cmd: String): String? {
         if (cmd.startsWith("AT")) return handleAt(cmd.substring(2))
         if (cmd.isEmpty() || cmd.any { it !in "0123456789ABCDEF" } || cmd.length % 2 != 0) return reply("?")
-        if (protocol != "6" && protocol != "0") return reply("NO DATA")
-        val searching = if (protocol == "0" && !searched) {
-            searched = true; protocol = "6"; "SEARCHING...${eol()}"
-        } else ""
+        if (protocol !in listOf("6", "3", "0")) return reply("NO DATA")
+        val searching = when {
+            protocol == "0" && !searched -> { searched = true; protocol = "6"; "SEARCHING...${eol()}" }
+            protocol == "3" && !searched -> { searched = true; "BUS INIT: ...OK${eol()}" }
+            else -> ""
+        }
         val bytes = cmd.chunked(2).map { it.toInt(16) }
+        if (protocol == "3") {
+            // K-line (ISO 9141-2): one PID per request, no headers/PCI, codes 3 per line.
+            val r = when {
+                bytes.size == 2 && bytes[0] == 0x01 -> pid(bytes[1])?.let { listOf(0x41, bytes[1]) + it }
+                bytes == listOf(0x03) -> listOf(0x43, 0, 0, 0, 0, 0, 0)
+                bytes == listOf(0x04) -> listOf(0x44)
+                else -> null
+            } ?: return searching + reply("NO DATA")
+            return searching + reply(r.joinToString(if (spaces) " " else "") { "%02X".format(it) })
+        }
         val (rxId, payload) = ecuReply(bytes) ?: return searching + reply("NO DATA")
         return searching + reply(*formatIsoTp(rxId, payload).toTypedArray())
     }
@@ -160,8 +172,8 @@ class DemoTransport(
             a == "I" -> reply("ELM327 v1.5")
             a == "@1" -> reply("OBDII to RS232 Interpreter")
             a == "RV" -> reply("12.4V")
-            a == "DP" -> reply(if (protocol == "6") "ISO 15765-4 (CAN 11/500)" else "AUTO")
-            a == "DPN" -> reply(if (protocol == "6") "6" else "A0")
+            a == "DP" -> reply(when (protocol) { "6" -> "ISO 15765-4 (CAN 11/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
+            a == "DPN" -> reply(when (protocol) { "6" -> "6"; "3" -> "3"; else -> "A0" })
             a == "E0" -> { echo = false; ok() }
             a == "E1" -> { echo = true; ok() }
             a == "L0" -> { linefeeds = false; ok() }

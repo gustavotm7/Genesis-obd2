@@ -39,6 +39,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val logDir = g.logDir
     val profile = g.profile
     val wheels = g.wheels
+    val absSupported get() = g.abs.supported
     val gps = io.github.gustavotm7.obd.gps.GpsSpeed(app)
 
     private val _term = MutableStateFlow(listOf(TermLine(TermLine.Kind.INFO, "Terminal ready. Commands are checked before they are sent.")))
@@ -172,11 +173,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _analysing = MutableStateFlow(false)
     val analysing: StateFlow<Boolean> = _analysing.asStateFlow()
 
-    fun analyseLog(uri: android.net.Uri) {
-        val cfg = profile.wheels ?: return
+    fun analyseLog(uri: android.net.Uri) = analyse { readLog(uri) }
+
+    fun analyseFile(f: java.io.File) = analyse {
+        logger.flush()
+        f.name to io.github.gustavotm7.obd.log.LogReader.readFrames(f.readText(), profile.wheels?.canId ?: "4B1")
+    }
+
+    fun replayFile(f: java.io.File) {
+        stopScan()
+        g.scope.launch {
+            logger.flush()
+            val frames = io.github.gustavotm7.obd.log.LogReader.readFrames(f.readText(), profile.wheels?.canId ?: "4B1")
+            if (frames.isEmpty()) {
+                _replayError.value = "No ${profile.wheels?.canId ?: "4B1"} frames in ${f.name}"
+                return@launch
+            }
+            _replayError.value = null
+            session.connect(DemoTransport(replay = compressGaps(frames), replayName = f.name), profile)
+        }
+    }
+
+    private fun analyse(read: () -> Pair<String, List<io.github.gustavotm7.obd.log.RecordedFrame>>) {
+        val cfg = profile.wheels ?: run {
+            _analysis.value = Analysis("", 0, null, "${profile.displayName} has no wheel mapping")
+            return
+        }
         _analysing.value = true
         g.scope.launch {
-            val (name, frames) = readLog(uri)
+            val (name, frames) = read()
             _analysis.value = if (frames.isEmpty()) {
                 Analysis(name, 0, null, "No ${cfg.canId} frames found")
             } else {
@@ -195,6 +220,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         g.scope.launch { session.disconnect() }
+    }
+
+    // ---------------------------------------------------------------- vehicle
+
+    /**
+     * Switches vehicle. The session CSV is named after the vehicle and created at app start, so a
+     * new vehicle means a new session: the choice is saved and the app restarts.
+     */
+    @android.annotation.SuppressLint("ApplySharedPref") // commit: the process exits right after
+    fun selectVehicle(id: String, restart: () -> Unit) {
+        if (id == profile.id) return
+        logger.log(Source.SYS, name = "vehicle_change", rawHex = "${profile.id} -> $id")
+        g.prefs.edit().putString("vehicle", id).commit()
+        g.scope.launch {
+            runCatching { session.disconnect() }
+            logger.close()
+            restart()
+        }
     }
 
     // ---------------------------------------------------------------- wheels
@@ -219,7 +262,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val busy: String? = null,
         val message: String? = null,
         val confirmClear: Boolean = false,
+        val dash: Boolean = false,
+        val power: io.github.gustavotm7.obd.obd.Power.Estimate? = null,
+        val peakBoostBar: Double? = null,
+        val peakCv: Double? = null,
+        val minTiming: Double? = null,
     )
+
+    private var lastPowerLog = 0L
+    private fun power() = _engine.value.power != null && System.currentTimeMillis() - lastPowerLog > 500
+    private fun logPower() {
+        lastPowerLog = System.currentTimeMillis()
+        _engine.value.power?.let {
+            logger.log(Source.CALC, name = "power_estimate", rawHex = it.method, value = "%.0f".format(java.util.Locale.US, it.cv), unit = "CV")
+        }
+    }
+
+    fun resetPeaks() = _engine.update { it.copy(peakBoostBar = null, peakCv = null, minTiming = null) }
 
     private val _engine = MutableStateFlow(EngineState())
     val engine: StateFlow<EngineState> = _engine.asStateFlow()
@@ -239,18 +298,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startLive() {
+    /** Polls the full list, or with [dash] the dashboard's smaller, faster set. */
+    fun startLive(dash: Boolean = false) {
         if (liveJob?.isActive == true) return
-        _engine.update { it.copy(live = true, message = null) }
+        _engine.update { it.copy(live = true, dash = dash, message = null) }
         liveJob = g.scope.launch {
             try {
                 val sup = g.obd.supportedPids()
                 _engine.update { it.copy(supported = sup) }
-                val pids = io.github.gustavotm7.obd.obd.Pids.LIVE.filter { it in sup }
+                val list = if (dash) io.github.gustavotm7.obd.obd.Pids.DASH else io.github.gustavotm7.obd.obd.Pids.LIVE
+                val pids = list.filter { it in sup }
                 while (_engine.value.live) {
                     val v = g.obd.readLive(pids)
-                    _engine.update { it.copy(values = it.values + v) }
-                    delay(150)
+                    _engine.update { st ->
+                        val all = st.values + v
+                        val raw = all.mapValues { it.value.value }
+                        val boost = raw[0x0B]?.let { m -> raw[0x33]?.let { b -> (m - b) / 100 } }
+                        val power = io.github.gustavotm7.obd.obd.Power.estimate(raw, profile.displacementL)
+                        st.copy(
+                            values = all,
+                            power = power,
+                            peakBoostBar = maxOf(st.peakBoostBar ?: -9.0, boost ?: -9.0).takeIf { it > -9 },
+                            peakCv = maxOf(st.peakCv ?: 0.0, power?.cv ?: 0.0).takeIf { it > 0 },
+                            minTiming = raw[0x0E]?.let { t -> minOf(st.minTiming ?: t, t) } ?: st.minTiming,
+                        )
+                    }
+                    if (power()) logPower()
+                    delay(if (dash) 50 else 150)
                 }
             } catch (e: Exception) {
                 _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }

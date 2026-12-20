@@ -36,13 +36,17 @@ object Pids {
         Pid(0x34, "Lambda (O2 S1, current)", "λ", 4) { ab(it) * 2 / 65536 },
         Pid(0x3C, "Catalyst temperature B1S1", "°C", 2) { ab(it) / 10 - 40 },
         Pid(0x42, "Control module voltage", "V", 2) { ab(it) / 1000 },
+        Pid(0x43, "Absolute load", "%", 2) { ab(it) * 100 / 255 },
         Pid(0x44, "Commanded lambda", "λ", 2) { ab(it) * 2 / 65536 },
         Pid(0x46, "Ambient air temperature", "°C", 1) { a(it) - 40 },
         Pid(0x5C, "Oil temperature", "°C", 1) { a(it) - 40 },
     ).associateBy { it.pid }
 
     /** What the Engine tab polls, in order, if the car supports it. */
-    val LIVE = listOf(0x0C, 0x0D, 0x05, 0x0F, 0x0B, 0x33, 0x0E, 0x11, 0x04, 0x06, 0x07, 0x24, 0x34, 0x44, 0x42, 0x5C)
+    val LIVE = listOf(0x0C, 0x0D, 0x05, 0x0F, 0x0B, 0x33, 0x0E, 0x11, 0x04, 0x06, 0x07, 0x24, 0x34, 0x44, 0x42, 0x5C, 0x10)
+
+    /** The dashboard's smaller set, polled faster. */
+    val DASH = listOf(0x0C, 0x0B, 0x33, 0x0E, 0x0F, 0x24, 0x34, 0x11, 0x05, 0x10, 0x43, 0x0D)
 
     fun decode(pid: Int, data: List<Int>): PidValue? {
         val p = ALL[pid] ?: return null

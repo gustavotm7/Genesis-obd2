@@ -88,9 +88,18 @@ private fun ExplorerScreen(vm: MainViewModel) {
             )
             Spacer(Modifier.height(8.dp))
             BigButton("Find IDs", vm::discoverIds, enabled = idle)
+            // Once a capture exists the list folds away, so the ranking is near the top.
+            var showIds by remember(st.a == null && st.b == null) { mutableStateOf(st.a == null && st.b == null) }
             if (st.seen.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("${st.seen.size} IDs · tick the ones to capture", color = Palette.muted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${st.selected.size} of ${st.seen.size} IDs ticked", color = Palette.muted, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showIds = !showIds }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (showIds) "Hide list" else "Show list")
+                    }
+                }
+            }
+            if (st.seen.isNotEmpty() && showIds) {
                 st.seen.forEach { s ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { vm.toggleId(s.id) },

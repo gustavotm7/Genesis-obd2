@@ -78,6 +78,19 @@ fun WheelsScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
         onDispose { hostView.keepScreenOn = false }
     }
 
+    if (!vm.wheels.supported) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            SectionCard {
+                Text("No wheel-speed mapping for ${vm.profile.displayName}", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "The wheel monitor needs the CAN ID and bytes of the wheel counters. Find them with Tools → CAN explorer " +
+                        "(capture parked vs rolling); this vehicle may only offer engine data (Diag tab).",
+                    color = Palette.muted,
+                )
+            }
+        }
+        return
+    }
     BackHandler(enabled = view != WheelView.LIVE) { view = WheelView.LIVE }
     when (view) {
         WheelView.LIVE -> LiveView(
@@ -338,8 +351,15 @@ fun AbsCard(vm: MainViewModel) {
     val session by vm.session.state.collectAsStateWithLifecycle()
     val connected = session is SessionState.Ready
 
+    if (!vm.absSupported) {
+        SectionCard {
+            Label("ABS / ESC module")
+            Text("No ABS module address for ${vm.profile.displayName} yet.", color = Palette.muted)
+        }
+        return
+    }
     SectionCard {
-        Label("ABS / ESC module codes (7D1)")
+        Label("ABS / ESC module codes (${vm.profile.absRequestId})")
         when {
             busy != null -> Text(busy!!, color = Palette.muted)
             result == null -> Text("Not read yet", color = Palette.muted)

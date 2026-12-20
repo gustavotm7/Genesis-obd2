@@ -1,20 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A wheel with four coloured sensor marks (FL, FR, RL, RR). 108 dp canvas, 72 dp safe zone. -->
+<!-- OBD Bench: the OBD-II (J1962) connector with a live signal trace running through it and a
+     cursor dot where the scope is sampling. 108 dp canvas, artwork inside the 66 dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:strokeColor="#ECEEF5"
-        android:strokeWidth="5"
-        android:fillColor="#00000000"
-        android:pathData="M54,30a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
-    <path
-        android:fillColor="#ECEEF5"
-        android:pathData="M54,47a7,7 0,1 1,0 14a7,7 0,1 1,0 -14z" />
-    <path android:fillColor="#4FC3F7" android:pathData="M51,33h6v10h-6z" />
-    <path android:fillColor="#B388FF" android:pathData="M65,51h10v6h-10z" />
-    <path android:fillColor="#FF7043" android:pathData="M51,65h6v10h-6z" />
-    <path android:fillColor="#9CCC65" android:pathData="M33,51h10v6h-10z" />
+    <!-- Artwork drawn on a 106-unit grid, scaled to 84% so it stays inside the 66 dp safe zone. -->
+    <group android:pivotX="53" android:pivotY="53" android:scaleX="0.84" android:scaleY="0.84"
+        android:translateX="1" android:translateY="1">
+        <!-- Connector shell -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EBEEF8"
+            android:strokeWidth="3"
+            android:strokeLineJoin="round"
+            android:pathData="M30,36H78Q82.5,36 81.6,40.4L76.6,66.2Q75.8,70 71.8,70H36.2Q32.2,70 31.4,66.2L26.4,40.4Q25.5,36 30,36Z" />
+        <!-- 16 pins, two rows of 8 -->
+        <path android:fillColor="#6A76A0" android:pathData="M33.30,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM38.90,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM44.50,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM50.10,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM55.70,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM61.30,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM66.90,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM72.50,42.00h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM34.70,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM39.90,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM45.10,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM50.30,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM55.50,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM60.70,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM65.90,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2zM71.10,60.50h0.60a1.2,1.2 0,0 1,1.2,1.2v2.00a1.2,1.2 0,0 1,-1.2,1.2h-0.60a1.2,1.2 0,0 1,-1.2,-1.2v-2.00a1.2,1.2 0,0 1,1.2,-1.2z" />
+        <!-- Dark knock-out under the trace so it separates from the shell and pins -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#090C15"
+            android:strokeWidth="9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M21,53H37L40.5,47.5L45,62L50.5,38L56,66L60.5,49L63.5,53H80" />
+        <!-- The trace -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeWidth="4.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M21,53H37L40.5,47.5L45,62L50.5,38L56,66L60.5,49L63.5,53H80">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="21" android:startY="53"
+                    android:endX="80" android:endY="53">
+                    <item android:offset="0" android:color="#FF2F55E0" />
+                    <item android:offset="0.6" android:color="#FF5B8CFF" />
+                    <item android:offset="1" android:color="#FF9DB8FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Cursor dot -->
+        <path android:fillColor="#090C15" android:pathData="M81,46.2a6.8,6.8 0,1 1,0,13.6a6.8,6.8 0,1 1,0,-13.6z" />
+        <path android:fillColor="#FF7043" android:pathData="M81,49a4,4 0,1 1,0,8a4,4 0,1 1,0,-8z" />
+    </group>
 </vector>

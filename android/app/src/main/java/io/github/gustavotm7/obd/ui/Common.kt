@@ -1,5 +1,10 @@
 package io.github.gustavotm7.obd.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +22,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+/**
+ * Puts [text] on the clipboard. Android 13+ shows its own "Copied" confirmation, so the toast is
+ * only for older versions.
+ */
+fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+}
 
 /** Full-width 48 dp+ primary button. */
 @Composable

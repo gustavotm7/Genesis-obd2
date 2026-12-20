@@ -111,6 +111,35 @@ abstract class Workflow(val title: String, val steps: Int) {
         }
         return out
     }
+
+    /**
+     * Samples every [intervalMs] until [stop] says so, the user taps [finishLabel], or
+     * [maxSeconds] pass. Returns all non-null samples.
+     */
+    protected suspend fun <T> measureUntil(
+        index: Int, title: String, instruction: String, maxSeconds: Double, intervalMs: Long,
+        finishLabel: String, sample: suspend () -> T?, readouts: (T?, List<T>) -> List<Readout>,
+        stop: (List<T>) -> Boolean = { false },
+    ): List<T> {
+        val out = mutableListOf<T>()
+        val start = System.nanoTime()
+        var last: T? = null
+        val finish = CompletableDeferred<UserAction>()
+        waiting = finish
+        try {
+            while (!finish.isCompleted) {
+                val t = (System.nanoTime() - start) / 1e9
+                if (t >= maxSeconds * timeScale || (out.isNotEmpty() && stop(out))) break
+                show(StepView(index, steps, title, instruction, readouts(last, out), progress = (t / (maxSeconds * timeScale)).toFloat(), secondary = finishLabel))
+                last = sample()
+                last?.let { out += it }
+                delay((intervalMs * timeScale).toLong().coerceAtLeast(20))
+            }
+        } finally {
+            waiting = null
+        }
+        return out
+    }
 }
 
 private fun f1(v: Double?) = v?.let { "%.1f".format(Locale.US, it) } ?: "–"

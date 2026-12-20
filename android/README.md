@@ -1,4 +1,4 @@
-# Genesis OBD — Android app
+# OBD Bench — Android app
 
 Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
@@ -44,9 +44,9 @@ Every push that changes `android/` runs **Actions → Android APK**, which runs 
 builds a debug APK.
 
 - **From `main`:** open the repository's **Releases → "Android debug build (latest)"** and tap
-  `GenesisOBD-debug.apk`. This is the easiest route on a phone.
+  `OBDBench-debug.apk`. This is the easiest route on a phone.
 - **From any branch (or `main`):** **Actions → latest "Android APK" run → Artifacts →
-  `GenesisOBD-debug-<n>`**. Artifacts download as a `.zip` (you need to be signed in to GitHub);
+  `OBDBench-debug-<n>`**. Artifacts download as a `.zip` (you need to be signed in to GitHub);
   open it in Files and tap the `.apk` inside.
 
 The APK is signed with the debug key in `keystore/debug.keystore` (debug only, password
@@ -87,6 +87,40 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### OBD Bench: new name, icon, VIN copy
+
+- The app is now **OBD Bench** (was Genesis OBD). The package id is unchanged, so the new build
+  installs over the old one and keeps its settings. The APK is now `OBDBench-debug.apk`.
+- **New icon:** the OBD-II connector with a live signal trace running through it, on a dark
+  oscilloscope grid. Vector adaptive icon, with a one-colour layer for Android 13+ themed icons.
+- **Copy the VIN:** the camera scanner's result has a **Copy** button next to Use VIN. On
+  Overview, tap the **VIN (ECU)** or **VIN (plate)** row to copy it (marked COPY). Android 13+
+  confirms the copy itself; older versions show a short toast.
+
+### Workflows, second batch
+
+- **Sensor sanity (key on, engine off):** cold-soaked temperature sensors must agree within 5 °C
+  (with ambient as a third reference, the odd one out is named); MAP must equal barometric ±3 kPa;
+  throttle at rest; MAF ≈ 0 g/s; readings at the end of a sensor's range flag a circuit fault.
+  Refuses to judge with the engine running, and skips the temperature check on a warm engine.
+- **Thermostat / warm-up (P0128):** records coolant from a cold start (to 88 °C or 25 min, or Finish):
+  a plateau below 75 °C for 3 min → **thermostat stuck open**; time to 80 °C; overheating > 110 °C.
+- **Turbo pull** (turbo cars only): one full-throttle pull, stops when you lift. Peak boost and rpm,
+  90 % spool rpm, taper by redline, power ≈, **lean under boost (λ > 0.85) flagged as a problem**,
+  sudden timing drops (≥ 4° within 0.6 s: likely knock retard), intake heat soak.
+- **Emissions readiness drive:** lists incomplete monitors with generic drive-cycle hints and
+  updates every 10 s while driving; finishes when all are complete or you stop.
+- **After-repair check:** scans every system, offers to clear, waits for your test drive, rescans
+  and reports what is gone, what came back, and what is new.
+- **Wheel speed sensor (C1207)** (Genesis): checklist (wiring/connector, air gap 0.5–1.5 mm and
+  bolt 6.9–10.8 N·m, tone ring and bearing), ABS codes with optional clear, then a highway drive
+  with the wheel monitor showing RL, RR, RL/RR and km above 95 km/h; stops at the first fault onset.
+  Result: reproduced at X km/h, or no fault in N km above 95 km/h (≥ 20 km to call it fixed).
+- The runner gains "measure until a condition or Finish". Profiles gain `turbo`; workflows a car
+  can't use are hidden.
+- Tests (113): every new rule, plus sensor sanity, warm-up, turbo pull, readiness drive,
+  after-repair and the wheel-sensor drive run end to end on demo cars.
 
 ### VIN scanner (camera)
 

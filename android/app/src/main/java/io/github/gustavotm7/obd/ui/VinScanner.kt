@@ -85,6 +85,7 @@ private fun Scanner(onDismiss: () -> Unit, onResult: (String) -> Unit) {
     val owner = LocalLifecycleOwner.current
     var live by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<VinStabiliser.Result?>(null) }
+    var copied by remember { mutableStateOf(false) }
     var torch by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -174,7 +175,11 @@ private fun Scanner(onDismiss: () -> Unit, onResult: (String) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BigOutlinedButton("Rescan", { stabiliser.reset(); result = null; live = null }, Modifier.weight(1f))
+                    BigOutlinedButton("Rescan", { stabiliser.reset(); result = null; live = null; copied = false }, Modifier.weight(1f))
+                    BigOutlinedButton(if (copied) "Copied" else "Copy", {
+                        copyToClipboard(context, "VIN", r.vin)
+                        copied = true
+                    }, Modifier.weight(1f))
                     BigButton("Use VIN", { onResult(r.vin) }, Modifier.weight(1f))
                 }
             }

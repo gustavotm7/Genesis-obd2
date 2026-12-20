@@ -53,12 +53,12 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk "out/GenesisOBD-debug-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "out/OBDBench-debug-${GITHUB_RUN_NUMBER}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GenesisOBD-debug-${{ github.run_number }}
+          name: OBDBench-debug-${{ github.run_number }}
           path: android/out/*.apk
           if-no-files-found: error
 
@@ -76,13 +76,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK="out/GenesisOBD-debug-${GITHUB_RUN_NUMBER}.apk"
-          cp "$APK" out/GenesisOBD-debug.apk
-          NOTES="Debug build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}. Download GenesisOBD-debug.apk and install it over the previous version."
+          APK="out/OBDBench-debug-${GITHUB_RUN_NUMBER}.apk"
+          cp "$APK" out/OBDBench-debug.apk
+          NOTES="Debug build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}. Download OBDBench-debug.apk and install it over the previous version."
           if gh release view android-debug >/dev/null 2>&1; then
-            gh release edit android-debug --notes "$NOTES"
+            gh release edit android-debug --title "OBD Bench debug build (latest)" --notes "$NOTES"
           else
             gh release create android-debug --prerelease --target "$GITHUB_SHA" \
-              --title "Android debug build (latest)" --notes "$NOTES"
+              --title "OBD Bench debug build (latest)" --notes "$NOTES"
           fi
-          gh release upload android-debug out/GenesisOBD-debug.apk --clobber
+          gh release upload android-debug out/OBDBench-debug.apk --clobber
+          # The app was called Genesis OBD before; drop the old file so only one APK is offered.
+          gh release delete-asset android-debug GenesisOBD-debug.apk -y 2>/dev/null || true

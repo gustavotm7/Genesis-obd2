@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "GenesisOBD"
+rootProject.name = "OBDBench"
 include(":app")

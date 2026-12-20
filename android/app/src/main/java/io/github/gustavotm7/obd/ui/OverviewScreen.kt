@@ -108,7 +108,7 @@ fun OverviewScreen(
         SectionCard {
             KV("Model", vm.profile.displayName, mono = false)
             engine.vin?.let { v ->
-                KV("VIN (ECU)", v)
+                KV("VIN (ECU)", v, copy = v)
                 ObdService.modelYear(v)?.let { y -> KV("Year", y.toString()) }
             }
             plate?.let { p ->
@@ -125,6 +125,7 @@ fun OverviewScreen(
                         ecu == p -> Palette.ok
                         else -> Palette.bad
                     },
+                    copy = p,
                 )
             }
             info?.let {

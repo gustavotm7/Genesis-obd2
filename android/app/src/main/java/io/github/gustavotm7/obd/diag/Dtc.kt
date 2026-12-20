@@ -10,7 +10,7 @@ data class Dtc(
 ) {
     enum class Protocol { KWP, UDS, OBD }
 
-    val description: String? get() = DESCRIPTIONS[code]
+    val description: String? get() = DtcDescriptions.describe(code)
     val statusHex: String get() = "%02X".format(status)
 
     /** Readable status bits for this protocol. */
@@ -19,6 +19,22 @@ data class Dtc(
             Protocol.KWP -> kwpStatus(status)
             Protocol.UDS -> udsStatus(status)
             Protocol.OBD -> "" // modes 03/07/0A carry no status byte
+        }
+
+    /** Short status labels for the code list: Active, Stored, Pending, Lamp… */
+    val chips: List<String>
+        get() = when (protocol) {
+            Protocol.KWP -> listOfNotNull(
+                when ((status shr 5) and 3) { 3 -> "Active"; 2 -> "Pending"; 1 -> "Stored"; else -> null },
+                if (status and 0x80 != 0) "Lamp" else null,
+            )
+            Protocol.UDS -> listOfNotNull(
+                if (status and 0x01 != 0) "Active" else null,
+                if (status and 0x08 != 0) "Confirmed" else null,
+                if (status and 0x04 != 0) "Pending" else null,
+                if (status and 0x80 != 0) "Lamp" else null,
+            )
+            Protocol.OBD -> emptyList()
         }
 
     companion object {

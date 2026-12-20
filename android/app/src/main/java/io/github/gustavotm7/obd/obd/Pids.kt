@@ -4,6 +4,8 @@ import java.util.Locale
 
 /** One decoded value. */
 data class PidValue(val pid: Int, val name: String, val value: Double, val unit: String, val raw: List<Int>) {
+    val short: String get() = Pids.ALL[pid]?.short ?: name
+
     fun text(): String = when {
         unit == "rpm" || unit == "km/h" || unit == "°C" || unit == "kPa" -> "%.0f".format(Locale.US, value)
         unit == "λ" -> "%.3f".format(Locale.US, value)
@@ -13,33 +15,33 @@ data class PidValue(val pid: Int, val name: String, val value: Double, val unit:
 }
 
 /** A mode 01 / 02 PID: SAE J1979 formula on data bytes A, B, C, D. Metric units throughout. */
-class Pid(val pid: Int, val name: String, val unit: String, val bytes: Int, val decode: (List<Int>) -> Double)
+class Pid(val pid: Int, val name: String, val unit: String, val bytes: Int, val short: String, val decode: (List<Int>) -> Double)
 
 object Pids {
     private fun a(d: List<Int>) = d[0].toDouble()
     private fun ab(d: List<Int>) = (d[0] * 256 + d[1]).toDouble()
 
     val ALL: Map<Int, Pid> = listOf(
-        Pid(0x04, "Engine load", "%", 1) { a(it) * 100 / 255 },
-        Pid(0x05, "Coolant", "°C", 1) { a(it) - 40 },
-        Pid(0x06, "Short-term fuel trim", "%", 1) { (a(it) - 128) * 100 / 128 },
-        Pid(0x07, "Long-term fuel trim", "%", 1) { (a(it) - 128) * 100 / 128 },
-        Pid(0x0B, "Intake manifold pressure", "kPa", 1) { a(it) },
-        Pid(0x0C, "Engine speed", "rpm", 2) { ab(it) / 4 },
-        Pid(0x0D, "Vehicle speed", "km/h", 1) { a(it) },
-        Pid(0x0E, "Ignition timing", "°", 1) { a(it) / 2 - 64 },
-        Pid(0x0F, "Intake air temperature", "°C", 1) { a(it) - 40 },
-        Pid(0x10, "Air flow", "g/s", 2) { ab(it) / 100 },
-        Pid(0x11, "Throttle position", "%", 1) { a(it) * 100 / 255 },
-        Pid(0x24, "Lambda (O2 S1, wide band)", "λ", 4) { ab(it) * 2 / 65536 },
-        Pid(0x33, "Barometric pressure", "kPa", 1) { a(it) },
-        Pid(0x34, "Lambda (O2 S1, current)", "λ", 4) { ab(it) * 2 / 65536 },
-        Pid(0x3C, "Catalyst temperature B1S1", "°C", 2) { ab(it) / 10 - 40 },
-        Pid(0x42, "Control module voltage", "V", 2) { ab(it) / 1000 },
-        Pid(0x43, "Absolute load", "%", 2) { ab(it) * 100 / 255 },
-        Pid(0x44, "Commanded lambda", "λ", 2) { ab(it) * 2 / 65536 },
-        Pid(0x46, "Ambient air temperature", "°C", 1) { a(it) - 40 },
-        Pid(0x5C, "Oil temperature", "°C", 1) { a(it) - 40 },
+        Pid(0x04, "Engine load", "%", 1, "LOAD") { a(it) * 100 / 255 },
+        Pid(0x05, "Coolant", "°C", 1, "ECT") { a(it) - 40 },
+        Pid(0x06, "Short-term fuel trim", "%", 1, "STFT B1") { (a(it) - 128) * 100 / 128 },
+        Pid(0x07, "Long-term fuel trim", "%", 1, "LTFT B1") { (a(it) - 128) * 100 / 128 },
+        Pid(0x0B, "Intake manifold pressure", "kPa", 1, "MAP") { a(it) },
+        Pid(0x0C, "Engine speed", "rpm", 2, "RPM") { ab(it) / 4 },
+        Pid(0x0D, "Vehicle speed", "km/h", 1, "VSS") { a(it) },
+        Pid(0x0E, "Ignition timing", "°", 1, "SPARK ADV") { a(it) / 2 - 64 },
+        Pid(0x0F, "Intake air temperature", "°C", 1, "IAT") { a(it) - 40 },
+        Pid(0x10, "Air flow", "g/s", 2, "MAF") { ab(it) / 100 },
+        Pid(0x11, "Throttle position", "%", 1, "TPS") { a(it) * 100 / 255 },
+        Pid(0x24, "Lambda (O2 S1, wide band)", "λ", 4, "λ O2S1") { ab(it) * 2 / 65536 },
+        Pid(0x33, "Barometric pressure", "kPa", 1, "BARO") { a(it) },
+        Pid(0x34, "Lambda (O2 S1, current)", "λ", 4, "λ O2S1 (I)") { ab(it) * 2 / 65536 },
+        Pid(0x3C, "Catalyst temperature B1S1", "°C", 2, "CAT TEMP") { ab(it) / 10 - 40 },
+        Pid(0x42, "Control module voltage", "V", 2, "ECU V") { ab(it) / 1000 },
+        Pid(0x43, "Absolute load", "%", 2, "ABS LOAD") { ab(it) * 100 / 255 },
+        Pid(0x44, "Commanded lambda", "λ", 2, "λ CMD") { ab(it) * 2 / 65536 },
+        Pid(0x46, "Ambient air temperature", "°C", 1, "AAT") { a(it) - 40 },
+        Pid(0x5C, "Oil temperature", "°C", 1, "EOT") { a(it) - 40 },
     ).associateBy { it.pid }
 
     /** What the Engine tab polls, in order, if the car supports it. */

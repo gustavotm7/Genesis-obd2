@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.bt.BtPermissions
 import io.github.gustavotm7.obd.bt.FoundDevice
@@ -44,7 +45,7 @@ import io.github.gustavotm7.obd.elm.SessionState
 fun ConnectScreen(vm: MainViewModel, onConnected: () -> Unit = {}) {
     val state by vm.session.state.collectAsStateWithLifecycle()
     when (val s = state) {
-        is SessionState.Ready -> ConnectedView(s.info, onDisconnect = vm::disconnect, onWheels = onConnected)
+        is SessionState.Ready -> ConnectedView(vm, s.info, onDisconnect = vm::disconnect)
         is SessionState.Connecting -> BusyView("Connecting to ${s.label}…", onCancel = vm::disconnect)
         is SessionState.Initialising -> BusyView(s.step + "…", onCancel = vm::disconnect)
         is SessionState.Failed -> PickerView(vm, error = s.message)
@@ -68,51 +69,33 @@ private fun BusyView(text: String, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ConnectedView(info: AdapterInfo, onDisconnect: () -> Unit, onWheels: () -> Unit) {
+private fun ConnectedView(vm: MainViewModel, info: AdapterInfo, onDisconnect: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { Spacer(Modifier.height(4.dp)) }
         item {
             SectionCard {
-                Text("Connected", style = MaterialTheme.typography.titleLarge, color = Palette.ok)
-                Spacer(Modifier.height(12.dp))
-                InfoRow("Adapter", info.version)
-                InfoRow("Description", info.description)
-                InfoRow("Battery", info.voltage)
-                InfoRow("Protocol", "${info.protocol} (${info.protocolNumber})")
-                InfoRow(
-                    "Car (0100)",
-                    if (info.vehicleResponds) "responds" else "${info.vehicleReply} (ignition on?)",
-                )
-            }
-        }
-        item {
-            SectionCard {
-                Label("Link")
-                Text(info.transport, style = MaterialTheme.typography.bodyMedium)
-                Text(info.transportDetails, style = Mono, color = Palette.muted)
-            }
-        }
-        if (info.initProblems.isNotEmpty()) {
-            item {
-                SectionCard {
+                KV("Adapter", info.version)
+                KV("Battery", info.voltage)
+                KV("Protocol", "${info.protocol} (${info.protocolNumber})")
+                KV("ECU (0100)", if (info.vehicleResponds) "responds" else "${info.vehicleReply} (ignition on?)")
+                KV("Link", info.transport)
+                Text(info.transportDetails, style = Mono.copy(fontSize = 12.sp), color = Palette.muted)
+                if (info.initProblems.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
                     Text("Init warnings", color = Palette.warn, fontWeight = FontWeight.SemiBold)
                     info.initProblems.forEach { Text(it, style = Mono) }
                 }
-            }
-        }
-        if (info.drainedOnConnect.isNotBlank() && info.drainedOnConnect != ">") {
-            item {
-                SectionCard {
-                    Label("Stopped on connect (adapter was still sending)")
-                    Text(info.drainedOnConnect.take(400), style = Mono, color = Palette.muted)
+                if (info.drainedOnConnect.isNotBlank() && info.drainedOnConnect != ">") {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Stopped a running monitor on connect", color = Palette.muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        item { BigButton("Open wheel monitor", onWheels) }
         item { BigOutlinedButton("Disconnect", onDisconnect) }
+        item { WorkflowCard(vm) }
+        item { VehicleCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -154,7 +137,6 @@ private fun PickerView(vm: MainViewModel, error: String?) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Spacer(Modifier.height(4.dp)) }
-        item { VehicleCard(vm) }
         if (error != null) {
             item {
                 SectionCard {
@@ -230,19 +212,13 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                 if (uri != null) vm.connectReplay(uri)
             }
             SectionCard {
-                Text("No car nearby?", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "The demo adapter simulates the Veepeak and a Genesis lap, with an RL fault at 105 km/h " +
-                        "that the ABS module latches until you clear the codes. " +
-                        "Or replay a recorded log (this app's or the web tool's CSV) through the same adapter.",
-                    color = Palette.muted,
-                )
-                Spacer(Modifier.height(12.dp))
+                Label("Without a car")
+                Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Use demo adapter", vm::connectDemo)
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
                 Spacer(Modifier.height(16.dp))
-                Label("Recorded on the Genesis (from /testdata)")
+                Label("Recorded drives")
                 Spacer(Modifier.height(6.dp))
                 BigOutlinedButton("Highway: 3 RL faults (~6 min)", {
                     vm.connectBundled("genesis_4b1_highway_faults.csv", "highway log")
@@ -254,6 +230,8 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                 replayError?.let { Text(it, color = Palette.bad) }
             }
         }
+        item { WorkflowCard(vm) }
+        item { VehicleCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -332,5 +310,23 @@ private fun VehicleCard(vm: MainViewModel) {
             },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { picking = 0 }) { Text("Close") } },
         )
+    }
+}
+
+@Composable
+private fun WorkflowCard(vm: MainViewModel) {
+    val auto by vm.autoConnectFlow.collectAsStateWithLifecycle()
+    val scan by vm.autoScanFlow.collectAsStateWithLifecycle()
+    SectionCard {
+        SwitchRow("Reconnect to the last adapter at launch", auto) { vm.autoConnect = it }
+        SwitchRow("Scan all systems when connected", scan) { vm.autoScan = it }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = value, onCheckedChange = onChange)
     }
 }

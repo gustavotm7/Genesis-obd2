@@ -35,6 +35,8 @@ class DemoTransport(
     private val replay: List<io.github.gustavotm7.obd.log.RecordedFrame>? = null,
     private val replayName: String = "log",
     private val replaySpeed: Double = 1.0,
+    /** Start with fault codes stored (engine P0301 + pending P0171, ESC C1513), for trying the workflows. */
+    private val faults: Boolean = false,
 ) : Transport {
     override val label = if (replay != null) "Replay $replayName" else "Demo adapter"
     override val details = if (replay != null) {
@@ -75,6 +77,9 @@ class DemoTransport(
     private var owedRl = 0.0 // RL pulses held back to simulate a one-frame stall
     private var rlLatched = false // ABS module froze the RL counter after a fault
     private var c1207Stored = false
+    private var c1513Stored = faults
+    private val engineStored = if (faults) mutableListOf(0x0301) else mutableListOf()
+    private val enginePending = if (faults) mutableListOf(0x0171) else mutableListOf()
     private var lastFaultLap = -1L
     private var lastStallSecond = -1L
 
@@ -235,10 +240,14 @@ class DemoTransport(
     }
 
     private fun absReply(req: List<Int>): List<Int> = when {
-        req == listOf(0x18, 0x00, 0xFF, 0x00) ->
-            if (c1207Stored) listOf(0x58, 0x01, 0x52, 0x07, 0xE8) else listOf(0x58, 0x00)
+        req == listOf(0x18, 0x00, 0xFF, 0x00) -> {
+            val codes = (if (c1207Stored) listOf(0x52, 0x07, 0xE8) else emptyList()) +
+                (if (c1513Stored) listOf(0x55, 0x13, 0x60) else emptyList())
+            listOf(0x58, codes.size / 3) + codes
+        }
         req == listOf(0x14, 0xFF, 0x00) -> {
             c1207Stored = false
+            c1513Stored = false
             rlLatched = false // the module releases the counter
             listOf(0x54, 0xFF, 0x00)
         }
@@ -256,11 +265,14 @@ class DemoTransport(
             // Several PIDs in one request: the reply lists each PID followed by its data.
             req.size in 3..7 && req[0] == 0x01 -> req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it } ?: emptyList() }
                 .takeIf { it.isNotEmpty() }?.let { listOf(0x41) + it }
-            req.size == 3 && req[0] == 0x02 -> if (req[1] == 0x02) listOf(0x42, 0x02, req[2], 0x00, 0x00) else null
-            req == listOf(0x03) -> listOf(0x43, 0x00)
-            req == listOf(0x07) -> listOf(0x47, 0x00)
+            req == listOf(0x03) -> listOf(0x43, engineStored.size) + engineStored.flatMap { listOf(it shr 8, it and 0xFF) }
+            req == listOf(0x07) -> listOf(0x47, enginePending.size) + enginePending.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
-            req == listOf(0x04) -> listOf(0x44)
+            req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); listOf(0x44) }
+            // Freeze frame: stored by the first stored code, values as at idle.
+            req.size == 3 && req[0] == 0x02 && req[1] == 0x02 ->
+                listOf(0x42, 0x02, req[2]) + (engineStored.firstOrNull()?.let { listOf(it shr 8, it and 0xFF) } ?: listOf(0, 0))
+            req.size == 3 && req[0] == 0x02 && engineStored.isNotEmpty() -> pid(req[1])?.let { listOf(0x42, req[1], req[2]) + it }
             req == listOf(0x09, 0x02) -> listOf(0x49, 0x02, 0x01) + vin.map { it.code }
             req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
             req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("39110-2C000")
@@ -271,9 +283,42 @@ class DemoTransport(
         }
     }
 
-    private fun pid(p: Int): List<Int>? = when (p) {
+    /**
+     * Engine values for the scripted lap: rpm follows road speed, with periodic throttle/boost
+     * events while moving (MAP up to ~135 kPa, timing pulled, lambda rich), so graphs move.
+     */
+    private fun scriptedPid(p: Int): List<Int>? {
+        val t = (System.nanoTime() - t0) / 1e9
+        val kmh = currentKmh()
+        val moving = kmh > 1
+        val pedal = if (moving) Math.pow(Math.sin(t / 6.0), 2.0) else 0.0 // 0..1
+        val jitter = Math.sin(t * 7.3) * 0.5 + Math.sin(t * 3.1) * 0.5      // -1..1
+        val rpm = if (moving) (1300 + kmh * 28 + pedal * 900).coerceAtMost(6500.0) else 800 + jitter * 15
+        val map = if (moving) 45 + pedal * 90 else 38 + jitter
+        val tps = if (moving) 12 + pedal * 70 else 14.9
+        val timing = if (moving) 28 - pedal * 22 else 10.0
+        val lambda = if (pedal > 0.6) 0.80 else 1.0 + jitter * 0.01
+        val maf = map * 1000 / (287.05 * 298) * 1.998 * 0.9 * rpm / 120
+        fun b2(v: Double) = v.toInt().coerceIn(0, 65535).let { listOf(it shr 8, it and 0xFF) }
+        return when (p) {
+            0x04 -> listOf((tps * 1.2 * 255 / 100).toInt().coerceIn(0, 255))
+            0x06 -> listOf((128 + jitter * 4).toInt())
+            0x0B -> listOf(map.toInt().coerceIn(0, 255))
+            0x0C -> b2(rpm * 4)
+            0x0D -> listOf(kmh.toInt().coerceIn(0, 255))
+            0x0E -> listOf(((timing + 64) * 2).toInt().coerceIn(0, 255))
+            0x10 -> b2(maf * 100)
+            0x11 -> listOf((tps * 255 / 100).toInt().coerceIn(0, 255))
+            0x24 -> b2(lambda * 32768) + listOf(0x66, 0x66)
+            0x44 -> b2(lambda * 32768)
+            else -> null
+        }
+    }
+
+    private fun pid(p: Int): List<Int>? = (if (scripted) scriptedPid(p) else null) ?: when (p) {
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
-        0x01 -> listOf(0x00, 0x07, 0x65, 0x04) // MIL off, 0 codes; evap monitor not complete
+        // MIL and code count from the stored codes; evap monitor not complete.
+        0x01 -> listOf((if (engineStored.isNotEmpty()) 0x80 else 0x00) or engineStored.size, 0x07, 0x65, 0x04)
         0x20 -> listOf(0x90, 0x00, 0x20, 0x11)
         0x40 -> listOf(0x54, 0x00, 0x00, 0x10)
         0x06 -> listOf(0x80)                 // STFT 0 %

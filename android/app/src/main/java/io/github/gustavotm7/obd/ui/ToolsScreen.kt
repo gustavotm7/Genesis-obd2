@@ -1,6 +1,8 @@
 package io.github.gustavotm7.obd.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,22 +46,53 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.vehicles.SignalMapping
 import java.util.Locale
 
-/** Terminal and CAN explorer share one tab. */
+enum class ToolId(val title: String, val subtitle: String) {
+    WHEELS("Wheel speed monitor", "4B1 counters, fault onsets, drive report, calibration"),
+    PERFORMANCE("Performance gauges", "Boost, power ≈, timing, IAT, lambda, peaks"),
+    TERMINAL("Terminal", "Guarded raw ELM / OBD / KWP / UDS commands"),
+    EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings"),
+}
+
+/** Tools: a list, then the chosen tool full-screen with a back row. */
 @Composable
-fun ToolsScreen(vm: MainViewModel) {
-    var sub by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf("Terminal", "CAN explorer").forEachIndexed { i, label ->
-                SegmentedButton(
-                    selected = sub == i,
-                    onClick = { sub = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(label) }
+fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
+    val open by vm.tool.collectAsStateWithLifecycle()
+    androidx.activity.compose.BackHandler(enabled = open != null) { vm.openTool(null) }
+    val tool = open
+    if (tool == null) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(4.dp))
+            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.forEach { t ->
+                Row(
+                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .background(Palette.card).clickable { vm.openTool(t) }.heightIn(min = 64.dp).padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, style = MaterialTheme.typography.titleMedium)
+                        Text(t.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                    }
+                    Text("›", style = MaterialTheme.typography.headlineSmall, color = Palette.muted)
+                }
             }
         }
-        if (sub == 0) TerminalScreen(vm) else ExplorerScreen(vm)
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { vm.openTool(null) }.heightIn(min = 44.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("‹ Tools", color = Palette.accent, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.width(12.dp))
+            Text(tool.title, style = MaterialTheme.typography.titleSmall, color = Palette.muted)
+        }
+        when (tool) {
+            ToolId.WHEELS -> WheelsScreen(vm, onGoConnect = onConnect)
+            ToolId.PERFORMANCE -> PerformanceScreen(vm, onGoConnect = onConnect)
+            ToolId.TERMINAL -> TerminalScreen(vm)
+            ToolId.EXPLORER -> ExplorerScreen(vm)
+        }
     }
 }
 

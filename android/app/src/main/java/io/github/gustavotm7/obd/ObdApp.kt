@@ -28,6 +28,9 @@ class AppGraph(context: Context) {
     val session = ElmSession(scope, logger)
     val scanner = BluetoothScanner(context)
 
+    /** Auto-connect is tried once per process, not on every screen rotation. */
+    @Volatile var autoConnectTried = false
+
     /** Tyre circumference in metres, calibrated per vehicle. */
     var circumferenceM: Double
         get() = prefs.getFloat("circ_${profile.id}", (profile.wheels?.defaultCircumferenceM ?: 2.0).toFloat()).toDouble()

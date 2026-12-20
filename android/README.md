@@ -3,6 +3,41 @@
 Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
 
+## MVP: how it works
+
+Built for people who know cars: dense screens, raw data visible, few taps.
+
+| Workflow | Taps |
+|---|---|
+| Read every code in the car | **0**: the app reconnects to the last adapter at launch and scans all systems on connect |
+| See a code's meaning, status bits, freeze frame | 1 (tap the code) |
+| Clear all codes and verify | 2 (Clear all → confirm; it re-reads automatically) |
+| Clear one system | 2 (Clear on that system → confirm) |
+| Live data | 1 (open Live: polling starts; leaving stops it) |
+| Graph a value | 1 per value (tap its row, up to 4 traces) |
+| Change the PID list | 2 (PIDs → preset or ticks → Done) |
+| Share a full health report | 1 (Share report on Codes) |
+
+**Tabs**
+- **Overview:** check-engine light, code count per system, readiness, battery; Scan all systems,
+  Live data; VIN, protocol, adapter; wheel monitor verdict (Genesis).
+- **Codes:** every DTC from the engine (stored / pending / permanent) and every module found,
+  grouped by system with address and protocol. Each code shows its description (vehicle-specific,
+  then ~140 generic SAE codes, else what the code structure says), status pills (Active, Stored,
+  Pending, Lamp) and the raw status byte. Tap for the detail sheet: decoded status bits, freeze
+  frame (engine), module part number, web search.
+- **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated
+  boost and power ≈; value, min … max per row; up to 4 traces on one 60 s chart, each on its own
+  scale like scope channels. Every value is logged.
+- **Tools:** wheel speed monitor, performance gauges, terminal, CAN explorer.
+- **Logs:** session CSVs: view, analyse, replay, share.
+- **Connection** (the chip at the top right): adapters, demo and recorded drives, the two workflow
+  switches (reconnect at launch, scan on connect), and the vehicle.
+
+The demo adapter now has faults to work with: engine P0301 (stored, check-engine light on, freeze
+frame) and P0171 (pending), ESC C1513, plus the RL wheel fault at 105 km/h in the lap. Clearing
+removes them like on a car. Its engine values follow the lap, so live graphs move.
+
 ## Getting the APK on your phone
 
 Every push that changes `android/` runs **Actions → Android APK**, which runs the unit tests and
@@ -52,6 +87,20 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### MVP — workflow-first redesign
+
+- New navigation: **Overview · Codes · Live · Tools · Logs**, with the connection as a sheet
+  from the top bar (adapter, battery voltage).
+- **Auto-reconnect** at launch and **scan all systems on connect** (both switchable).
+- **Codes:** one list for the whole car, clear per system or **Clear all** with automatic
+  verification, detail sheet with status bits and freeze frame, health report.
+- **Live:** configurable PID list with presets, short mnemonics (RPM, ECT, IAT, MAP, STFT B1 …),
+  min/max, multi-trace chart, calculated boost and power; starts when the tab opens.
+- **Generic code descriptions** (SAE J2012, ~140 common codes) and code-structure labels for the rest.
+- Demo car with faults, and engine values that follow the lap.
+- Tests (90): adds the full scan → inspect → clear → verify workflow on the faulted demo car,
+  and the generic descriptions.
 
 ### Phase 5 — all-module scan (read-only)
 

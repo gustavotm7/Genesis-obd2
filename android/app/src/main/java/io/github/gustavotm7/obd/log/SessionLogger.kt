@@ -16,6 +16,12 @@ object Source {
     const val ELM = "ELM"   // a command and the adapter's full reply
     const val RX = "RX"     // adapter output outside a command (drain, stray data)
     const val TERM = "TERM" // terminal decisions (blocked, confirmed)
+    const val CAN = "CAN"   // a monitored CAN frame
+    const val CALC = "CALC" // values computed by the app (wheel speeds)
+    const val ALARM = "ALARM"
+    const val REPORT = "REPORT"
+    const val FAULT = "FAULT" // wheel fault onsets and their 2 s snapshot
+    const val DIAG = "DIAG"   // module code reads and clears
 }
 
 /**

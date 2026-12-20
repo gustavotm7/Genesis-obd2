@@ -19,17 +19,31 @@ import kotlinx.coroutines.launch
  * - any character stops ATMA (a lone CR repeats the last command);
  * - unfiltered ATMA hits BUFFER FULL after a few frames;
  * - ATCM/ATCF lock it up until you reconnect;
- * - 4B1 carries wheel pulse counters advancing at about [speedKmh];
- * - the ABS module at 7D1/7D9 answers KWP2000 and rejects UDS 19.
+ * - 4B1 carries wheel pulse counters (2 per tooth: 92/94 per rev) at about [speedKmh];
+ * - the ABS module at 7D1/7D9 answers KWP2000 and rejects UDS 19;
+ * - in the scripted lap, RL faults at 105 km/h and the ABS module latches its counter, storing
+ *   C1207 (status E8), until the codes are cleared with 14 FF 00.
  * Output is split into 20-byte chunks like BLE notifications.
  */
 class DemoTransport(
     private val speedKmh: Double = 36.0,
     private val responseDelayMs: Long = 25,
     private val startMonitoring: Boolean = true,
+    /** Drive [DemoDrive]'s 2-minute lap instead of a constant [speedKmh]. */
+    private val scripted: Boolean = false,
+    /** Play these recorded 4B1 frames instead, at their recorded timing (looping). */
+    private val replay: List<io.github.gustavotm7.obd.log.RecordedFrame>? = null,
+    private val replayName: String = "log",
+    private val replaySpeed: Double = 1.0,
+    /** Start with fault codes stored (engine P0301 + pending P0171, ESC C1513), for trying the workflows. */
+    private val faults: Boolean = false,
 ) : Transport {
-    override val label = "Demo adapter"
-    override val details = "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
+    override val label = if (replay != null) "Replay $replayName" else "Demo adapter"
+    override val details = if (replay != null) {
+        "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""
+    } else {
+        "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
+    }
 
     private val _state = MutableStateFlow(LinkState.IDLE)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
@@ -54,9 +68,24 @@ class DemoTransport(
     private var monitorJob: Job? = null
     private var lockedUp = false
 
-    // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference)
+    // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference). The counters run
+    // on real time, also between monitor windows, like a car that keeps driving.
     private val counters = doubleArrayOf(0xF0.toDouble(), 0x09.toDouble(), 0x33.toDouble(), 0xCD.toDouble())
     private var byte8 = 0xF9
+    private val t0 = System.nanoTime()
+    private var lastWheelNs = 0L
+    private var owedRl = 0.0 // RL pulses held back to simulate a one-frame stall
+    private var rlLatched = false // ABS module froze the RL counter after a fault
+    private var c1207Stored = false
+    private var c1513Stored = faults
+    private val engineStored = if (faults) mutableListOf(0x0301) else mutableListOf()
+    private val enginePending = if (faults) mutableListOf(0x0171) else mutableListOf()
+    /** The faulted demo car: cylinder 1 keeps misfiring (a bad plug: it stays after a coil swap). */
+    private val misfireCyl1 = faults
+    /** Distance since codes were cleared: the faulted demo car was "cleared" recently. */
+    private var clearedKm = if (faults) 42 else 8650
+    private var lastFaultLap = -1L
+    private var lastStallSecond = -1L
 
     override suspend fun connect() {
         _state.value = LinkState.CONNECTING
@@ -123,11 +152,23 @@ class DemoTransport(
     private fun handle(cmd: String): String? {
         if (cmd.startsWith("AT")) return handleAt(cmd.substring(2))
         if (cmd.isEmpty() || cmd.any { it !in "0123456789ABCDEF" } || cmd.length % 2 != 0) return reply("?")
-        if (protocol != "6" && protocol != "0") return reply("NO DATA")
-        val searching = if (protocol == "0" && !searched) {
-            searched = true; protocol = "6"; "SEARCHING...${eol()}"
-        } else ""
+        if (protocol !in listOf("6", "3", "0")) return reply("NO DATA")
+        val searching = when {
+            protocol == "0" && !searched -> { searched = true; protocol = "6"; "SEARCHING...${eol()}" }
+            protocol == "3" && !searched -> { searched = true; "BUS INIT: ...OK${eol()}" }
+            else -> ""
+        }
         val bytes = cmd.chunked(2).map { it.toInt(16) }
+        if (protocol == "3") {
+            // K-line (ISO 9141-2): one PID per request, no headers/PCI, codes 3 per line.
+            val r = when {
+                bytes.size == 2 && bytes[0] == 0x01 -> pid(bytes[1])?.let { listOf(0x41, bytes[1]) + it }
+                bytes == listOf(0x03) -> listOf(0x43, 0, 0, 0, 0, 0, 0)
+                bytes == listOf(0x04) -> listOf(0x44)
+                else -> null
+            } ?: return searching + reply("NO DATA")
+            return searching + reply(r.joinToString(if (spaces) " " else "") { "%02X".format(it) })
+        }
         val (rxId, payload) = ecuReply(bytes) ?: return searching + reply("NO DATA")
         return searching + reply(*formatIsoTp(rxId, payload).toTypedArray())
     }
@@ -140,8 +181,8 @@ class DemoTransport(
             a == "I" -> reply("ELM327 v1.5")
             a == "@1" -> reply("OBDII to RS232 Interpreter")
             a == "RV" -> reply("12.4V")
-            a == "DP" -> reply(if (protocol == "6") "ISO 15765-4 (CAN 11/500)" else "AUTO")
-            a == "DPN" -> reply(if (protocol == "6") "6" else "A0")
+            a == "DP" -> reply(when (protocol) { "6" -> "ISO 15765-4 (CAN 11/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
+            a == "DPN" -> reply(when (protocol) { "6" -> "6"; "3" -> "3"; else -> "A0" })
             a == "E0" -> { echo = false; ok() }
             a == "E1" -> { echo = true; ok() }
             a == "L0" -> { linefeeds = false; ok() }
@@ -172,18 +213,51 @@ class DemoTransport(
     // ------------------------------------------------------------------ simulated ECUs
 
     private fun ecuReply(req: List<Int>): Pair<String, List<Int>>? {
+        val resp = "%03X".format(txHeader.toInt(16) + 8)
         return when (txHeader) {
-            "7D1" -> "7D9" to absReply(req)
+            "7D1" -> resp to absReply(req)
             "7DF", "7E0" -> engineReply(req)?.let { "7E8" to it }
-            else -> null
+            "7D2" -> resp to kwpModule(req, "95910-2M100") // airbag (demo)
+            "7C6" -> resp to udsModule(req, "94011-2M000") // cluster (demo), UDS only
+            else -> null // nothing at this address
         }
     }
 
-    private fun absReply(req: List<Int>): List<Int> = when {
+    private fun ascii(s: String) = s.map { it.code }
+
+    /** A plain KWP2000 module with no codes stored. */
+    private fun kwpModule(req: List<Int>, part: String): List<Int> = when {
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii(part)
         req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
         req == listOf(0x14, 0xFF, 0x00) -> listOf(0x54, 0xFF, 0x00)
+        else -> listOf(0x7F, req[0], 0x11)
+    }
+
+    /** A UDS-only module with no codes stored. */
+    private fun udsModule(req: List<Int>, part: String): List<Int> = when {
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x22, 0xF1, 0x87) -> listOf(0x62, 0xF1, 0x87) + ascii(part)
+        req == listOf(0x19, 0x02, 0xFF) -> listOf(0x59, 0x02, 0xFF)
+        req == listOf(0x14, 0xFF, 0xFF, 0xFF) -> listOf(0x54)
+        else -> listOf(0x7F, req[0], 0x11)
+    }
+
+    private fun absReply(req: List<Int>): List<Int> = when {
+        req == listOf(0x18, 0x00, 0xFF, 0x00) -> {
+            val codes = (if (c1207Stored) listOf(0x52, 0x07, 0xE8) else emptyList()) +
+                (if (c1513Stored) listOf(0x55, 0x13, 0x60) else emptyList())
+            listOf(0x58, codes.size / 3) + codes
+        }
+        req == listOf(0x14, 0xFF, 0x00) -> {
+            c1207Stored = false
+            c1513Stored = false
+            rlLatched = false // the module releases the counter
+            listOf(0x54, 0xFF, 0x00)
+        }
         req[0] == 0x21 && req.size == 2 -> listOf(0x61, req[1], 0x00, 0x00, 0x12, 0x34)
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("58920-2M300")
         req[0] == 0x10 && req.size == 2 -> listOf(0x50, req[1])
         else -> listOf(0x7F, req[0], 0x11) // service not supported (UDS 19 lands here)
     }
@@ -192,22 +266,91 @@ class DemoTransport(
         val vin = "KMHHT6KD4EU115970"
         return when {
             req.size == 2 && req[0] == 0x01 -> pid(req[1])?.let { listOf(0x41, req[1]) + it }
-            req == listOf(0x03) -> listOf(0x43, 0x00)
-            req == listOf(0x07) -> listOf(0x47, 0x00)
+            // Several PIDs in one request: the reply lists each PID followed by its data.
+            req.size in 3..7 && req[0] == 0x01 -> req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it } ?: emptyList() }
+                .takeIf { it.isNotEmpty() }?.let { listOf(0x41) + it }
+            // Mode 06: misfire counters for 4 cylinders (A2–A5); cylinder 1 misfires while P0301 is stored.
+            req == listOf(0x06, 0xA0) -> listOf(0x46, 0xA0, 0x7C, 0x00, 0x00, 0x00) // A2–A6 supported
+            req.size == 2 && req[0] == 0x06 && req[1] in 0xA2..0xA5 -> {
+                val cyl = req[1] - 0xA1
+                val cur = if (cyl == 1 && misfireCyl1) 45 else if (cyl == 3 && faults) 1 else 0
+                listOf(0x46) + listOf(req[1], 0x0B, 0x24, 0, cur / 2, 0, 0, 0, 0xFF) +
+                    listOf(req[1], 0x0C, 0x24, 0, cur, 0, 0, 0, 0xFF)
+            }
+            req == listOf(0x06, 0xA6) -> listOf(0x46, 0xA6, 0x0C, 0x24, 0, 0, 0, 0, 0, 0xFF) // cyl 5: unused
+            req == listOf(0x03) -> listOf(0x43, engineStored.size) + engineStored.flatMap { listOf(it shr 8, it and 0xFF) }
+            req == listOf(0x07) -> listOf(0x47, enginePending.size) + enginePending.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
-            req == listOf(0x04) -> listOf(0x44)
+            req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); clearedKm = 0; listOf(0x44) }
+            // Freeze frame: stored by the first stored code, values as at idle.
+            req.size == 3 && req[0] == 0x02 && req[1] == 0x02 ->
+                listOf(0x42, 0x02, req[2]) + (engineStored.firstOrNull()?.let { listOf(it shr 8, it and 0xFF) } ?: listOf(0, 0))
+            req.size == 3 && req[0] == 0x02 && engineStored.isNotEmpty() -> pid(req[1])?.let { listOf(0x42, req[1], req[2]) + it }
             req == listOf(0x09, 0x02) -> listOf(0x49, 0x02, 0x01) + vin.map { it.code }
+            req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+            req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("39110-2C000")
+            req == listOf(0x1A, 0x90) -> listOf(0x5A, 0x90) + vin.map { it.code }
+            req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
+            req.size >= 2 && (req[0] == 0x1A || req[0] == 0x22) -> listOf(0x7F, req[0], 0x31)
             else -> null
         }
     }
 
-    private fun pid(p: Int): List<Int>? = when (p) {
+    /**
+     * Engine values for the scripted lap: rpm follows road speed, with periodic throttle/boost
+     * events while moving (MAP up to ~135 kPa, timing pulled, lambda rich), so graphs move.
+     */
+    private fun scriptedPid(p: Int): List<Int>? {
+        val t = (System.nanoTime() - t0) / 1e9
+        val kmh = currentKmh()
+        val moving = kmh > 1
+        val pedal = if (moving) Math.pow(Math.sin(t / 6.0), 2.0) else 0.0 // 0..1
+        val jitter = Math.sin(t * 7.3) * 0.5 + Math.sin(t * 3.1) * 0.5      // -1..1
+        val rpm = if (moving) (1300 + kmh * 28 + pedal * 900).coerceAtMost(6500.0) else 800 + jitter * 15
+        val map = if (moving) 45 + pedal * 90 else 38 + jitter
+        val tps = if (moving) 12 + pedal * 70 else 14.9
+        val timing = if (moving) 28 - pedal * 22 else 10.0
+        val lambda = if (pedal > 0.6) 0.80 else 1.0 + jitter * 0.01
+        val maf = map * 1000 / (287.05 * 298) * 1.998 * 0.9 * rpm / 120
+        fun b2(v: Double) = v.toInt().coerceIn(0, 65535).let { listOf(it shr 8, it and 0xFF) }
+        return when (p) {
+            0x04 -> listOf((tps * 1.2 * 255 / 100).toInt().coerceIn(0, 255))
+            0x06 -> listOf((128 + jitter * 4).toInt())
+            0x0B -> listOf(map.toInt().coerceIn(0, 255))
+            0x0C -> b2(rpm * 4)
+            0x0D -> listOf(kmh.toInt().coerceIn(0, 255))
+            0x0E -> listOf(((timing + 64) * 2).toInt().coerceIn(0, 255))
+            0x10 -> b2(maf * 100)
+            0x11 -> listOf((tps * 255 / 100).toInt().coerceIn(0, 255))
+            0x24 -> b2(lambda * 32768) + listOf(0x66, 0x66)
+            0x44 -> b2(lambda * 32768)
+            else -> null
+        }
+    }
+
+    private fun pid(p: Int): List<Int>? = (if (scripted) scriptedPid(p) else null) ?: when (p) {
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
+        // MIL and code count from the stored codes; evap monitor not complete.
+        0x01 -> listOf((if (engineStored.isNotEmpty()) 0x80 else 0x00) or engineStored.size, 0x07, 0x65, 0x04)
+        0x20 -> listOf(0x90, 0x01, 0xA0, 0x11) // 21, 24 · 30 · 31, 33 · 3C, 40
+        0x40 -> listOf(0x54, 0x0C, 0x00, 0x10) // 42, 44, 46 · 4D, 4E · 5C
+        0x06 -> listOf(0x80)                 // STFT 0 %
+        0x07 -> listOf(0x82)                 // LTFT +1.6 %
+        0x24 -> listOf(0x80, 0x00, 0x66, 0x66) // lambda 1.000
+        0x3C -> listOf(0x15, 0x18)           // catalyst 500 °C
+        0x44 -> listOf(0x80, 0x00)           // commanded lambda 1.000
+        0x46 -> listOf(0x41)                 // ambient 25 °C
+        0x5C -> listOf(0x82)                 // oil 90 °C
+        0x21 -> listOf(0x00, if (engineStored.isNotEmpty()) 0x0C else 0x00) // km with MIL on
+        0x30 -> listOf(if (clearedKm < 100) 3 else 0xFF)                     // warm-ups since clear
+        0x31 -> listOf(clearedKm shr 8, clearedKm and 0xFF)
+        0x4D -> listOf(0x00, if (engineStored.isNotEmpty()) 0x14 else 0x00)
+        0x4E -> listOf(0x00, if (clearedKm < 100) 0x5A else 0xFF)
         0x04 -> listOf(0x40)                 // load 25 %
         0x05 -> listOf(0x5A)                 // coolant 50 °C
-        0x0B -> listOf(0x64)                 // MAP 100 kPa
+        0x0B -> listOf(0x28)                 // MAP 40 kPa (idle vacuum)
         0x0C -> listOf(0x0C, 0x80)           // 800 rpm
-        0x0D -> listOf(speedKmh.toInt())     // speed
+        0x0D -> listOf(currentKmh().toInt()) // speed
         0x0E -> listOf(0x94)                 // timing 10°
         0x0F -> listOf(0x41)                 // IAT 25 °C
         0x11 -> listOf(0x26)                 // throttle 15 %
@@ -239,8 +382,45 @@ class DemoTransport(
 
     // ------------------------------------------------------------------ ATMA
 
+    // Replay: the recorded drive runs on its own clock from connect, also between monitor
+    // windows, like a real car; frames are emitted only while monitoring.
+    private var replayIndex = 0
+    private var replayLoopOffset = 0L
+
+    /** Frames due by now; with [skip], just moves past them (they were "driven" unmonitored). */
+    private fun replayDue(skip: Boolean = false): List<String> {
+        val r = replay ?: return emptyList()
+        if (r.isEmpty()) return emptyList()
+        val first = r.first().tMs
+        val span = r.last().tMs - first + 1000 // 1 s pause before looping
+        val clock = ((System.nanoTime() - t0) / 1e6 * replaySpeed).toLong()
+        val out = ArrayList<String>()
+        while (true) {
+            if (replayIndex >= r.size) { replayIndex = 0; replayLoopOffset += span }
+            val f = r[replayIndex]
+            if (f.tMs - first + replayLoopOffset > clock) break
+            if (!skip) out += frameText("4B1", f.data.toList())
+            replayIndex++
+            if (out.size > 200) break // the rest goes out on the next tick
+        }
+        return out
+    }
+
     private fun startMonitor() {
         val f = filter
+        if (replay != null && f == "4B1") {
+            replayDue(skip = true)
+            monitorJob = scope.launch {
+                while (isActive) {
+                    delay(10)
+                    synchronized(lock) {
+                        if (monitorJob == null) return@synchronized
+                        replayDue().forEach { emit(it + eol()) }
+                    }
+                }
+            }
+            return
+        }
         monitorJob = scope.launch {
             var n = 0
             var t = 0L
@@ -279,24 +459,81 @@ class DemoTransport(
         return if (headers) id + sp + hexd else hexd
     }
 
+    private fun currentKmh(): Double =
+        if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).kmh else speedKmh
+
+    @Suppress("UNUSED_PARAMETER")
     private fun wheelFrame(tMs: Long): String {
-        val v = speedKmh / 3.6 * (1 + 0.02 * kotlin.math.sin(tMs / 4000.0))
-        val revPerFrame = v / 2.0 * 0.020
-        counters[0] += revPerFrame * 46
-        counters[1] += revPerFrame * 46
-        counters[2] += revPerFrame * 47 * 0.999
-        counters[3] += revPerFrame * 47
+        val now = System.nanoTime()
+        val dt = if (lastWheelNs == 0L) 0.020 else ((now - lastWheelNs) / 1e9).coerceAtMost(1.0)
+        lastWheelNs = now
+        val p = if (scripted) DemoDrive.at((now - t0) / 1e9) else DemoDrive.Point(speedKmh, 0.0, 0.999, false)
+        val rev = p.kmh / 3.6 / 2.0 * dt
+        // Inner wheels turn slower: a left turn (turn < 0) slows FL and RL.
+        val k = p.turn * 0.04
+        counters[0] += rev * 92 * (1 + k)
+        counters[1] += rev * 92 * (1 - k)
+        val rl = rev * 94 * (1 + k) * p.rlFactor
+        val second = (now - t0) / 1_000_000_000
+        val lap = second / 120
+        if (p.fault && lastFaultLap != lap) {
+            // Sensor fault: the ESC module freezes the RL counter and stores C1207.
+            lastFaultLap = lap
+            rlLatched = true
+            c1207Stored = true
+        }
+        if (rlLatched) {
+            owedRl = 0.0 // frozen: nothing to catch up
+        } else if (p.stall && lastStallSecond != second) {
+            // Hold RL for exactly one frame, then catch up: a one-frame stall.
+            lastStallSecond = second
+            owedRl += rl
+        } else {
+            counters[2] += rl + owedRl
+            owedRl = 0.0
+        }
+        counters[3] += rev * 94 * (1 - k)
         byte8 = (byte8 + 0x11) and 0xFF
         val c = counters.map { it.toLong().toInt() and 0xFF }
         return frameText("4B1", c + listOf(0, 0, 0, byte8))
     }
 
-    private fun genericFrame(id: String, tMs: Long): String {
-        val k = (tMs / 100).toInt()
-        return frameText(id, listOf(id.hashCode() and 0xFF, k and 0xFF, 0x00, 0x10, (k * 3) and 0xFF, 0x00, 0x00, k and 0x0F))
+    private var aliveCounter = 0
+
+    /**
+     * Other broadcast IDs, with a few signals to find with the CAN explorer:
+     * 1F1 bytes 2–3 = speed × 100 (0 when parked), 2B0 bytes 1–2 = steering angle × 10, signed
+     * little-endian, 316 bytes 3–4 = rpm × 4. Every ID has an alive counter in byte 8.
+     */
+    private fun genericFrame(id: String, @Suppress("UNUSED_PARAMETER") tMs: Long): String {
+        aliveCounter = (aliveCounter + 1) and 0xFF
+        val kmh = currentKmh()
+        val turn = if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).turn else 0.0
+        val data = when (id) {
+            "1F1" -> {
+                val v = (kmh * 100).toInt().coerceIn(0, 65535)
+                listOf(0x00, v shr 8, v and 0xFF, 0x00, if (kmh > 0) 0x30 else 0x00, 0x00, 0x00, aliveCounter)
+            }
+            "2B0" -> {
+                val a = (turn * 900).toInt() and 0xFFFF
+                listOf(a and 0xFF, a shr 8, 0x00, 0x07, 0x00, 0x00, 0x00, aliveCounter)
+            }
+            "316" -> {
+                val rpm = (if (kmh > 0) 1500 + kmh * 20 else 800.0).toInt() * 4
+                listOf(0x05, 0x10, rpm shr 8, rpm and 0xFF, 0x2A, 0x00, 0x00, aliveCounter)
+            }
+            else -> listOf(id.hashCode() and 0xFF, 0x00, 0x00, 0x10, 0x20, 0x00, 0x00, aliveCounter)
+        }
+        return frameText(id, data)
     }
 
-    private fun broadcastFrame(n: Int): String = genericFrame(BUS_IDS[n % BUS_IDS.size], n * 20L)
+    private var busIndex = 0
+
+    /** Unfiltered traffic: the IDs in turn, continuing across bursts like a real bus. */
+    private fun broadcastFrame(@Suppress("UNUSED_PARAMETER") n: Int): String {
+        busIndex = (busIndex + 1) % BUS_IDS.size
+        return genericFrame(BUS_IDS[busIndex], 0)
+    }
 
     // ------------------------------------------------------------------ output
 
@@ -319,5 +556,40 @@ class DemoTransport(
             "153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0",
             "316", "329", "350", "382", "430", "4B1", "4F0", "545",
         )
+    }
+}
+
+/**
+ * A 2-minute demo lap that exercises every part of the wheel monitor: a stop, straights with
+ * RL/RR at 0.999, a left and a right turn, a crawl below 10 km/h, two one-frame RL stalls, and
+ * an RL fault at 105 km/h after which the ABS module latches the counter until codes are
+ * cleared. It repeats; each lap can fault again once cleared.
+ */
+object DemoDrive {
+    /** [turn]: −1 full left … +1 full right. [rlFactor] scales the RL pulses. */
+    data class Point(val kmh: Double, val turn: Double, val rlFactor: Double, val stall: Boolean, val fault: Boolean = false)
+
+    fun at(seconds: Double): Point {
+        val t = seconds % 120.0
+        fun ramp(a: Double, b: Double, t0: Double, t1: Double) = a + (b - a) * ((t - t0) / (t1 - t0))
+        val kmh = when {
+            t < 8 -> 0.0
+            t < 22 -> ramp(0.0, 60.0, 8.0, 22.0)
+            t < 55 -> 60.0
+            t < 65 -> ramp(60.0, 8.0, 55.0, 65.0)
+            t < 75 -> 8.0
+            t < 90 -> ramp(8.0, 105.0, 75.0, 90.0)
+            t < 108 -> 105.0
+            t < 115 -> ramp(105.0, 0.0, 108.0, 115.0)
+            else -> 0.0
+        }
+        val turn = when {
+            t in 32.0..38.0 -> -1.0
+            t in 44.0..50.0 -> 1.0
+            else -> 0.0
+        }
+        val stall = t in 94.0..94.1 || t in 96.0..96.1
+        val fault = t in 100.0..100.2
+        return Point(kmh, turn, 0.999, stall, fault)
     }
 }

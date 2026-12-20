@@ -1,0 +1,10 @@
+timestamp_ms,source,name,raw_hex
+1797624568979,ALARM,RL dropout at 205.6 km/h,
+1797624698616,ABS,dtc,KWP: C1207 (status E8)
+1797624701489,ABS,clear,Cleared (KWP).
+1797624761561,ALARM,RL dropout at 231.5 km/h,
+1797624798582,ABS,dtc,KWP: C1207 (status F8)
+1797624800999,ABS,clear,Cleared (KWP).
+1797624874948,ALARM,RL dropout at 205.8 km/h,
+1797625119523,ABS,dtc,KWP: C1207 (status F8)
+1797625123812,ABS,clear,Cleared (KWP).

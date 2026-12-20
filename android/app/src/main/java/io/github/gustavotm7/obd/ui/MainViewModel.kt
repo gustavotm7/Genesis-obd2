@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -38,6 +39,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val logger = g.logger
     val logDir = g.logDir
     val profile = g.profile
+    val wheels = g.wheels
+    val absSupported get() = g.abs.supported
+    val gps = io.github.gustavotm7.obd.gps.GpsSpeed(app)
 
     private val _term = MutableStateFlow(listOf(TermLine(TermLine.Kind.INFO, "Terminal ready. Commands are checked before they are sent.")))
     val term: StateFlow<List<TermLine>> = _term.asStateFlow()
@@ -53,6 +57,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val lastDevice: StateFlow<LastDevice?> = _lastDevice.asStateFlow()
 
     private var scanTimeout: Job? = null
+
+    /** Reconnect to the last adapter when the app starts (on by default). */
+    var autoConnect: Boolean
+        get() = g.prefs.getBoolean("auto_connect", true)
+        set(v) { g.prefs.edit().putBoolean("auto_connect", v).apply(); _autoConnectFlow.value = v }
+    private val _autoConnectFlow = MutableStateFlow(g.prefs.getBoolean("auto_connect", true))
+    val autoConnectFlow: StateFlow<Boolean> = _autoConnectFlow.asStateFlow()
+
+    /** Scan all systems as soon as an adapter is connected (on by default). */
+    var autoScan: Boolean
+        get() = g.prefs.getBoolean("auto_scan", true)
+        set(v) { g.prefs.edit().putBoolean("auto_scan", v).apply(); _autoScanFlow.value = v }
+    private val _autoScanFlow = MutableStateFlow(g.prefs.getBoolean("auto_scan", true))
+    val autoScanFlow: StateFlow<Boolean> = _autoScanFlow.asStateFlow()
+
+    private val _tool = MutableStateFlow<ToolId?>(null)
+    val tool: StateFlow<ToolId?> = _tool.asStateFlow()
+    fun openTool(t: ToolId?) { _tool.value = t }
+
+    /** Called once the UI has checked permissions; connects at most once per app start. */
+    fun maybeAutoConnect() {
+        if (g.autoConnectTried) return
+        g.autoConnectTried = true
+        if (!autoConnect || _lastDevice.value == null) return
+        if (!io.github.gustavotm7.obd.bt.BtPermissions.granted(getApplication()) || !scanner.isEnabled) return
+        if (session.state.value != SessionState.Disconnected) return
+        connectLast()
+    }
 
     /**
      * Terminal work runs strictly in order: a quick-button macro finishes before the next
@@ -100,7 +132,115 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connectDemo() {
         stopScan()
-        start(DemoTransport())
+        start(DemoTransport(scripted = true, faults = true))
+    }
+
+    /** Connects to the demo adapter replaying a recorded log picked by the user. */
+    fun connectReplay(uri: android.net.Uri, speed: Double = 1.0) {
+        stopScan()
+        g.scope.launch {
+            val (name, frames) = readLog(uri)
+            if (frames.isEmpty()) {
+                _replayError.value = "No ${profile.wheels?.canId ?: "4B1"} frames found in $name"
+                return@launch
+            }
+            _replayError.value = null
+            logger.log(Source.SYS, name = "replay", rawHex = name, value = frames.size.toString(), unit = "frames")
+            session.connect(DemoTransport(replay = frames, replayName = name, replaySpeed = speed), profile)
+        }
+    }
+
+    /** Replays a fixture bundled from /testdata, with long gaps between its segments shortened. */
+    fun connectBundled(asset: String, label: String) {
+        stopScan()
+        g.scope.launch {
+            val text = runCatching { getApplication<Application>().assets.open(asset).use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+            val frames = compressGaps(io.github.gustavotm7.obd.log.LogReader.readFrames(text ?: ""))
+            if (frames.isEmpty()) {
+                _replayError.value = "Could not read $asset"
+                return@launch
+            }
+            _replayError.value = null
+            logger.log(Source.SYS, name = "replay", rawHex = asset, value = frames.size.toString(), unit = "frames")
+            session.connect(DemoTransport(replay = frames, replayName = label), profile)
+        }
+    }
+
+    /** Gaps longer than 2 s (joined log segments) become 2 s, so a replay does not sit idle. */
+    private fun compressGaps(f: List<io.github.gustavotm7.obd.log.RecordedFrame>): List<io.github.gustavotm7.obd.log.RecordedFrame> {
+        var shift = 0L
+        return f.mapIndexed { i, x ->
+            if (i > 0) {
+                val gap = x.tMs - f[i - 1].tMs
+                if (gap > 2000) shift += gap - 2000
+            }
+            io.github.gustavotm7.obd.log.RecordedFrame(x.tMs - shift, x.data, x.raw)
+        }
+    }
+
+    private val _replayError = MutableStateFlow<String?>(null)
+    val replayError: StateFlow<String?> = _replayError.asStateFlow()
+
+    private fun readLog(uri: android.net.Uri): Pair<String, List<io.github.gustavotm7.obd.log.RecordedFrame>> {
+        val app = getApplication<Application>()
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "log"
+        val text = runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull() ?: ""
+        return name to io.github.gustavotm7.obd.log.LogReader.readFrames(text, profile.wheels?.canId ?: "4B1")
+    }
+
+    // ---------------------------------------------------------------- offline log analysis
+
+    data class Analysis(val name: String, val frames: Int, val result: io.github.gustavotm7.obd.wheels.LogAnalysisResult?, val error: String?)
+
+    private val _analysis = MutableStateFlow<Analysis?>(null)
+    val analysis: StateFlow<Analysis?> = _analysis.asStateFlow()
+
+    private val _analysing = MutableStateFlow(false)
+    val analysing: StateFlow<Boolean> = _analysing.asStateFlow()
+
+    fun analyseLog(uri: android.net.Uri) = analyse { readLog(uri) }
+
+    fun analyseFile(f: java.io.File) = analyse {
+        logger.flush()
+        f.name to io.github.gustavotm7.obd.log.LogReader.readFrames(f.readText(), profile.wheels?.canId ?: "4B1")
+    }
+
+    fun replayFile(f: java.io.File) {
+        stopScan()
+        g.scope.launch {
+            logger.flush()
+            val frames = io.github.gustavotm7.obd.log.LogReader.readFrames(f.readText(), profile.wheels?.canId ?: "4B1")
+            if (frames.isEmpty()) {
+                _replayError.value = "No ${profile.wheels?.canId ?: "4B1"} frames in ${f.name}"
+                return@launch
+            }
+            _replayError.value = null
+            session.connect(DemoTransport(replay = compressGaps(frames), replayName = f.name), profile)
+        }
+    }
+
+    private fun analyse(read: () -> Pair<String, List<io.github.gustavotm7.obd.log.RecordedFrame>>) {
+        val cfg = profile.wheels ?: run {
+            _analysis.value = Analysis("", 0, null, "${profile.displayName} has no wheel mapping")
+            return
+        }
+        _analysing.value = true
+        g.scope.launch {
+            val (name, frames) = read()
+            _analysis.value = if (frames.isEmpty()) {
+                Analysis(name, 0, null, "No ${cfg.canId} frames found")
+            } else {
+                Analysis(name, frames.size, io.github.gustavotm7.obd.wheels.LogAnalysis.analyse(frames, cfg, g.circumferenceM), null)
+            }
+            _analysis.value?.result?.let { r ->
+                logger.log(Source.REPORT, name = "analysed_log", rawHex = name, value = r.report.verdict())
+            }
+            _analysing.value = false
+        }
     }
 
     private fun start(t: Transport) {
@@ -109,6 +249,555 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         g.scope.launch { session.disconnect() }
+    }
+
+    // ---------------------------------------------------------------- vehicle
+
+    /**
+     * Switches vehicle. The session CSV is named after the vehicle and created at app start, so a
+     * new vehicle means a new session: the choice is saved and the app restarts.
+     */
+    @android.annotation.SuppressLint("ApplySharedPref") // commit: the process exits right after
+    fun selectVehicle(id: String, restart: () -> Unit) {
+        if (id == profile.id) return
+        logger.log(Source.SYS, name = "vehicle_change", rawHex = "${profile.id} -> $id")
+        g.prefs.edit().putString("vehicle", id).commit()
+        g.scope.launch {
+            runCatching { session.disconnect() }
+            logger.close()
+            restart()
+        }
+    }
+
+    // ---------------------------------------------------------------- wheels
+
+    fun startWheels() {
+        wheels.start()
+        if (wheels.isRunning) io.github.gustavotm7.obd.service.WheelService.start(getApplication())
+    }
+
+    fun stopWheels() = wheels.stop()
+
+    // ---------------------------------------------------------------- engine (standard OBD-II)
+
+    data class EngineState(
+        val live: Boolean = false,
+        val values: Map<Int, io.github.gustavotm7.obd.obd.PidValue> = emptyMap(),
+        val supported: Set<Int>? = null,
+        val codes: io.github.gustavotm7.obd.obd.EngineCodes? = null,
+        val readiness: io.github.gustavotm7.obd.obd.Readiness? = null,
+        val freeze: io.github.gustavotm7.obd.obd.FreezeFrame? = null,
+        val vin: String? = null,
+        val busy: String? = null,
+        val message: String? = null,
+        val confirmClear: Boolean = false,
+        val dash: Boolean = false,
+        val power: io.github.gustavotm7.obd.obd.Power.Estimate? = null,
+        val peakBoostBar: Double? = null,
+        val peakCv: Double? = null,
+        val minTiming: Double? = null,
+    )
+
+    private var lastPowerLog = 0L
+    private fun power() = _engine.value.power != null && System.currentTimeMillis() - lastPowerLog > 500
+    private fun logPower() {
+        lastPowerLog = System.currentTimeMillis()
+        _engine.value.power?.let {
+            logger.log(Source.CALC, name = "power_estimate", rawHex = it.method, value = "%.0f".format(java.util.Locale.US, it.cv), unit = "CV")
+        }
+    }
+
+    fun resetPeaks() = _engine.update { it.copy(peakBoostBar = null, peakCv = null, minTiming = null) }
+
+    private val _engine = MutableStateFlow(EngineState())
+    val engine: StateFlow<EngineState> = _engine.asStateFlow()
+    private var liveJob: Job? = null
+
+    private fun engineTask(label: String, block: suspend () -> Unit) {
+        if (_engine.value.busy != null) return
+        _engine.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _engine.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    /** Polls the full list, or with [dash] the dashboard's smaller, faster set. */
+    fun startLive(dash: Boolean = false) {
+        if (liveJob?.isActive == true) return
+        _live.update { it.copy(running = false) }
+        _engine.update { it.copy(live = true, dash = dash, message = null) }
+        liveJob = g.scope.launch {
+            try {
+                val sup = g.obd.supportedPids()
+                _engine.update { it.copy(supported = sup) }
+                val list = if (dash) io.github.gustavotm7.obd.obd.Pids.DASH else io.github.gustavotm7.obd.obd.Pids.LIVE
+                val pids = list.filter { it in sup }
+                while (_engine.value.live) {
+                    val v = g.obd.readLive(pids)
+                    _engine.update { st ->
+                        val all = st.values + v
+                        val raw = all.mapValues { it.value.value }
+                        val boost = raw[0x0B]?.let { m -> raw[0x33]?.let { b -> (m - b) / 100 } }
+                        val power = io.github.gustavotm7.obd.obd.Power.estimate(raw, profile.displacementL)
+                        st.copy(
+                            values = all,
+                            power = power,
+                            peakBoostBar = maxOf(st.peakBoostBar ?: -9.0, boost ?: -9.0).takeIf { it > -9 },
+                            peakCv = maxOf(st.peakCv ?: 0.0, power?.cv ?: 0.0).takeIf { it > 0 },
+                            minTiming = raw[0x0E]?.let { t -> minOf(st.minTiming ?: t, t) } ?: st.minTiming,
+                        )
+                    }
+                    if (power()) logPower()
+                    delay(if (dash) 50 else 150)
+                }
+            } catch (e: Exception) {
+                _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _engine.update { it.copy(live = false) }
+            }
+        }
+    }
+
+    fun stopLive() = _engine.update { it.copy(live = false) }
+
+    fun readEngineCodes() = engineTask("Reading codes…") {
+        val c = g.obd.codes()
+        val r = g.obd.readiness()
+        _engine.update { it.copy(codes = c, readiness = r) }
+    }
+
+    fun readFreezeFrame() = engineTask("Reading freeze frame…") {
+        val f = g.obd.freezeFrame()
+        _engine.update { it.copy(freeze = f) }
+    }
+
+    fun readVin() = engineTask("Reading VIN…") {
+        val v = g.obd.vin()
+        _engine.update { it.copy(vin = v, message = if (v == null) "No VIN reply" else null) }
+    }
+
+    fun askClearEngine() = _engine.update { it.copy(confirmClear = true) }
+    fun cancelClearEngine() = _engine.update { it.copy(confirmClear = false) }
+
+    fun clearEngine() {
+        _engine.update { it.copy(confirmClear = false) }
+        logger.log(Source.TERM, name = "confirmed", rawHex = "04", value = "Clear engine codes")
+        engineTask("Clearing engine codes…") {
+            val ok = g.obd.clearCodes()
+            val c = g.obd.codes()
+            val r = g.obd.readiness()
+            _engine.update { it.copy(codes = c, readiness = r, message = if (ok) "Engine codes cleared" else "Clear not confirmed by the ECU") }
+        }
+    }
+
+    // ---------------------------------------------------------------- live data
+
+    data class LiveState(
+        val running: Boolean = false,
+        val selected: List<Int> = emptyList(),
+        val graphed: List<Int> = emptyList(),
+        val supported: Set<Int>? = null,
+        val values: Map<Int, Double> = emptyMap(),
+        val min: Map<Int, Double> = emptyMap(),
+        val max: Map<Int, Double> = emptyMap(),
+        val series: Map<Int, List<Pair<Long, Double>>> = emptyMap(),
+        val nowMs: Long = 0,
+        val hz: Double = 0.0,
+        val message: String? = null,
+    )
+
+    private val defaultLive = listOf(0x0C, 0x0D, 0x05, 0x0F, 0x0B, io.github.gustavotm7.obd.obd.Virtual.BOOST, 0x0E, 0x11, 0x06, 0x07, 0x24, 0x42)
+
+    private fun loadLiveSelection(): List<Int> =
+        g.prefs.getString("live_${profile.id}", null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.isNotEmpty() } ?: defaultLive
+
+    private val _live = MutableStateFlow(LiveState(selected = loadLiveSelection(), graphed = listOf(0x0C)))
+    val live: StateFlow<LiveState> = _live.asStateFlow()
+    private var livePoll: Job? = null
+    private val liveSeries = HashMap<Int, io.github.gustavotm7.obd.obd.LiveSeries>()
+
+    val livePresets: List<Pair<String, List<Int>>> = listOf(
+        "Essentials" to listOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x42),
+        "Fuel" to listOf(0x0C, 0x06, 0x07, 0x24, 0x34, 0x44, 0x10, 0x04),
+        "Turbo" to listOf(0x0C, 0x0B, 0x33, io.github.gustavotm7.obd.obd.Virtual.BOOST, 0x0F, 0x0E, 0x11, io.github.gustavotm7.obd.obd.Virtual.POWER),
+    )
+
+    /** Everything that can be selected: the PIDs the app decodes, plus calculated values. */
+    val livePickable: List<Int> = io.github.gustavotm7.obd.obd.Pids.ALL.keys.sorted() +
+        listOf(io.github.gustavotm7.obd.obd.Virtual.BOOST, io.github.gustavotm7.obd.obd.Virtual.POWER)
+
+    fun setLiveSelection(ids: List<Int>) {
+        g.prefs.edit().putString("live_${profile.id}", ids.joinToString(",")).apply()
+        _live.update { st -> st.copy(selected = ids, graphed = st.graphed.filter { it in ids }) }
+    }
+
+    fun toggleGraph(id: Int) = _live.update { st ->
+        val g2 = if (id in st.graphed) st.graphed - id else (st.graphed + id).takeLast(4)
+        st.copy(graphed = g2)
+    }
+
+    fun resetLiveStats() {
+        liveSeries.values.forEach { it.reset() }
+        _live.update { it.copy(min = emptyMap(), max = emptyMap(), series = emptyMap()) }
+    }
+
+    fun startLiveData() {
+        if (livePoll?.isActive == true) return
+        stopLive() // the performance gauges use the same requests
+        _live.update { it.copy(running = true, message = null) }
+        livePoll = g.scope.launch {
+            try {
+                val sup = g.obd.supportedPids()
+                _live.update { it.copy(supported = sup) }
+                var frames = 0
+                var t0 = System.nanoTime()
+                while (_live.value.running) {
+                    val sel = _live.value.selected
+                    val pids = sel.flatMap { io.github.gustavotm7.obd.obd.Virtual.needs(it) }.distinct().filter { it in sup }
+                    val read = g.obd.readLive(pids).mapValues { it.value.value }
+                    val now = System.nanoTime() / 1_000_000
+                    val values = HashMap(read)
+                    val map = read[0x0B]; val baro = read[0x33]
+                    if (map != null && baro != null) values[io.github.gustavotm7.obd.obd.Virtual.BOOST] = (map - baro) / 100
+                    io.github.gustavotm7.obd.obd.Power.estimate(read, profile.displacementL)?.let { values[io.github.gustavotm7.obd.obd.Virtual.POWER] = it.cv }
+                    for ((id, v) in values) liveSeries.getOrPut(id) { io.github.gustavotm7.obd.obd.LiveSeries() }.add(now, v)
+                    frames++
+                    val dt = (System.nanoTime() - t0) / 1e9
+                    val hz = if (dt > 0) frames / dt else 0.0
+                    if (dt > 5) { frames = 0; t0 = System.nanoTime() }
+                    _live.update { st ->
+                        st.copy(
+                            values = st.values + values,
+                            min = liveSeries.mapValues { it.value.min },
+                            max = liveSeries.mapValues { it.value.max },
+                            series = st.graphed.associateWith { liveSeries[it]?.points() ?: emptyList() },
+                            nowMs = now,
+                            hz = hz,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _live.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _live.update { it.copy(running = false) }
+            }
+        }
+    }
+
+    fun stopLiveData() = _live.update { it.copy(running = false) }
+
+    // ---------------------------------------------------------------- VIN plate
+
+    private val _plateVin = MutableStateFlow<String?>(null)
+    /** VIN scanned from the car's plate or sticker this session. */
+    val plateVin: StateFlow<String?> = _plateVin.asStateFlow()
+
+    fun setPlateVin(v: String) {
+        _plateVin.value = v
+        logger.log(Source.SYS, name = "vin_plate", rawHex = v, value = if (io.github.gustavotm7.obd.vin.Vin.checkDigitValid(v)) "check digit ok" else "check digit not valid")
+    }
+
+    // ---------------------------------------------------------------- guided workflows
+
+    private val _workflow = MutableStateFlow<Pair<WorkflowId, io.github.gustavotm7.obd.workflows.Workflow>?>(null)
+    val workflow: StateFlow<Pair<WorkflowId, io.github.gustavotm7.obd.workflows.Workflow>?> = _workflow.asStateFlow()
+    private var workflowLog: Job? = null
+
+    fun startWorkflow(id: WorkflowId) {
+        closeWorkflow()
+        stopLiveData()
+        stopLive()
+        val wf = when (id) {
+            WorkflowId.PRE_PURCHASE -> io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow(g.obd, g.modules, profile)
+            WorkflowId.BATTERY -> io.github.gustavotm7.obd.workflows.BatteryWorkflow(g.obd)
+            WorkflowId.FUEL_TRIMS -> io.github.gustavotm7.obd.workflows.FuelTrimWorkflow(g.obd)
+            WorkflowId.MISFIRE -> io.github.gustavotm7.obd.workflows.MisfireWorkflow(g.obd, profile.cylinders)
+        }
+        logger.log(Source.SYS, name = "workflow_start", rawHex = wf.title)
+        wf.start(g.scope)
+        _workflow.value = id to wf
+        workflowLog = g.scope.launch {
+            val done = wf.state.first { it.done }
+            done.findings?.forEach { logger.log(Source.REPORT, name = "workflow ${wf.title}", rawHex = it.severity.name, value = it.title + if (it.detail.isNotEmpty()) " — ${it.detail}" else "") }
+            done.error?.let { logger.log(Source.SYS, name = "workflow_error", rawHex = wf.title, value = it) }
+        }
+    }
+
+    fun closeWorkflow() {
+        _workflow.value?.second?.cancel()
+        workflowLog?.cancel()
+        _workflow.value = null
+    }
+
+    // ---------------------------------------------------------------- CAN explorer
+
+    data class ExplorerState(
+        val seen: List<io.github.gustavotm7.obd.can.SeenId> = emptyList(),
+        val selected: Set<String> = emptySet(),
+        val a: io.github.gustavotm7.obd.can.Capture? = null,
+        val b: io.github.gustavotm7.obd.can.Capture? = null,
+        val ranking: List<io.github.gustavotm7.obd.can.DiffRank> = emptyList(),
+        val busy: String? = null,
+        val message: String? = null,
+        val mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping> = emptyList(),
+        val watching: io.github.gustavotm7.obd.vehicles.SignalMapping? = null,
+        val watchValue: Double? = null,
+        val watchRaw: String? = null,
+    )
+
+    private val _explorer = MutableStateFlow(ExplorerState(mappings = g.mappings))
+    val explorer: StateFlow<ExplorerState> = _explorer.asStateFlow()
+    private var watchJob: Job? = null
+
+    private fun explorerTask(label: String, block: suspend () -> Unit) {
+        if (_explorer.value.busy != null || wheels.isRunning) {
+            if (wheels.isRunning) _explorer.update { it.copy(message = "Stop the wheel monitor first: both use ATMA.") }
+            return
+        }
+        stopWatch()
+        _explorer.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _explorer.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _explorer.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun discoverIds() = explorerTask("Listening to the bus…") {
+        val n = 25
+        val seen = g.explorer.discover(bursts = n) { k -> _explorer.update { it.copy(busy = "Listening to the bus… $k/$n") } }
+        _explorer.update { st -> st.copy(seen = seen, selected = seen.map { it.id }.toSet(), a = null, b = null, ranking = emptyList()) }
+    }
+
+    fun toggleId(id: String) = _explorer.update { st ->
+        st.copy(selected = if (id in st.selected) st.selected - id else st.selected + id)
+    }
+
+    fun capture(which: Char) {
+        val ids = _explorer.value.selected.sorted()
+        if (ids.isEmpty()) {
+            _explorer.update { it.copy(message = "Find IDs first, then pick at least one.") }
+            return
+        }
+        explorerTask("Capturing $which…") {
+            val c = g.explorer.capture(which.toString(), ids, perIdMs = 1000) { k ->
+                _explorer.update { it.copy(busy = "Capturing $which… ${ids[k - 1]} ($k/${ids.size})") }
+            }
+            _explorer.update { st ->
+                val a = if (which == 'A') c else st.a
+                val b = if (which == 'B') c else st.b
+                st.copy(a = a, b = b, ranking = if (a != null && b != null) io.github.gustavotm7.obd.can.ByteDiff.rank(a.frames, b.frames) else emptyList())
+            }
+        }
+    }
+
+    fun saveMapping(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        val list = g.mappings.filter { it.name != m.name } + m
+        g.mappings = list
+        logger.log(Source.SYS, name = "mapping_saved", id = m.id, rawHex = m.name, value = m.describe())
+        _explorer.update { it.copy(mappings = list, message = "Saved \"${m.name}\" to ${profile.displayName}") }
+    }
+
+    fun deleteMapping(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        val list = g.mappings.filter { it != m }
+        g.mappings = list
+        if (_explorer.value.watching == m) stopWatch()
+        _explorer.update { it.copy(mappings = list) }
+    }
+
+    fun watch(m: io.github.gustavotm7.obd.vehicles.SignalMapping) {
+        if (wheels.isRunning) {
+            _explorer.update { it.copy(message = "Stop the wheel monitor first: both use ATMA.") }
+            return
+        }
+        stopWatch()
+        _explorer.update { it.copy(watching = m, watchValue = null, watchRaw = null) }
+        watchJob = g.scope.launch {
+            try {
+                while (_explorer.value.watching == m) {
+                    g.explorer.watch(m.id, 1000) { data ->
+                        _explorer.update { it.copy(watchValue = m.decode(data), watchRaw = data.joinToString(" ") { b -> "%02X".format(b) }) }
+                    }
+                }
+                g.explorer.restore()
+            } catch (e: Exception) {
+                _explorer.update { it.copy(message = e.message, watching = null) }
+            }
+        }
+    }
+
+    fun stopWatch() = _explorer.update { it.copy(watching = null) }
+
+    // ---------------------------------------------------------------- all-module scan
+
+    data class ScanState(
+        val modules: List<io.github.gustavotm7.obd.diag.ModuleInfo> = emptyList(),
+        val scanned: Boolean = false,
+        val busy: String? = null,
+        val message: String? = null,
+        val confirmClear: io.github.gustavotm7.obd.diag.ModuleInfo? = null,
+        val confirmClearAll: Boolean = false,
+        val lastScanMs: Long? = null,
+    )
+
+    private val _scan = MutableStateFlow(ScanState())
+    val scan: StateFlow<ScanState> = _scan.asStateFlow()
+
+    private fun scanTask(label: String, block: suspend () -> Unit) {
+        if (_scan.value.busy != null) return
+        _scan.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _scan.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _scan.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    /** Probes every likely diagnostic address, then reads identification and codes. Read-only. */
+    fun scanModules() = scanTask("Scanning…") {
+        val broadcast = _explorer.value.seen.map { it.id }.toSet() + profile.busIds
+        val found = g.modules.scan(broadcastIds = broadcast) { done, total, n ->
+            _scan.update { it.copy(busy = "Scanning address $done of $total · $n module(s) found") }
+        }
+        _scan.update { it.copy(modules = found, scanned = true, lastScanMs = System.currentTimeMillis()) }
+        // The engine's OBD codes, readiness, freeze frame and VIN belong in the same picture.
+        _scan.update { it.copy(busy = "Reading engine (OBD-II)…") }
+        readEngineSummary()
+    }
+
+    private suspend fun readEngineSummary() {
+        runCatching {
+            val c = g.obd.codes()
+            val r = g.obd.readiness()
+            val vin = _engine.value.vin ?: g.obd.vin()
+            val ff = if (c.stored.isNotEmpty() || c.pending.isNotEmpty()) g.obd.freezeFrame() else null
+            _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ff) }
+        }
+    }
+
+    fun askClearAll() = _scan.update { it.copy(confirmClearAll = true) }
+    fun cancelClearAll() = _scan.update { it.copy(confirmClearAll = false) }
+
+    /** Clears the engine (mode 04) and every module that reported codes, then reads them again. */
+    fun clearAll() {
+        _scan.update { it.copy(confirmClearAll = false) }
+        logger.log(Source.TERM, name = "confirmed", rawHex = "04 + 14 FF 00", value = "Clear all codes")
+        scanTask("Clearing all codes…") {
+            val notes = mutableListOf<String>()
+            val e = _engine.value.codes
+            if (e != null && (e.stored + e.pending).isNotEmpty()) {
+                if (!g.obd.clearCodes()) notes += "engine: not confirmed"
+            }
+            val updated = _scan.value.modules.map { m ->
+                if ((m.codes?.codes?.size ?: 0) == 0) return@map m
+                val r = g.modules.clearCodes(m)
+                if (r.ok && m.req == profile.absRequestId) wheels.codesCleared()
+                if (!r.ok) notes += "${m.name}: ${r.message}"
+                m.copy(codes = g.modules.readCodes(m))
+            }
+            _scan.update { it.copy(modules = updated, message = if (notes.isEmpty()) "All codes cleared" else "Cleared, except " + notes.joinToString("; ")) }
+            readEngineSummary()
+        }
+    }
+
+    fun rereadModule(m: io.github.gustavotm7.obd.diag.ModuleInfo) = scanTask("Reading ${m.name}…") {
+        val r = g.modules.readCodes(m)
+        _scan.update { st -> st.copy(modules = st.modules.map { if (it.req == m.req) it.copy(codes = r) else it }) }
+    }
+
+    fun askClearModule(m: io.github.gustavotm7.obd.diag.ModuleInfo) = _scan.update { it.copy(confirmClear = m) }
+    fun cancelClearModule() = _scan.update { it.copy(confirmClear = null) }
+
+    fun clearModule() {
+        val m = _scan.value.confirmClear ?: return
+        _scan.update { it.copy(confirmClear = null) }
+        logger.log(Source.TERM, name = "confirmed", id = m.req, rawHex = "14 FF 00", value = "Clear codes: ${m.name}")
+        scanTask("Clearing ${m.name}…") {
+            val r = g.modules.clearCodes(m)
+            if (r.ok && m.req == profile.absRequestId) wheels.codesCleared()
+            val after = g.modules.readCodes(m)
+            _scan.update { st ->
+                st.copy(
+                    modules = st.modules.map { if (it.req == m.req) it.copy(codes = after) else it },
+                    message = if (r.ok) "${m.name}: codes cleared" else "${m.name}: ${r.message}",
+                )
+            }
+        }
+    }
+
+    fun healthReport(): String = io.github.gustavotm7.obd.diag.HealthReport.build(
+        profile = profile,
+        nowMs = System.currentTimeMillis(),
+        adapter = (session.state.value as? io.github.gustavotm7.obd.elm.SessionState.Ready)?.info,
+        vin = _engine.value.vin,
+        modules = _scan.value.modules,
+        engineCodes = _engine.value.codes,
+        readiness = _engine.value.readiness,
+        wheels = wheels.state.value.report,
+    ).also { text ->
+        text.lines().forEach { if (it.isNotBlank()) logger.log(Source.REPORT, name = "health", value = it.trim()) }
+    }
+
+    // ---------------------------------------------------------------- ABS module
+
+    private val _absResult = MutableStateFlow<io.github.gustavotm7.obd.diag.DiagResult?>(null)
+    val absResult: StateFlow<io.github.gustavotm7.obd.diag.DiagResult?> = _absResult.asStateFlow()
+
+    private val _absBusy = MutableStateFlow<String?>(null)
+    val absBusy: StateFlow<String?> = _absBusy.asStateFlow()
+
+    private val _absConfirm = MutableStateFlow(false)
+    /** True while the "clear ABS codes?" dialog is shown. */
+    val absConfirm: StateFlow<Boolean> = _absConfirm.asStateFlow()
+
+    fun readAbs() {
+        if (_absBusy.value != null) return
+        _absBusy.value = "Reading ABS codes…"
+        g.scope.launch {
+            _absResult.value = g.abs.readCodes()
+            _absBusy.value = null
+        }
+    }
+
+    fun askClearAbs() { _absConfirm.value = true }
+    fun cancelClearAbs() { _absConfirm.value = false }
+
+    fun clearAbs() {
+        _absConfirm.value = false
+        if (_absBusy.value != null) return
+        _absBusy.value = "Clearing ABS codes…"
+        logger.log(Source.TERM, name = "confirmed", rawHex = "14 FF 00", value = "Clear ABS codes")
+        g.scope.launch {
+            val r = g.abs.clearCodes()
+            if (r.ok) wheels.codesCleared()
+            _absResult.value = if (r.ok) g.abs.readCodes().let { it.copy(message = "Cleared. Now: ${it.message}") } else r
+            _absBusy.value = null
+        }
+    }
+
+    fun setCircumference(m: Double) {
+        g.circumferenceM = m
+    }
+
+    val defaultCircumferenceM: Double get() = profile.wheels?.defaultCircumferenceM ?: 2.0
+
+    override fun onCleared() {
+        gps.stop()
+        super.onCleared()
     }
 
     // ---------------------------------------------------------------- terminal
@@ -208,6 +897,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         g.prefs.edit().putString("last_addr", d.address).putString("last_name", d.name)
             .putString("last_kind", d.kind.name).apply()
         _lastDevice.value = d
+    }
+
+    // Declared last: it uses state defined above.
+    init {
+        // On every new connection: scan all systems if enabled. Replays and the demo too, so the
+        // workflow can be tried without a car.
+        viewModelScope.launch {
+            var wasReady = session.state.value is SessionState.Ready
+            session.state.collect { st ->
+                val ready = st is SessionState.Ready
+                if (ready && !wasReady && autoScan) scanModules()
+                if (!ready && wasReady) _live.update { it.copy(running = false) }
+                wasReady = ready
+            }
+        }
     }
 
     companion object {

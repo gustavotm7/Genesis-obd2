@@ -13,7 +13,34 @@ data class VehicleProfile(
     /** ABS/ESC module request and response CAN IDs, if known. */
     val absRequestId: String? = null,
     val absResponseId: String? = null,
+    /** Wheel pulse counters on the CAN bus, if mapped. */
+    val wheels: WheelConfig? = null,
+    /** CAN (ISO 15765-4) or not (K-line ISO 9141-2 / KWP2000, J1850). Affects reply parsing. */
+    val can: Boolean = true,
+    /** What is confirmed on the car and what is still a guess, shown on the Connect tab. */
+    val notes: String = "",
+    /** Engine displacement in litres, for the power estimate. */
+    val displacementL: Double? = null,
+    /** Number of cylinders, so per-cylinder data for cylinders that do not exist is dropped. */
+    val cylinders: Int? = null,
+    /** Normal broadcast IDs seen on this car's bus; the module scan never sends to these. */
+    val busIds: Set<String> = emptySet(),
 )
+
+/**
+ * Where the wheel pulse counters are. [byteIndex] is 0-based (FL, FR, RL, RR); each is an 8-bit
+ * counter that wraps at 255.
+ */
+data class WheelConfig(
+    val canId: String,
+    val byteIndex: List<Int>,
+    val teeth: List<Int>,
+    /** Counter steps per tooth: 2 when both edges are counted. */
+    val pulsesPerTooth: Int,
+    val defaultCircumferenceM: Double,
+) {
+    val pulsesPerRev: List<Int> get() = teeth.map { it * pulsesPerTooth }
+}
 
 object Vehicles {
     /** 2014 Hyundai Genesis Coupe 2.0T (BK2): ISO 15765-4 CAN, 11-bit, 500 kbps. */
@@ -23,8 +50,61 @@ object Vehicles {
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP6", "ATAT1"),
         absRequestId = "7D1",
         absResponseId = "7D9",
+        displacementL = 1.998,
+        cylinders = 4,
+        busIds = setOf("153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0", "316", "329", "350", "382", "430", "4B1", "4F0", "545"),
+        notes = "Confirmed: ISO 15765-4 CAN 11/500, wheel counters on 4B1 (92/94 pulses per rev), ABS/ESC on 7D1/7D9 (KWP2000).",
+        // 4B1 bytes 1-4 (1-based) = FL FR RL RR pulse counters, ~50 Hz (47/s over BLE).
+        // Teeth from the shop manual; the counters count both edges, so 92 / 94 pulses per rev
+        // (confirmed on the car: with teeth alone the highway read ~200 km/h).
+        wheels = WheelConfig(
+            canId = "4B1",
+            byteIndex = listOf(0, 1, 2, 3),
+            teeth = listOf(46, 46, 47, 47),
+            pulsesPerTooth = 2,
+            defaultCircumferenceM = 2.00,
+        ),
+    )
+
+    /** 2000 Honda S2000 (AP1): OBD-II over K-line, ISO 9141-2. Engine data only. */
+    val S2000 = VehicleProfile(
+        id = "S2000",
+        displayName = "2000 Honda S2000 (AP1)",
+        // K-line: headers off (they would be 3-byte K-line headers plus a checksum).
+        initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP3", "ATAT1"),
+        can = false,
+        displacementL = 1.997,
+        cylinders = 4,
+        notes = "ISO 9141-2 K-line (ATSP3), from the plan. Engine data only. The first request after connecting " +
+            "takes a few seconds (5-baud bus init).",
+    )
+
+    /** Honda Civic Si (FA5, 2006–2011). Engine data only; protocol not yet confirmed. */
+    val CivicSiFA5 = VehicleProfile(
+        id = "CivicSiFA5",
+        displayName = "Honda Civic Si (FA5)",
+        displacementL = 1.998,
+        cylinders = 4,
+        initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP0", "ATAT1"),
+        can = true,
+        notes = "Expected ISO 15765-4 CAN; not confirmed, so the protocol is detected automatically (ATSP0). " +
+            "Check 'Protocol' after connecting. Engine data only.",
+    )
+
+    /** BMW 330i (E46). Engine data only; protocol not yet confirmed. */
+    val E46_330i = VehicleProfile(
+        id = "E46330i",
+        displayName = "BMW 330i (E46)",
+        displacementL = 2.979,
+        cylinders = 6,
+        initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP0", "ATAT1"),
+        can = false,
+        notes = "Expected ISO 9141-2 K-line; not confirmed, so the protocol is detected automatically (ATSP0). " +
+            "Check 'Protocol' after connecting. Engine data only.",
     )
 
     val default = GenesisBK2
-    val all = listOf(GenesisBK2)
+    val all = listOf(GenesisBK2, S2000, CivicSiFA5, E46_330i)
+
+    fun byId(id: String?): VehicleProfile = all.firstOrNull { it.id == id } ?: default
 }

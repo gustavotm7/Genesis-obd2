@@ -98,13 +98,13 @@ td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
       <label>Bytes FL,FR,RL,RR<input id="wOff" value="1,2,3,4" class="mono"></label>
     </div>
     <div class="row" id="pulseOpts">
-      <label>Teeth FL,FR,RL,RR<input id="wTeeth" value="46,46,47,47" class="mono"></label>
+      <label>Pulses per rev FL,FR,RL,RR<input id="wTeeth" value="92,92,94,94" class="mono"></label>
       <label>Tire circumference (m)<input id="wCirc" value="2.00" inputmode="decimal"></label>
     </div>
     <div class="row" id="facOpts" style="display:none">
       <label>Factor (km/h per bit)<input id="wFac" value="0.03125" inputmode="decimal"></label>
     </div>
-    <p class="note">Default: ID 4B1, which looks like the four wheel pulse counters. Speed = pulses per second ÷ teeth × circumference. Teeth from the shop manual (46 front, 47 rear). If the km/h reads off against your speedometer at a steady speed, scale the circumference. A dead or noisy sensor shows as its counter stalling while the others keep counting.</p>
+    <p class="note">Default: ID 4B1, which looks like the four wheel pulse counters. Speed = pulses per second ÷ pulses per rev × circumference. The counters count 2 pulses per tooth (46 front, 47 rear teeth → 92 and 94). If the km/h reads off against your speedometer at a steady speed, scale the circumference. A dead or noisy sensor shows as its counter stalling while the others keep counting.</p>
   </div>
 </section>
 
@@ -271,7 +271,7 @@ function decodePulse(d,t){
   while(pulse.ring.length>2&&t-pulse.ring[0][0]>500)pulse.ring.shift();
   const a=pulse.ring[0],dt=(t-a[0])/1000;if(dt<0.2)return {s:null,c};
   const teeth=$('wTeeth').value.split(/[ ,;]+/).map(Number),circ=parseFloat($('wCirc').value)||2;
-  return {s:[0,1,2,3].map(i=>(pulse.total[i]-a[i+1])/dt/(teeth[i]||47)*circ*3.6),c};
+  return {s:[0,1,2,3].map(i=>(pulse.total[i]-a[i+1])/dt/(teeth[i]||94)*circ*3.6),c};
 }
 function onWheelFrame(fr,id){
   if(!fr||fr.id!==id)return;

@@ -9,7 +9,7 @@ enum class ElmError(val text: String) {
     BUFFER_FULL("BUFFER FULL"),
     UNABLE_TO_CONNECT("UNABLE TO CONNECT"),
     CAN_ERROR("CAN ERROR"),
-    BUS_INIT_ERROR("BUS INIT"),
+    BUS_INIT_ERROR("BUS INIT: ...ERROR"),
     BUS_BUSY("BUS BUSY"),
     BUS_ERROR("BUS ERROR"),
     DATA_ERROR("DATA ERROR"),
@@ -52,7 +52,8 @@ object ElmParser {
 
     /**
      * Parses the text an adapter returned before its '>' prompt.
-     * Drops the command echo (in case echo is still on), "SEARCHING..." and empty lines.
+     * Drops the command echo (in case echo is still on), "SEARCHING...", the K-line
+     * "BUS INIT: ...OK" notice and empty lines. A failed init ("BUS INIT: ...ERROR") is kept.
      */
     fun parse(command: String, raw: String, elapsedMs: Long = 0): ElmResponse {
         val cmdNorm = normalise(command)
@@ -61,6 +62,7 @@ object ElmParser {
             .filter { it.isNotEmpty() }
             .filterNot { normalise(it) == cmdNorm && cmdNorm.isNotEmpty() }
             .filterNot { it.startsWith("SEARCHING", ignoreCase = true) }
+            .filterNot { it.startsWith("BUS INIT", ignoreCase = true) && !it.contains("ERROR", ignoreCase = true) }
         return ElmResponse(command, lines, detectError(lines), raw, elapsedMs)
     }
 

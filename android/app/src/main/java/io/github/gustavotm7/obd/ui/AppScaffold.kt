@@ -1,28 +1,39 @@
 package io.github.gustavotm7.obd.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,33 +42,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.elm.SessionState
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    CONNECT("Connect", Icons.Filled.Settings),
-    TERMINAL("Terminal", Icons.Filled.Build),
-    LOG("Log", Icons.Filled.Info),
+    OVERVIEW("Overview", Icons.Filled.Home),
+    CODES("Codes", Icons.Filled.Warning),
+    LIVE("Live", Icons.AutoMirrored.Filled.List),
+    TOOLS("Tools", Icons.Filled.Build),
+    LOGS("Logs", Icons.Filled.DateRange),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(vm: MainViewModel) {
-    var tab by rememberSaveable { mutableStateOf(Tab.CONNECT) }
+    var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
+    var showConnection by rememberSaveable { mutableStateOf(false) }
     val state by vm.session.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) { vm.maybeAutoConnect() }
+    // Close the connection sheet once connected.
+    LaunchedEffect(state is SessionState.Ready) { if (state is SessionState.Ready) showConnection = false }
 
     Scaffold(
         containerColor = Palette.bg,
-        topBar = { StatusBar(state) },
+        topBar = { TopBar(vm, state, onConnection = { showConnection = true }) },
         bottomBar = {
-            NavigationBar(containerColor = Palette.card) {
+            NavigationBar(containerColor = Palette.card, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(t.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Palette.ink,
+                            selectedTextColor = Palette.ink,
+                            indicatorColor = Palette.accent.copy(alpha = 0.35f),
+                            unselectedIconColor = Palette.muted,
+                            unselectedTextColor = Palette.muted,
+                        ),
                     )
                 }
             }
@@ -65,39 +92,63 @@ fun AppScaffold(vm: MainViewModel) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                Tab.CONNECT -> ConnectScreen(vm)
-                Tab.TERMINAL -> TerminalScreen(vm)
-                Tab.LOG -> LogScreen(vm)
+                Tab.OVERVIEW -> OverviewScreen(
+                    vm,
+                    onConnect = { showConnection = true },
+                    onScan = { tab = Tab.CODES; vm.scanModules() },
+                    onCodes = { tab = Tab.CODES },
+                    onLive = { tab = Tab.LIVE },
+                    onWheels = { tab = Tab.TOOLS; vm.openTool(ToolId.WHEELS) },
+                )
+                Tab.CODES -> CodesScreen(vm, onConnect = { showConnection = true })
+                Tab.LIVE -> LiveScreen(vm, onConnect = { showConnection = true })
+                Tab.TOOLS -> ToolsScreen(vm, onConnect = { showConnection = true })
+                Tab.LOGS -> LogScreen(vm)
             }
+        }
+    }
+
+    if (showConnection) {
+        ModalBottomSheet(
+            onDismissRequest = { showConnection = false },
+            sheetState = @Suppress("DEPRECATION") rememberModalBottomSheetState(skipPartiallyExpanded = true), // the replacement API is new; this one is stable
+            containerColor = Palette.bg,
+        ) {
+            ConnectScreen(vm, onConnected = { showConnection = false })
         }
     }
 }
 
+/** Vehicle on the left, connection state on the right; tapping it opens the connection sheet. */
 @Composable
-private fun StatusBar(state: SessionState) {
-    val (color, text) = when (state) {
-        SessionState.Disconnected -> Palette.muted to "Not connected"
-        is SessionState.Connecting -> Palette.warn to "Connecting · ${state.label}"
-        is SessionState.Initialising -> Palette.warn to state.step
-        is SessionState.Ready -> Palette.ok to "${state.info.version} · ${state.info.transport}"
-        is SessionState.Failed -> Palette.bad to state.message
+private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> Unit) {
+    val (dot, text) = when (state) {
+        SessionState.Disconnected -> Palette.muted to "Connect"
+        is SessionState.Connecting -> Palette.warn to "Connecting…"
+        is SessionState.Initialising -> Palette.warn to "Initialising…"
+        is SessionState.Ready -> Palette.ok to listOf(state.info.voltage, state.info.transport.substringBefore(" (")).filter { it.isNotBlank() }.joinToString(" · ")
+        is SessionState.Failed -> Palette.bad to "Not connected"
     }
     Row(
-        Modifier
-            .fillMaxWidth()
-            .background(Palette.card)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().background(Palette.bg).statusBarsPadding().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start,
     ) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(vm.profile.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Palette.card)
+                .clickable(onClick = onConnection)
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp))
+        }
     }
 }

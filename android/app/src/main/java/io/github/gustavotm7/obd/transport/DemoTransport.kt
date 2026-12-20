@@ -204,11 +204,34 @@ class DemoTransport(
     // ------------------------------------------------------------------ simulated ECUs
 
     private fun ecuReply(req: List<Int>): Pair<String, List<Int>>? {
+        val resp = "%03X".format(txHeader.toInt(16) + 8)
         return when (txHeader) {
-            "7D1" -> "7D9" to absReply(req)
+            "7D1" -> resp to absReply(req)
             "7DF", "7E0" -> engineReply(req)?.let { "7E8" to it }
-            else -> null
+            "7D2" -> resp to kwpModule(req, "95910-2M100") // airbag (demo)
+            "7C6" -> resp to udsModule(req, "94011-2M000") // cluster (demo), UDS only
+            else -> null // nothing at this address
         }
+    }
+
+    private fun ascii(s: String) = s.map { it.code }
+
+    /** A plain KWP2000 module with no codes stored. */
+    private fun kwpModule(req: List<Int>, part: String): List<Int> = when {
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii(part)
+        req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
+        req == listOf(0x14, 0xFF, 0x00) -> listOf(0x54, 0xFF, 0x00)
+        else -> listOf(0x7F, req[0], 0x11)
+    }
+
+    /** A UDS-only module with no codes stored. */
+    private fun udsModule(req: List<Int>, part: String): List<Int> = when {
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x22, 0xF1, 0x87) -> listOf(0x62, 0xF1, 0x87) + ascii(part)
+        req == listOf(0x19, 0x02, 0xFF) -> listOf(0x59, 0x02, 0xFF)
+        req == listOf(0x14, 0xFF, 0xFF, 0xFF) -> listOf(0x54)
+        else -> listOf(0x7F, req[0], 0x11)
     }
 
     private fun absReply(req: List<Int>): List<Int> = when {
@@ -221,6 +244,7 @@ class DemoTransport(
         }
         req[0] == 0x21 && req.size == 2 -> listOf(0x61, req[1], 0x00, 0x00, 0x12, 0x34)
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("58920-2M300")
         req[0] == 0x10 && req.size == 2 -> listOf(0x50, req[1])
         else -> listOf(0x7F, req[0], 0x11) // service not supported (UDS 19 lands here)
     }
@@ -238,6 +262,11 @@ class DemoTransport(
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
             req == listOf(0x04) -> listOf(0x44)
             req == listOf(0x09, 0x02) -> listOf(0x49, 0x02, 0x01) + vin.map { it.code }
+            req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+            req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("39110-2C000")
+            req == listOf(0x1A, 0x90) -> listOf(0x5A, 0x90) + vin.map { it.code }
+            req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
+            req.size >= 2 && (req[0] == 0x1A || req[0] == 0x22) -> listOf(0x7F, req[0], 0x31)
             else -> null
         }
     }

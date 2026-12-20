@@ -469,6 +469,87 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopWatch() = _explorer.update { it.copy(watching = null) }
 
+    // ---------------------------------------------------------------- all-module scan
+
+    data class ScanState(
+        val modules: List<io.github.gustavotm7.obd.diag.ModuleInfo> = emptyList(),
+        val scanned: Boolean = false,
+        val busy: String? = null,
+        val message: String? = null,
+        val confirmClear: io.github.gustavotm7.obd.diag.ModuleInfo? = null,
+    )
+
+    private val _scan = MutableStateFlow(ScanState())
+    val scan: StateFlow<ScanState> = _scan.asStateFlow()
+
+    private fun scanTask(label: String, block: suspend () -> Unit) {
+        if (_scan.value.busy != null) return
+        _scan.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _scan.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _scan.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    /** Probes every likely diagnostic address, then reads identification and codes. Read-only. */
+    fun scanModules() = scanTask("Scanning…") {
+        val broadcast = _explorer.value.seen.map { it.id }.toSet() + profile.busIds
+        val found = g.modules.scan(broadcastIds = broadcast) { done, total, n ->
+            _scan.update { it.copy(busy = "Scanning address $done of $total · $n module(s) found") }
+        }
+        _scan.update { it.copy(modules = found, scanned = true) }
+        // The engine's OBD codes and readiness belong in the same picture.
+        runCatching {
+            val c = g.obd.codes()
+            val r = g.obd.readiness()
+            val vin = _engine.value.vin ?: g.obd.vin()
+            _engine.update { it.copy(codes = c, readiness = r, vin = vin) }
+        }
+    }
+
+    fun rereadModule(m: io.github.gustavotm7.obd.diag.ModuleInfo) = scanTask("Reading ${m.name}…") {
+        val r = g.modules.readCodes(m)
+        _scan.update { st -> st.copy(modules = st.modules.map { if (it.req == m.req) it.copy(codes = r) else it }) }
+    }
+
+    fun askClearModule(m: io.github.gustavotm7.obd.diag.ModuleInfo) = _scan.update { it.copy(confirmClear = m) }
+    fun cancelClearModule() = _scan.update { it.copy(confirmClear = null) }
+
+    fun clearModule() {
+        val m = _scan.value.confirmClear ?: return
+        _scan.update { it.copy(confirmClear = null) }
+        logger.log(Source.TERM, name = "confirmed", id = m.req, rawHex = "14 FF 00", value = "Clear codes: ${m.name}")
+        scanTask("Clearing ${m.name}…") {
+            val r = g.modules.clearCodes(m)
+            if (r.ok && m.req == profile.absRequestId) wheels.codesCleared()
+            val after = g.modules.readCodes(m)
+            _scan.update { st ->
+                st.copy(
+                    modules = st.modules.map { if (it.req == m.req) it.copy(codes = after) else it },
+                    message = if (r.ok) "${m.name}: codes cleared" else "${m.name}: ${r.message}",
+                )
+            }
+        }
+    }
+
+    fun healthReport(): String = io.github.gustavotm7.obd.diag.HealthReport.build(
+        profile = profile,
+        nowMs = System.currentTimeMillis(),
+        adapter = (session.state.value as? io.github.gustavotm7.obd.elm.SessionState.Ready)?.info,
+        vin = _engine.value.vin,
+        modules = _scan.value.modules,
+        engineCodes = _engine.value.codes,
+        readiness = _engine.value.readiness,
+        wheels = wheels.state.value.report,
+    ).also { text ->
+        text.lines().forEach { if (it.isNotBlank()) logger.log(Source.REPORT, name = "health", value = it.trim()) }
+    }
+
     // ---------------------------------------------------------------- ABS module
 
     private val _absResult = MutableStateFlow<io.github.gustavotm7.obd.diag.DiagResult?>(null)

@@ -44,16 +44,20 @@ fun DiagScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
     var sub by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf("Dashboard", "Diagnostics").forEachIndexed { i, label ->
+            listOf("Dashboard", "Engine", "Modules").forEachIndexed { i, label ->
                 SegmentedButton(
                     selected = sub == i,
                     onClick = { sub = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    shape = SegmentedButtonDefaults.itemShape(i, 3),
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(label) }
+                ) { Text(label, maxLines = 1) }
             }
         }
-        if (sub == 0) DashboardView(vm, onGoConnect) else DiagnosticsView(vm, onGoConnect)
+        when (sub) {
+            0 -> DashboardView(vm, onGoConnect)
+            1 -> DiagnosticsView(vm, onGoConnect)
+            else -> ModulesView(vm, onGoConnect)
+        }
     }
 }
 
@@ -324,5 +328,107 @@ private fun ValueRow(v: PidValue) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(v.name, Modifier.width(180.dp), color = Palette.muted, style = MaterialTheme.typography.bodyMedium)
         Text("${v.text()} ${v.unit}", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** All-module scan: every module found, its identification and codes, and the health report. */
+@Composable
+private fun ModulesView(vm: MainViewModel, onGoConnect: () -> Unit) {
+    val st by vm.scan.collectAsStateWithLifecycle()
+    val session by vm.session.state.collectAsStateWithLifecycle()
+    val connected = session is SessionState.Ready
+    val idle = connected && st.busy == null
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!connected) BigButton("Go to Connect", onGoConnect)
+        SectionCard {
+            Label("All-module scan (read-only)")
+            Text(
+                "Sends 'tester present' (3E 00, changes nothing) to each likely diagnostic address, then reads " +
+                    "identification and stored codes from every module that answers. About 15 s.",
+                color = Palette.muted, style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(8.dp))
+            BigButton(if (st.scanned) "Scan again" else "Scan all modules", vm::scanModules, enabled = idle)
+            st.busy?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Palette.muted) }
+            st.message?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Palette.warn) }
+        }
+
+        if (st.scanned && st.modules.isEmpty()) {
+            Text("No module answered. Is the ignition on?", color = Palette.warn)
+        }
+        st.modules.forEach { m -> ModuleCard(m, idle, onRead = { vm.rereadModule(m) }, onClear = { vm.askClearModule(m) }) }
+
+        if (st.scanned) {
+            BigButton("Share health report", {
+                val text = vm.healthReport()
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Vehicle health report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, text)
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "Share health report"))
+            })
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    st.confirmClear?.let { m ->
+        AlertDialog(
+            onDismissRequest = vm::cancelClearModule,
+            title = { Text("Clear codes: ${m.name}?") },
+            text = {
+                Text(
+                    "Sends KWP 14 FF 00 to ${m.req} (UDS 14 FF FF FF if KWP is refused). This erases the module's " +
+                        "stored codes. Note or share them first.",
+                )
+            },
+            confirmButton = { TextButton(onClick = vm::clearModule) { Text("Clear", color = Palette.bad) } },
+            dismissButton = { TextButton(onClick = vm::cancelClearModule) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ModuleCard(m: io.github.gustavotm7.obd.diag.ModuleInfo, enabled: Boolean, onRead: () -> Unit, onClear: () -> Unit) {
+    SectionCard {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(m.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("${m.req}/${m.resp}", style = Mono, color = Palette.muted)
+        }
+        Text(
+            listOfNotNull(
+                when (m.nameSource) {
+                    io.github.gustavotm7.obd.diag.NameSource.CONFIRMED -> "confirmed on this car"
+                    io.github.gustavotm7.obd.diag.NameSource.STANDARD -> "standard OBD address"
+                    io.github.gustavotm7.obd.diag.NameSource.LIKELY -> "likely, from the part number"
+                    io.github.gustavotm7.obd.diag.NameSource.UNKNOWN -> "not identified"
+                },
+                m.protocol,
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+        )
+        m.ident.forEach { Text("${it.label}: ${it.text}", style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(6.dp))
+        val c = m.codes
+        when {
+            c == null -> Text("Codes not read", color = Palette.muted)
+            !c.ok -> Text(c.message, color = Palette.warn, style = MaterialTheme.typography.bodySmall)
+            c.codes.isEmpty() -> Text("No codes stored", color = Palette.ok)
+            else -> c.codes.forEach { d ->
+                Text("${d.code}  status ${d.statusHex}", style = MaterialTheme.typography.titleSmall, color = Palette.bad)
+                Text(d.description ?: "No description stored for this code", style = MaterialTheme.typography.bodySmall)
+                if (d.statusText.isNotEmpty()) Text(d.statusText, style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BigOutlinedButton("Read", onRead, Modifier.weight(1f), enabled = enabled)
+            BigOutlinedButton("Clear", onClear, Modifier.weight(1f), enabled = enabled && c?.ok == true)
+        }
     }
 }

@@ -38,7 +38,8 @@ app/src/main/java/io/github/gustavotm7/obd/
               CanExplorer (discovery bursts, A/B capture), ByteDiff (ranking)
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
-  diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), AbsDiagnostics (read/clear 7D1)
+  diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), ModuleClient (any module, KWP/UDS),
+              ModuleScanner (all-module scan), HealthReport, AbsDiagnostics
   safety/     CommandGuard (allow / confirm / block)
   log/        SessionLogger (CSV created at app start), LogReader (app and web-tool CSVs)
   vehicles/   VehicleProfile, GenesisBK2 (4B1 mapping, 92/94 pulses per rev, 7D1/7D9),
@@ -51,6 +52,40 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### Phase 5 — all-module scan (read-only)
+
+From `docs/pro_features_plan.md`.
+
+- **Diag → Modules → Scan all modules.** Sends *tester present* (`3E 00`, which changes nothing)
+  to each likely Hyundai diagnostic address (`7A0`–`7A7`, `7B0`–`7B7`, `7C0`–`7C7`, `7D0`–`7D7`,
+  `7E0`–`7E7`, `770`–`777`, replies on address + 8), with a ~200 ms reply timeout. Takes about
+  15 s.
+  - **Never sends to a normal broadcast ID:** the IDs confirmed on your bus (all below `0x600`)
+    and any the CAN explorer has heard are skipped, as request or reply.
+- **Each module that answers:** identification (KWP `1A 87/88/89/90`, else UDS
+  `22 F1 87/89/90`: part number, software, VIN) and stored codes (KWP `18`, else UDS `19`),
+  with status decoded.
+  - Names: **confirmed** (7D1 ABS/ESC), **standard** (7E0 engine, 7E1 transmission), or
+    **likely**, from the Hyundai part-number group (e.g. 58920 ABS/ESC, 95910 airbag, 940xx
+    cluster).
+  - **Read** again or **Clear** per module (confirm dialog; KWP `14 FF 00`, UDS `14 FF FF FF`
+    fallback). Clearing the ESC also tells the wheel monitor, so a latched RL is credited to it.
+- The scan also reads the engine's OBD codes, readiness and VIN.
+- **Health report:** vehicle, VIN, adapter, a one-line summary, every module with its
+  identification and codes, engine codes and readiness, and the last wheel-speed verdict. Share
+  as text; also written to the CSV as `REPORT` rows.
+- The ABS read/clear now uses the same module client as the scan.
+- Demo adapter: modules at 7E0 (engine), 7D1 (ESC), 7D2 (airbag, KWP) and 7C6 (cluster, UDS
+  only) to scan.
+- Tests (88): candidate list and broadcast exclusion, naming, ASCII/hex identification, a full
+  scan of the demo bus (KWP and UDS-only modules, UDS fallback for identification, codes and
+  clear, adapter back to normal), and the health report with C1207.
+
+**What to test in the car:** ignition on, engine off. Diag → Modules → Scan all modules.
+- The scan should find at least the engine (7E0) and ABS/ESC (7D1), and probably more.
+- Share the health report with me. The part numbers will let me confirm each module's name, and
+  any module showing as "Unknown" tells us which addresses to look at next.
 
 ### Phase 4 — logs, dashboard, more vehicles
 

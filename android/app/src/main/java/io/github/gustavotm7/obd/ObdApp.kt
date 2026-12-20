@@ -40,6 +40,7 @@ class AppGraph(context: Context) {
     val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
     val obd = io.github.gustavotm7.obd.obd.ObdService(session, logger, profile)
     val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
+    val modules = io.github.gustavotm7.obd.diag.ModuleScanner(session, logger, profile)
 
     /** Signals mapped with the CAN explorer, saved per vehicle profile. */
     var mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping>

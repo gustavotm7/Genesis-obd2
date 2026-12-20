@@ -88,6 +88,30 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Workflows, second batch
+
+- **Sensor sanity (key on, engine off):** cold-soaked temperature sensors must agree within 5 °C
+  (with ambient as a third reference, the odd one out is named); MAP must equal barometric ±3 kPa;
+  throttle at rest; MAF ≈ 0 g/s; readings at the end of a sensor's range flag a circuit fault.
+  Refuses to judge with the engine running, and skips the temperature check on a warm engine.
+- **Thermostat / warm-up (P0128):** records coolant from a cold start (to 88 °C or 25 min, or Finish):
+  a plateau below 75 °C for 3 min → **thermostat stuck open**; time to 80 °C; overheating > 110 °C.
+- **Turbo pull** (turbo cars only): one full-throttle pull, stops when you lift. Peak boost and rpm,
+  90 % spool rpm, taper by redline, power ≈, **lean under boost (λ > 0.85) flagged as a problem**,
+  sudden timing drops (≥ 4° within 0.6 s: likely knock retard), intake heat soak.
+- **Emissions readiness drive:** lists incomplete monitors with generic drive-cycle hints and
+  updates every 10 s while driving; finishes when all are complete or you stop.
+- **After-repair check:** scans every system, offers to clear, waits for your test drive, rescans
+  and reports what is gone, what came back, and what is new.
+- **Wheel speed sensor (C1207)** (Genesis): checklist (wiring/connector, air gap 0.5–1.5 mm and
+  bolt 6.9–10.8 N·m, tone ring and bearing), ABS codes with optional clear, then a highway drive
+  with the wheel monitor showing RL, RR, RL/RR and km above 95 km/h; stops at the first fault onset.
+  Result: reproduced at X km/h, or no fault in N km above 95 km/h (≥ 20 km to call it fixed).
+- The runner gains "measure until a condition or Finish". Profiles gain `turbo`; workflows a car
+  can't use are hidden.
+- Tests (113): every new rule, plus sensor sanity, warm-up, turbo pull, readiness drive,
+  after-repair and the wheel-sensor drive run end to end on demo cars.
+
 ### VIN scanner (camera)
 
 - **Scan the VIN** with the camera: the plate through the windshield (text recognition) or the

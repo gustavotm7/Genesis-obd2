@@ -518,6 +518,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             WorkflowId.BATTERY -> io.github.gustavotm7.obd.workflows.BatteryWorkflow(g.obd)
             WorkflowId.FUEL_TRIMS -> io.github.gustavotm7.obd.workflows.FuelTrimWorkflow(g.obd)
             WorkflowId.MISFIRE -> io.github.gustavotm7.obd.workflows.MisfireWorkflow(g.obd, profile.cylinders)
+            WorkflowId.SENSORS -> io.github.gustavotm7.obd.workflows.SensorSanityWorkflow(g.obd)
+            WorkflowId.WARM_UP -> io.github.gustavotm7.obd.workflows.WarmUpWorkflow(g.obd)
+            WorkflowId.TURBO_PULL -> io.github.gustavotm7.obd.workflows.TurboPullWorkflow(g.obd, profile)
+            WorkflowId.READINESS -> io.github.gustavotm7.obd.workflows.ReadinessDriveWorkflow(g.obd)
+            WorkflowId.AFTER_REPAIR -> io.github.gustavotm7.obd.workflows.AfterRepairWorkflow(g.obd, g.modules, profile) { wheels.codesCleared() }
+            WorkflowId.WHEEL_SENSOR -> io.github.gustavotm7.obd.workflows.WheelSensorWorkflow(wheels, g.abs)
         }
         logger.log(Source.SYS, name = "workflow_start", rawHex = wf.title)
         wf.start(g.scope)
@@ -527,6 +533,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             done.findings?.forEach { logger.log(Source.REPORT, name = "workflow ${wf.title}", rawHex = it.severity.name, value = it.title + if (it.detail.isNotEmpty()) " — ${it.detail}" else "") }
             done.error?.let { logger.log(Source.SYS, name = "workflow_error", rawHex = wf.title, value = it) }
         }
+    }
+
+    /** Workflows that need something this vehicle has (a turbo, a wheel-counter mapping). */
+    fun workflowAvailable(id: WorkflowId): Boolean = when (id) {
+        WorkflowId.TURBO_PULL -> profile.turbo
+        WorkflowId.WHEEL_SENSOR -> wheels.supported && g.abs.supported
+        else -> true
     }
 
     fun closeWorkflow() {

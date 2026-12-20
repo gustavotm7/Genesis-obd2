@@ -23,6 +23,8 @@ data class VehicleProfile(
     val displacementL: Double? = null,
     /** Number of cylinders, so per-cylinder data for cylinders that do not exist is dropped. */
     val cylinders: Int? = null,
+    /** Turbocharged: offers boost displays and the turbo pull workflow. */
+    val turbo: Boolean = false,
     /** Normal broadcast IDs seen on this car's bus; the module scan never sends to these. */
     val busIds: Set<String> = emptySet(),
 )
@@ -52,6 +54,7 @@ object Vehicles {
         absResponseId = "7D9",
         displacementL = 1.998,
         cylinders = 4,
+        turbo = true,
         busIds = setOf("153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0", "316", "329", "350", "382", "430", "4B1", "4F0", "545"),
         notes = "Confirmed: ISO 15765-4 CAN 11/500, wheel counters on 4B1 (92/94 pulses per rev), ABS/ESC on 7D1/7D9 (KWP2000).",
         // 4B1 bytes 1-4 (1-based) = FL FR RL RR pulse counters, ~50 Hz (47/s over BLE).

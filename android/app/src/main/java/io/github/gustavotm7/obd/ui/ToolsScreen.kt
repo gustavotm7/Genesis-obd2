@@ -58,6 +58,12 @@ enum class WorkflowId(val title: String, val subtitle: String) {
     BATTERY("Battery and charging", "Resting, cranking dip, charging at idle and under load"),
     FUEL_TRIMS("Fuel trims (lean / rich)", "Idle vs 2 500 rpm: vacuum leak, fuel delivery or MAF"),
     MISFIRE("Misfire (coil swap)", "Per-cylinder counts, guided coil swap"),
+    SENSORS("Sensor sanity (KOEO)", "Temperatures, MAP vs baro, throttle, MAF at rest"),
+    WARM_UP("Thermostat / warm-up", "Coolant curve from cold: stuck-open thermostat (P0128)"),
+    TURBO_PULL("Turbo pull", "Boost, spool, taper, timing, λ under boost, heat soak"),
+    READINESS("Emissions readiness drive", "Live incomplete monitors with drive hints"),
+    AFTER_REPAIR("After-repair check", "Codes before, clear, test drive, compare"),
+    WHEEL_SENSOR("Wheel speed sensor (C1207)", "Inspection, ABS codes, highway reproduction drive"),
 }
 
 @Composable
@@ -97,7 +103,7 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
         ) {
             SectionTitle("Workflows")
             if (!connected) BigButton("Connect", onConnect)
-            WorkflowId.entries.forEach { w ->
+            WorkflowId.entries.filter { vm.workflowAvailable(it) }.forEach { w ->
                 HubRow(w.title, w.subtitle) { if (connected) vm.startWorkflow(w) else onConnect() }
             }
             SectionTitle("Instruments")

@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -490,6 +491,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopLiveData() = _live.update { it.copy(running = false) }
+
+    // ---------------------------------------------------------------- guided workflows
+
+    private val _workflow = MutableStateFlow<Pair<WorkflowId, io.github.gustavotm7.obd.workflows.Workflow>?>(null)
+    val workflow: StateFlow<Pair<WorkflowId, io.github.gustavotm7.obd.workflows.Workflow>?> = _workflow.asStateFlow()
+    private var workflowLog: Job? = null
+
+    fun startWorkflow(id: WorkflowId) {
+        closeWorkflow()
+        stopLiveData()
+        stopLive()
+        val wf = when (id) {
+            WorkflowId.PRE_PURCHASE -> io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow(g.obd, g.modules, profile)
+            WorkflowId.BATTERY -> io.github.gustavotm7.obd.workflows.BatteryWorkflow(g.obd)
+            WorkflowId.FUEL_TRIMS -> io.github.gustavotm7.obd.workflows.FuelTrimWorkflow(g.obd)
+            WorkflowId.MISFIRE -> io.github.gustavotm7.obd.workflows.MisfireWorkflow(g.obd, profile.cylinders)
+        }
+        logger.log(Source.SYS, name = "workflow_start", rawHex = wf.title)
+        wf.start(g.scope)
+        _workflow.value = id to wf
+        workflowLog = g.scope.launch {
+            val done = wf.state.first { it.done }
+            done.findings?.forEach { logger.log(Source.REPORT, name = "workflow ${wf.title}", rawHex = it.severity.name, value = it.title + if (it.detail.isNotEmpty()) " — ${it.detail}" else "") }
+            done.error?.let { logger.log(Source.SYS, name = "workflow_error", rawHex = wf.title, value = it) }
+        }
+    }
+
+    fun closeWorkflow() {
+        _workflow.value?.second?.cancel()
+        workflowLog?.cancel()
+        _workflow.value = null
+    }
 
     // ---------------------------------------------------------------- CAN explorer
 

@@ -80,6 +80,10 @@ class DemoTransport(
     private var c1513Stored = faults
     private val engineStored = if (faults) mutableListOf(0x0301) else mutableListOf()
     private val enginePending = if (faults) mutableListOf(0x0171) else mutableListOf()
+    /** The faulted demo car: cylinder 1 keeps misfiring (a bad plug: it stays after a coil swap). */
+    private val misfireCyl1 = faults
+    /** Distance since codes were cleared: the faulted demo car was "cleared" recently. */
+    private var clearedKm = if (faults) 42 else 8650
     private var lastFaultLap = -1L
     private var lastStallSecond = -1L
 
@@ -265,10 +269,19 @@ class DemoTransport(
             // Several PIDs in one request: the reply lists each PID followed by its data.
             req.size in 3..7 && req[0] == 0x01 -> req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it } ?: emptyList() }
                 .takeIf { it.isNotEmpty() }?.let { listOf(0x41) + it }
+            // Mode 06: misfire counters for 4 cylinders (A2–A5); cylinder 1 misfires while P0301 is stored.
+            req == listOf(0x06, 0xA0) -> listOf(0x46, 0xA0, 0x7C, 0x00, 0x00, 0x00) // A2–A6 supported
+            req.size == 2 && req[0] == 0x06 && req[1] in 0xA2..0xA5 -> {
+                val cyl = req[1] - 0xA1
+                val cur = if (cyl == 1 && misfireCyl1) 45 else if (cyl == 3 && faults) 1 else 0
+                listOf(0x46) + listOf(req[1], 0x0B, 0x24, 0, cur / 2, 0, 0, 0, 0xFF) +
+                    listOf(req[1], 0x0C, 0x24, 0, cur, 0, 0, 0, 0xFF)
+            }
+            req == listOf(0x06, 0xA6) -> listOf(0x46, 0xA6, 0x0C, 0x24, 0, 0, 0, 0, 0, 0xFF) // cyl 5: unused
             req == listOf(0x03) -> listOf(0x43, engineStored.size) + engineStored.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x07) -> listOf(0x47, enginePending.size) + enginePending.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
-            req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); listOf(0x44) }
+            req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); clearedKm = 0; listOf(0x44) }
             // Freeze frame: stored by the first stored code, values as at idle.
             req.size == 3 && req[0] == 0x02 && req[1] == 0x02 ->
                 listOf(0x42, 0x02, req[2]) + (engineStored.firstOrNull()?.let { listOf(it shr 8, it and 0xFF) } ?: listOf(0, 0))
@@ -319,8 +332,8 @@ class DemoTransport(
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
         // MIL and code count from the stored codes; evap monitor not complete.
         0x01 -> listOf((if (engineStored.isNotEmpty()) 0x80 else 0x00) or engineStored.size, 0x07, 0x65, 0x04)
-        0x20 -> listOf(0x90, 0x00, 0x20, 0x11)
-        0x40 -> listOf(0x54, 0x00, 0x00, 0x10)
+        0x20 -> listOf(0x90, 0x01, 0xA0, 0x11) // 21, 24 · 30 · 31, 33 · 3C, 40
+        0x40 -> listOf(0x54, 0x0C, 0x00, 0x10) // 42, 44, 46 · 4D, 4E · 5C
         0x06 -> listOf(0x80)                 // STFT 0 %
         0x07 -> listOf(0x82)                 // LTFT +1.6 %
         0x24 -> listOf(0x80, 0x00, 0x66, 0x66) // lambda 1.000
@@ -328,7 +341,11 @@ class DemoTransport(
         0x44 -> listOf(0x80, 0x00)           // commanded lambda 1.000
         0x46 -> listOf(0x41)                 // ambient 25 °C
         0x5C -> listOf(0x82)                 // oil 90 °C
-        0x21 -> listOf(0x00, 0x00)
+        0x21 -> listOf(0x00, if (engineStored.isNotEmpty()) 0x0C else 0x00) // km with MIL on
+        0x30 -> listOf(if (clearedKm < 100) 3 else 0xFF)                     // warm-ups since clear
+        0x31 -> listOf(clearedKm shr 8, clearedKm and 0xFF)
+        0x4D -> listOf(0x00, if (engineStored.isNotEmpty()) 0x14 else 0x00)
+        0x4E -> listOf(0x00, if (clearedKm < 100) 0x5A else 0xFF)
         0x04 -> listOf(0x40)                 // load 25 %
         0x05 -> listOf(0x5A)                 // coolant 50 °C
         0x0B -> listOf(0x28)                 // MAP 40 kPa (idle vacuum)

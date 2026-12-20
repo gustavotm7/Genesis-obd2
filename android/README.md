@@ -88,6 +88,35 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Guided workflows (Tools → Workflows)
+
+Each workflow is a short series of steps (instruction, timed measurement with live readouts,
+result). The result is a list of findings marked **Problem / Check / OK / Note**, worst first,
+shareable as text and logged as `REPORT` rows.
+
+- **Pre-purchase check** (2 steps): optional VIN typed from the car; then every module, engine
+  codes, readiness, VIN from the ECU and from each module, battery voltage, and the **"codes
+  cleared recently" check**: distance (PID 31), warm-ups (30) and engine time (4E) since the last
+  clear, and distance/time with the check-engine light on (21, 4D). Flags a VIN mismatch, codes,
+  the check-engine light, recent clears with incomplete monitors (a classic sign of a hidden
+  fault).
+- **Battery and charging** (4 steps): resting voltage, cranking minimum (fast `ATRV` sampling while
+  you crank), charging at idle, charging with headlights/blower/defrost on. Workshop thresholds
+  (12.6 V full, > 10 V cranking, 13.5–14.8 V charging, < 0.5 V drop under load).
+- **Fuel trims (lean / rich)** (3 steps): waits for a warm engine (≥ 80 °C, skippable), averages
+  STFT + LTFT for 30 s at idle and 30 s at 2 500 rpm (only samples in 2 200–2 800 count), then:
+  normal; lean at idle but better at 2 500 → **unmetered air** (smoke test, PCV, booster line,
+  diverter valve, charge pipes); lean at both → **fuel delivery or MAF**; lean under load →
+  **fuel supply**; rich → injector / pressure / purge / MAF / O2.
+- **Misfire (coil swap)** (3 steps): Mode 06 per-cylinder misfire counters (current and 10-cycle
+  average) plus P030x codes; if one cylinder stands out, swap its coil with a neighbour, the app
+  clears the codes (mode 04, your tap) so the counters restart, then reads again: the misfire
+  **followed the coil → replace the coil**; **stayed → plug, injector, compression**.
+- Demo car: Mode 06 counters (cylinder 1 misfires, and stays there after a coil swap), and codes
+  "cleared 42 km ago", so all four can be tried without a car.
+- Tests (97): every analyser's rules, and the pre-purchase, misfire, battery and fuel-trim
+  workflows run end to end on the faulted demo car.
+
 ### MVP — workflow-first redesign
 
 - New navigation: **Overview · Codes · Live · Tools · Logs**, with the connection as a sheet

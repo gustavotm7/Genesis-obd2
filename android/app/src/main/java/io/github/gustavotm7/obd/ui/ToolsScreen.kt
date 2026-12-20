@@ -53,28 +53,58 @@ enum class ToolId(val title: String, val subtitle: String) {
     EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings"),
 }
 
-/** Tools: a list, then the chosen tool full-screen with a back row. */
+enum class WorkflowId(val title: String, val subtitle: String) {
+    PRE_PURCHASE("Pre-purchase check", "All systems, VIN, readiness, codes cleared recently"),
+    BATTERY("Battery and charging", "Resting, cranking dip, charging at idle and under load"),
+    FUEL_TRIMS("Fuel trims (lean / rich)", "Idle vs 2 500 rpm: vacuum leak, fuel delivery or MAF"),
+    MISFIRE("Misfire (coil swap)", "Per-cylinder counts, guided coil swap"),
+}
+
+@Composable
+private fun HubRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(Palette.card).clickable(onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        }
+        Text("›", style = MaterialTheme.typography.headlineSmall, color = Palette.muted)
+    }
+}
+
+/** Tools: guided workflows and instruments; the chosen one opens full-screen with a back row. */
 @Composable
 fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
     val open by vm.tool.collectAsStateWithLifecycle()
+    val wf by vm.workflow.collectAsStateWithLifecycle()
+    val session by vm.session.state.collectAsStateWithLifecycle()
+    val connected = session is io.github.gustavotm7.obd.elm.SessionState.Ready
     androidx.activity.compose.BackHandler(enabled = open != null) { vm.openTool(null) }
+    androidx.activity.compose.BackHandler(enabled = wf != null) { vm.closeWorkflow() }
+
+    wf?.let { (_, w) ->
+        WorkflowScreen(w, onClose = vm::closeWorkflow, onRestart = { vm.startWorkflow(wf!!.first) })
+        return
+    }
     val tool = open
     if (tool == null) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Spacer(Modifier.height(4.dp))
-            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.forEach { t ->
-                Row(
-                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .background(Palette.card).clickable { vm.openTool(t) }.heightIn(min = 64.dp).padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, style = MaterialTheme.typography.titleMedium)
-                        Text(t.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                    }
-                    Text("›", style = MaterialTheme.typography.headlineSmall, color = Palette.muted)
-                }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionTitle("Workflows")
+            if (!connected) BigButton("Connect", onConnect)
+            WorkflowId.entries.forEach { w ->
+                HubRow(w.title, w.subtitle) { if (connected) vm.startWorkflow(w) else onConnect() }
             }
+            SectionTitle("Instruments")
+            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.forEach { t ->
+                HubRow(t.title, t.subtitle) { vm.openTool(t) }
+            }
+            Spacer(Modifier.height(12.dp))
         }
         return
     }

@@ -93,6 +93,25 @@ class ObdService(
         out
     }
 
+    /** Adapter supply voltage at the OBD socket (ATRV), or null. Fast: one AT command. */
+    suspend fun voltage(): Double? = withAdapter {
+        exec("ATRV", 1000).text.filter { it.isDigit() || it == '.' }.toDoubleOrNull()
+    }
+
+    /**
+     * Mode 06 misfire counters per cylinder (OBDMID A2… = cylinder 1…), or empty if the ECU
+     * does not support them.
+     */
+    suspend fun misfireCounts(): List<io.github.gustavotm7.obd.workflows.MisfireCount> = withAdapter {
+        val bitmap = message(exec("06A0"))
+        if (bitmap == null || bitmap.size < 6 || bitmap[0] != 0x46 || bitmap[1] != 0xA0) return@withAdapter emptyList()
+        val mids = Pids.supported(0xA0, bitmap.subList(2, 6)).filter { it in 0xA2..0xAD }
+        mids.flatMap { mid ->
+            val m = message(exec("06%02X".format(mid))) ?: return@flatMap emptyList()
+            io.github.gustavotm7.obd.workflows.MisfireAnalysis.parse(m)
+        }
+    }.also { c -> log("mode06_misfire", c.joinToString(" ") { "#${it.cylinder}:${it.current}/${it.average}" }) }
+
     suspend fun readiness(): Readiness? = withAdapter {
         val m = message(exec("0101"))
         m?.takeIf { it.size >= 6 && it[0] == 0x41 && it[1] == 0x01 }?.let { Readiness.decode(it.subList(2, 6)) }

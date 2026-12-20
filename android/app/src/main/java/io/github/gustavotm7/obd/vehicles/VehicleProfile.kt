@@ -21,6 +21,8 @@ data class VehicleProfile(
     val notes: String = "",
     /** Engine displacement in litres, for the power estimate. */
     val displacementL: Double? = null,
+    /** Number of cylinders, so per-cylinder data for cylinders that do not exist is dropped. */
+    val cylinders: Int? = null,
     /** Normal broadcast IDs seen on this car's bus; the module scan never sends to these. */
     val busIds: Set<String> = emptySet(),
 )
@@ -49,6 +51,7 @@ object Vehicles {
         absRequestId = "7D1",
         absResponseId = "7D9",
         displacementL = 1.998,
+        cylinders = 4,
         busIds = setOf("153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0", "316", "329", "350", "382", "430", "4B1", "4F0", "545"),
         notes = "Confirmed: ISO 15765-4 CAN 11/500, wheel counters on 4B1 (92/94 pulses per rev), ABS/ESC on 7D1/7D9 (KWP2000).",
         // 4B1 bytes 1-4 (1-based) = FL FR RL RR pulse counters, ~50 Hz (47/s over BLE).
@@ -71,6 +74,7 @@ object Vehicles {
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP3", "ATAT1"),
         can = false,
         displacementL = 1.997,
+        cylinders = 4,
         notes = "ISO 9141-2 K-line (ATSP3), from the plan. Engine data only. The first request after connecting " +
             "takes a few seconds (5-baud bus init).",
     )
@@ -80,6 +84,7 @@ object Vehicles {
         id = "CivicSiFA5",
         displayName = "Honda Civic Si (FA5)",
         displacementL = 1.998,
+        cylinders = 4,
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP0", "ATAT1"),
         can = true,
         notes = "Expected ISO 15765-4 CAN; not confirmed, so the protocol is detected automatically (ATSP0). " +
@@ -91,6 +96,7 @@ object Vehicles {
         id = "E46330i",
         displayName = "BMW 330i (E46)",
         displacementL = 2.979,
+        cylinders = 6,
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP0", "ATAT1"),
         can = false,
         notes = "Expected ISO 9141-2 K-line; not confirmed, so the protocol is detected automatically (ATSP0). " +

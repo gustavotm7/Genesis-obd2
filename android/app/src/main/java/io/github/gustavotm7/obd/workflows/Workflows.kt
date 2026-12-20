@@ -30,6 +30,8 @@ data class StepView(
     /** A text field, with its hint and starting value. */
     val inputHint: String? = null,
     val inputValue: String = "",
+    /** Offer the camera VIN scanner for the text field. */
+    val scanVin: Boolean = false,
 )
 
 data class WorkflowState(
@@ -232,7 +234,7 @@ class PrePurchaseWorkflow(
         prompt(
             StepView(
                 1, steps, "Vehicle", "Ignition on, engine off. Optionally type the VIN from the windshield or door pillar to check it against the ECU.",
-                primary = "Start check", inputHint = "VIN on the car (optional)",
+                primary = "Start check", inputHint = "VIN on the car (optional)", scanVin = true,
             ),
         )
         val expected = input.trim()

@@ -127,17 +127,28 @@ private fun Step(wf: Workflow, v: StepView) {
         }
         v.inputHint?.let { hint ->
             var text by remember(v) { mutableStateOf(v.inputValue) }
+            var scanning by remember { mutableStateOf(false) }
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.uppercase(); wf.input = text },
-                label = { Text(hint) },
-                singleLine = true,
-                textStyle = Mono,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.uppercase(); wf.input = text },
+                    label = { Text(hint) },
+                    singleLine = true,
+                    textStyle = Mono,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                if (v.scanVin) BigOutlinedButton("Scan", { scanning = true }, Modifier.width(96.dp))
+            }
+            if (scanning) {
+                VinScannerDialog(onDismiss = { scanning = false }, onResult = { vin ->
+                    text = vin
+                    wf.input = vin
+                    scanning = false
+                })
+            }
         }
     }
     if (v.primary != null || v.secondary != null) {

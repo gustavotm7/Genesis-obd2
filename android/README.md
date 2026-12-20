@@ -88,6 +88,22 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### VIN scanner (camera)
+
+- **Scan the VIN** with the camera: the plate through the windshield (text recognition) or the
+  barcode on the door-jamb sticker (Code 39 / 128, Data Matrix, QR, PDF417), live, with torch.
+- OCR fixes the usual confusions (a VIN never contains I, O or Q, so O/Q → 0 and I → 1) and finds
+  VINs broken by spaces or over two lines. The **check digit** (position 9) is verified: a valid
+  VIN is accepted after 2 identical frames (a barcode after 1); one without a valid check digit
+  (some non-North-American cars) after 4, marked "compare with the plate".
+- **Where:** Overview → Vehicle → **Scan VIN plate** (shown against the ECU's VIN: ✓ or ≠), and the
+  **Scan** button in the pre-purchase check's VIN step.
+- Recognition is on the phone, through Google Play services: the models download once (needs
+  internet the first time), then work offline. This keeps the APK at ~19 MB instead of ~84 MB
+  with the models bundled. The camera permission is asked for only when you tap Scan.
+- Tests (102): check digit (incl. the X case), OCR normalisation, candidates from noisy text, and
+  the frame stabiliser. The camera screen itself needs a real phone to test.
+
 ### Guided workflows (Tools → Workflows)
 
 Each workflow is a short series of steps (instruction, timed measurement with live readouts,

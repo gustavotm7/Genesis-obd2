@@ -20,6 +20,12 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- VIN scanning (asked for only when you tap Scan) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
     <!-- Wheel monitor with the screen off -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -60,6 +66,11 @@
             android:name=".service.WheelService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Ask Play services to fetch the text and barcode models ahead of the first scan. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,barcode" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

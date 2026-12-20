@@ -13,6 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,12 +100,32 @@ fun OverviewScreen(
         }
         if (moduleCodes + engineCodes > 0) BigOutlinedButton("View ${moduleCodes + engineCodes} code(s)", onCodes)
 
-        SectionTitle("Vehicle")
+        val plate by vm.plateVin.collectAsStateWithLifecycle()
+        var scanning by remember { mutableStateOf(false) }
+        SectionTitle("Vehicle") {
+            TextButton(onClick = { scanning = true }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Scan VIN plate") }
+        }
         SectionCard {
             KV("Model", vm.profile.displayName, mono = false)
             engine.vin?.let { v ->
-                KV("VIN", v)
+                KV("VIN (ECU)", v)
                 ObdService.modelYear(v)?.let { y -> KV("Year", y.toString()) }
+            }
+            plate?.let { p ->
+                val ecu = engine.vin
+                KV(
+                    "VIN (plate)",
+                    p + when {
+                        ecu == null -> ""
+                        ecu == p -> "  ✓"
+                        else -> "  ≠ ECU"
+                    },
+                    valueColor = when {
+                        ecu == null -> Palette.ink
+                        ecu == p -> Palette.ok
+                        else -> Palette.bad
+                    },
+                )
             }
             info?.let {
                 KV("Protocol", "${it.protocol} (${it.protocolNumber})")
@@ -108,6 +133,8 @@ fun OverviewScreen(
                 KV("Link", it.transport)
             }
         }
+
+        if (scanning) VinScannerDialog(onDismiss = { scanning = false }, onResult = { vm.setPlateVin(it); scanning = false })
 
         if (vm.wheels.supported) {
             SectionTitle("Wheel speed monitor")

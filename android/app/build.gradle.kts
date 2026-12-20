@@ -67,6 +67,13 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.kotlinx.coroutines.android)
+    // VIN scanning: camera preview + on-device text and barcode recognition. The models come from
+    // Google Play services (downloaded once, then offline) instead of ~60 MB of native code in the APK.
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.mlkit.text)
+    implementation(libs.mlkit.barcode)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

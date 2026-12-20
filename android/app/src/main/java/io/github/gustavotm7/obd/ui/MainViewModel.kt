@@ -492,6 +492,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopLiveData() = _live.update { it.copy(running = false) }
 
+    // ---------------------------------------------------------------- VIN plate
+
+    private val _plateVin = MutableStateFlow<String?>(null)
+    /** VIN scanned from the car's plate or sticker this session. */
+    val plateVin: StateFlow<String?> = _plateVin.asStateFlow()
+
+    fun setPlateVin(v: String) {
+        _plateVin.value = v
+        logger.log(Source.SYS, name = "vin_plate", rawHex = v, value = if (io.github.gustavotm7.obd.vin.Vin.checkDigitValid(v)) "check digit ok" else "check digit not valid")
+    }
+
     // ---------------------------------------------------------------- guided workflows
 
     private val _workflow = MutableStateFlow<Pair<WorkflowId, io.github.gustavotm7.obd.workflows.Workflow>?>(null)

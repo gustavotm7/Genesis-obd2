@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import io.github.gustavotm7.obd.elm.SessionState
 
 enum class Tab(val label: String, val icon: ImageVector) {
     CONNECT("Connect", Icons.Filled.Settings),
+    WHEELS("Wheels", Icons.Filled.Refresh),
     TERMINAL("Terminal", Icons.Filled.Build),
     LOG("Log", Icons.Filled.Info),
 }
@@ -65,7 +67,8 @@ fun AppScaffold(vm: MainViewModel) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                Tab.CONNECT -> ConnectScreen(vm)
+                Tab.CONNECT -> ConnectScreen(vm, onConnected = { tab = Tab.WHEELS })
+                Tab.WHEELS -> WheelsScreen(vm, onGoConnect = { tab = Tab.CONNECT })
                 Tab.TERMINAL -> TerminalScreen(vm)
                 Tab.LOG -> LogScreen(vm)
             }

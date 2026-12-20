@@ -41,10 +41,10 @@ import io.github.gustavotm7.obd.elm.AdapterInfo
 import io.github.gustavotm7.obd.elm.SessionState
 
 @Composable
-fun ConnectScreen(vm: MainViewModel) {
+fun ConnectScreen(vm: MainViewModel, onConnected: () -> Unit = {}) {
     val state by vm.session.state.collectAsStateWithLifecycle()
     when (val s = state) {
-        is SessionState.Ready -> ConnectedView(s.info, onDisconnect = vm::disconnect)
+        is SessionState.Ready -> ConnectedView(s.info, onDisconnect = vm::disconnect, onWheels = onConnected)
         is SessionState.Connecting -> BusyView("Connecting to ${s.label}…", onCancel = vm::disconnect)
         is SessionState.Initialising -> BusyView(s.step + "…", onCancel = vm::disconnect)
         is SessionState.Failed -> PickerView(vm, error = s.message)
@@ -68,7 +68,7 @@ private fun BusyView(text: String, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ConnectedView(info: AdapterInfo, onDisconnect: () -> Unit) {
+private fun ConnectedView(info: AdapterInfo, onDisconnect: () -> Unit, onWheels: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -111,7 +111,8 @@ private fun ConnectedView(info: AdapterInfo, onDisconnect: () -> Unit) {
                 }
             }
         }
-        item { BigButton("Disconnect", onDisconnect, color = Palette.bad) }
+        item { BigButton("Open wheel monitor", onWheels) }
+        item { BigOutlinedButton("Disconnect", onDisconnect) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -223,14 +224,23 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             }
         }
         item {
+            val replayError by vm.replayError.collectAsStateWithLifecycle()
+            val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) vm.connectReplay(uri)
+            }
             SectionCard {
                 Text("No car nearby?", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "The demo adapter simulates the Veepeak and Genesis traffic, including the 4B1 wheel counters.",
+                    "The demo adapter simulates the Veepeak and a Genesis lap, with an RL fault at 105 km/h " +
+                        "that the ABS module latches until you clear the codes. " +
+                        "Or replay a recorded log (this app's or the web tool's CSV) through the same adapter.",
                     color = Palette.muted,
                 )
                 Spacer(Modifier.height(12.dp))
                 BigOutlinedButton("Use demo adapter", vm::connectDemo)
+                Spacer(Modifier.height(8.dp))
+                BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
+                replayError?.let { Text(it, color = Palette.bad) }
             }
         }
         item { Spacer(Modifier.height(12.dp)) }

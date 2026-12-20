@@ -67,6 +67,13 @@ class ElmSession(
     private var transport: Transport? = null
     private var watchJob: Job? = null
 
+    /**
+     * Counts commands sent. Code that configures the adapter (for example the CAN monitor's
+     * filters) remembers this and redoes its setup when anything else has run since.
+     */
+    @Volatile var generation: Long = 0
+        private set
+
     /** Text received after the last prompt; only touched while holding [lock]. */
     private val carry = StringBuilder()
 
@@ -212,6 +219,7 @@ class ElmSession(
     // ---------------------------------------------------------------- wire level (lock held)
 
     private suspend fun exec(t: Transport, cmd: String, timeoutMs: Long = defaultTimeout(cmd)): ElmResponse {
+        generation++
         discardPending(t)
         val start = clock()
         writeRaw(t, cmd + "\r")

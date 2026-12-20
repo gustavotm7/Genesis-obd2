@@ -45,7 +45,9 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Palette.card),
+        // contentColor is explicit: Palette.card is also the theme's surfaceVariant, whose
+        // default text colour is the muted one.
+        colors = CardDefaults.cardColors(containerColor = Palette.card, contentColor = Palette.ink),
     ) {
         Column(Modifier.padding(16.dp), content = content)
     }

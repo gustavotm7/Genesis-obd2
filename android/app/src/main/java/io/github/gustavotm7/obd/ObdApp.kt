@@ -8,6 +8,7 @@ import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.vehicles.Vehicles
+import io.github.gustavotm7.obd.wheels.WheelMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,17 @@ class AppGraph(context: Context) {
     val session = ElmSession(scope, logger)
     val scanner = BluetoothScanner(context)
     val prefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
+
+    /** Tyre circumference in metres, calibrated per vehicle. */
+    var circumferenceM: Double
+        get() = prefs.getFloat("circ_${profile.id}", (profile.wheels?.defaultCircumferenceM ?: 2.0).toFloat()).toDouble()
+        set(v) {
+            prefs.edit().putFloat("circ_${profile.id}", v.toFloat()).apply()
+            wheels.setCircumference(v)
+        }
+
+    val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
+    val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
 
     init {
         logger.log(

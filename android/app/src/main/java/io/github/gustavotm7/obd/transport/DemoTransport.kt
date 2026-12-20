@@ -19,17 +19,29 @@ import kotlinx.coroutines.launch
  * - any character stops ATMA (a lone CR repeats the last command);
  * - unfiltered ATMA hits BUFFER FULL after a few frames;
  * - ATCM/ATCF lock it up until you reconnect;
- * - 4B1 carries wheel pulse counters advancing at about [speedKmh];
- * - the ABS module at 7D1/7D9 answers KWP2000 and rejects UDS 19.
+ * - 4B1 carries wheel pulse counters (2 per tooth: 92/94 per rev) at about [speedKmh];
+ * - the ABS module at 7D1/7D9 answers KWP2000 and rejects UDS 19;
+ * - in the scripted lap, RL faults at 105 km/h and the ABS module latches its counter, storing
+ *   C1207 (status E8), until the codes are cleared with 14 FF 00.
  * Output is split into 20-byte chunks like BLE notifications.
  */
 class DemoTransport(
     private val speedKmh: Double = 36.0,
     private val responseDelayMs: Long = 25,
     private val startMonitoring: Boolean = true,
+    /** Drive [DemoDrive]'s 2-minute lap instead of a constant [speedKmh]. */
+    private val scripted: Boolean = false,
+    /** Play these recorded 4B1 frames instead, at their recorded timing (looping). */
+    private val replay: List<io.github.gustavotm7.obd.log.RecordedFrame>? = null,
+    private val replayName: String = "log",
+    private val replaySpeed: Double = 1.0,
 ) : Transport {
-    override val label = "Demo adapter"
-    override val details = "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
+    override val label = if (replay != null) "Replay $replayName" else "Demo adapter"
+    override val details = if (replay != null) {
+        "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""
+    } else {
+        "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
+    }
 
     private val _state = MutableStateFlow(LinkState.IDLE)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
@@ -54,9 +66,17 @@ class DemoTransport(
     private var monitorJob: Job? = null
     private var lockedUp = false
 
-    // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference)
+    // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference). The counters run
+    // on real time, also between monitor windows, like a car that keeps driving.
     private val counters = doubleArrayOf(0xF0.toDouble(), 0x09.toDouble(), 0x33.toDouble(), 0xCD.toDouble())
     private var byte8 = 0xF9
+    private val t0 = System.nanoTime()
+    private var lastWheelNs = 0L
+    private var owedRl = 0.0 // RL pulses held back to simulate a one-frame stall
+    private var rlLatched = false // ABS module froze the RL counter after a fault
+    private var c1207Stored = false
+    private var lastFaultLap = -1L
+    private var lastStallSecond = -1L
 
     override suspend fun connect() {
         _state.value = LinkState.CONNECTING
@@ -180,8 +200,13 @@ class DemoTransport(
     }
 
     private fun absReply(req: List<Int>): List<Int> = when {
-        req == listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x58, 0x00)
-        req == listOf(0x14, 0xFF, 0x00) -> listOf(0x54, 0xFF, 0x00)
+        req == listOf(0x18, 0x00, 0xFF, 0x00) ->
+            if (c1207Stored) listOf(0x58, 0x01, 0x52, 0x07, 0xE8) else listOf(0x58, 0x00)
+        req == listOf(0x14, 0xFF, 0x00) -> {
+            c1207Stored = false
+            rlLatched = false // the module releases the counter
+            listOf(0x54, 0xFF, 0x00)
+        }
         req[0] == 0x21 && req.size == 2 -> listOf(0x61, req[1], 0x00, 0x00, 0x12, 0x34)
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
         req[0] == 0x10 && req.size == 2 -> listOf(0x50, req[1])
@@ -207,7 +232,7 @@ class DemoTransport(
         0x05 -> listOf(0x5A)                 // coolant 50 °C
         0x0B -> listOf(0x64)                 // MAP 100 kPa
         0x0C -> listOf(0x0C, 0x80)           // 800 rpm
-        0x0D -> listOf(speedKmh.toInt())     // speed
+        0x0D -> listOf(currentKmh().toInt()) // speed
         0x0E -> listOf(0x94)                 // timing 10°
         0x0F -> listOf(0x41)                 // IAT 25 °C
         0x11 -> listOf(0x26)                 // throttle 15 %
@@ -239,8 +264,45 @@ class DemoTransport(
 
     // ------------------------------------------------------------------ ATMA
 
+    // Replay: the recorded drive runs on its own clock from connect, also between monitor
+    // windows, like a real car; frames are emitted only while monitoring.
+    private var replayIndex = 0
+    private var replayLoopOffset = 0L
+
+    /** Frames due by now; with [skip], just moves past them (they were "driven" unmonitored). */
+    private fun replayDue(skip: Boolean = false): List<String> {
+        val r = replay ?: return emptyList()
+        if (r.isEmpty()) return emptyList()
+        val first = r.first().tMs
+        val span = r.last().tMs - first + 1000 // 1 s pause before looping
+        val clock = ((System.nanoTime() - t0) / 1e6 * replaySpeed).toLong()
+        val out = ArrayList<String>()
+        while (true) {
+            if (replayIndex >= r.size) { replayIndex = 0; replayLoopOffset += span }
+            val f = r[replayIndex]
+            if (f.tMs - first + replayLoopOffset > clock) break
+            if (!skip) out += frameText("4B1", f.data.toList())
+            replayIndex++
+            if (out.size > 200) break // the rest goes out on the next tick
+        }
+        return out
+    }
+
     private fun startMonitor() {
         val f = filter
+        if (replay != null && f == "4B1") {
+            replayDue(skip = true)
+            monitorJob = scope.launch {
+                while (isActive) {
+                    delay(10)
+                    synchronized(lock) {
+                        if (monitorJob == null) return@synchronized
+                        replayDue().forEach { emit(it + eol()) }
+                    }
+                }
+            }
+            return
+        }
         monitorJob = scope.launch {
             var n = 0
             var t = 0L
@@ -279,13 +341,40 @@ class DemoTransport(
         return if (headers) id + sp + hexd else hexd
     }
 
+    private fun currentKmh(): Double =
+        if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).kmh else speedKmh
+
+    @Suppress("UNUSED_PARAMETER")
     private fun wheelFrame(tMs: Long): String {
-        val v = speedKmh / 3.6 * (1 + 0.02 * kotlin.math.sin(tMs / 4000.0))
-        val revPerFrame = v / 2.0 * 0.020
-        counters[0] += revPerFrame * 46
-        counters[1] += revPerFrame * 46
-        counters[2] += revPerFrame * 47 * 0.999
-        counters[3] += revPerFrame * 47
+        val now = System.nanoTime()
+        val dt = if (lastWheelNs == 0L) 0.020 else ((now - lastWheelNs) / 1e9).coerceAtMost(1.0)
+        lastWheelNs = now
+        val p = if (scripted) DemoDrive.at((now - t0) / 1e9) else DemoDrive.Point(speedKmh, 0.0, 0.999, false)
+        val rev = p.kmh / 3.6 / 2.0 * dt
+        // Inner wheels turn slower: a left turn (turn < 0) slows FL and RL.
+        val k = p.turn * 0.04
+        counters[0] += rev * 92 * (1 + k)
+        counters[1] += rev * 92 * (1 - k)
+        val rl = rev * 94 * (1 + k) * p.rlFactor
+        val second = (now - t0) / 1_000_000_000
+        val lap = second / 120
+        if (p.fault && lastFaultLap != lap) {
+            // Sensor fault: the ESC module freezes the RL counter and stores C1207.
+            lastFaultLap = lap
+            rlLatched = true
+            c1207Stored = true
+        }
+        if (rlLatched) {
+            owedRl = 0.0 // frozen: nothing to catch up
+        } else if (p.stall && lastStallSecond != second) {
+            // Hold RL for exactly one frame, then catch up: a one-frame stall.
+            lastStallSecond = second
+            owedRl += rl
+        } else {
+            counters[2] += rl + owedRl
+            owedRl = 0.0
+        }
+        counters[3] += rev * 94 * (1 - k)
         byte8 = (byte8 + 0x11) and 0xFF
         val c = counters.map { it.toLong().toInt() and 0xFF }
         return frameText("4B1", c + listOf(0, 0, 0, byte8))
@@ -319,5 +408,40 @@ class DemoTransport(
             "153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0",
             "316", "329", "350", "382", "430", "4B1", "4F0", "545",
         )
+    }
+}
+
+/**
+ * A 2-minute demo lap that exercises every part of the wheel monitor: a stop, straights with
+ * RL/RR at 0.999, a left and a right turn, a crawl below 10 km/h, two one-frame RL stalls, and
+ * an RL fault at 105 km/h after which the ABS module latches the counter until codes are
+ * cleared. It repeats; each lap can fault again once cleared.
+ */
+object DemoDrive {
+    /** [turn]: −1 full left … +1 full right. [rlFactor] scales the RL pulses. */
+    data class Point(val kmh: Double, val turn: Double, val rlFactor: Double, val stall: Boolean, val fault: Boolean = false)
+
+    fun at(seconds: Double): Point {
+        val t = seconds % 120.0
+        fun ramp(a: Double, b: Double, t0: Double, t1: Double) = a + (b - a) * ((t - t0) / (t1 - t0))
+        val kmh = when {
+            t < 8 -> 0.0
+            t < 22 -> ramp(0.0, 60.0, 8.0, 22.0)
+            t < 55 -> 60.0
+            t < 65 -> ramp(60.0, 8.0, 55.0, 65.0)
+            t < 75 -> 8.0
+            t < 90 -> ramp(8.0, 105.0, 75.0, 90.0)
+            t < 108 -> 105.0
+            t < 115 -> ramp(105.0, 0.0, 108.0, 115.0)
+            else -> 0.0
+        }
+        val turn = when {
+            t in 32.0..38.0 -> -1.0
+            t in 44.0..50.0 -> 1.0
+            else -> 0.0
+        }
+        val stall = t in 94.0..94.1 || t in 96.0..96.1
+        val fault = t in 100.0..100.2
+        return Point(kmh, turn, 0.999, stall, fault)
     }
 }

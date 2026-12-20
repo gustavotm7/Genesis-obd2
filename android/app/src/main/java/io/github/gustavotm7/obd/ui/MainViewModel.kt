@@ -38,6 +38,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val logger = g.logger
     val logDir = g.logDir
     val profile = g.profile
+    val wheels = g.wheels
+    val gps = io.github.gustavotm7.obd.gps.GpsSpeed(app)
 
     private val _term = MutableStateFlow(listOf(TermLine(TermLine.Kind.INFO, "Terminal ready. Commands are checked before they are sent.")))
     val term: StateFlow<List<TermLine>> = _term.asStateFlow()
@@ -100,7 +102,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connectDemo() {
         stopScan()
-        start(DemoTransport())
+        start(DemoTransport(scripted = true))
+    }
+
+    /** Connects to the demo adapter replaying a recorded log picked by the user. */
+    fun connectReplay(uri: android.net.Uri, speed: Double = 1.0) {
+        stopScan()
+        g.scope.launch {
+            val (name, frames) = readLog(uri)
+            if (frames.isEmpty()) {
+                _replayError.value = "No ${profile.wheels?.canId ?: "4B1"} frames found in $name"
+                return@launch
+            }
+            _replayError.value = null
+            logger.log(Source.SYS, name = "replay", rawHex = name, value = frames.size.toString(), unit = "frames")
+            session.connect(DemoTransport(replay = frames, replayName = name, replaySpeed = speed), profile)
+        }
+    }
+
+    private val _replayError = MutableStateFlow<String?>(null)
+    val replayError: StateFlow<String?> = _replayError.asStateFlow()
+
+    private fun readLog(uri: android.net.Uri): Pair<String, List<io.github.gustavotm7.obd.log.RecordedFrame>> {
+        val app = getApplication<Application>()
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "log"
+        val text = runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull() ?: ""
+        return name to io.github.gustavotm7.obd.log.LogReader.readFrames(text, profile.wheels?.canId ?: "4B1")
+    }
+
+    // ---------------------------------------------------------------- offline log analysis
+
+    data class Analysis(val name: String, val frames: Int, val result: io.github.gustavotm7.obd.wheels.LogAnalysisResult?, val error: String?)
+
+    private val _analysis = MutableStateFlow<Analysis?>(null)
+    val analysis: StateFlow<Analysis?> = _analysis.asStateFlow()
+
+    private val _analysing = MutableStateFlow(false)
+    val analysing: StateFlow<Boolean> = _analysing.asStateFlow()
+
+    fun analyseLog(uri: android.net.Uri) {
+        val cfg = profile.wheels ?: return
+        _analysing.value = true
+        g.scope.launch {
+            val (name, frames) = readLog(uri)
+            _analysis.value = if (frames.isEmpty()) {
+                Analysis(name, 0, null, "No ${cfg.canId} frames found")
+            } else {
+                Analysis(name, frames.size, io.github.gustavotm7.obd.wheels.LogAnalysis.analyse(frames, cfg, g.circumferenceM), null)
+            }
+            _analysis.value?.result?.let { r ->
+                logger.log(Source.REPORT, name = "analysed_log", rawHex = name, value = r.report.verdict())
+            }
+            _analysing.value = false
+        }
     }
 
     private fun start(t: Transport) {
@@ -109,6 +167,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         g.scope.launch { session.disconnect() }
+    }
+
+    // ---------------------------------------------------------------- wheels
+
+    fun startWheels() {
+        wheels.start()
+        if (wheels.isRunning) io.github.gustavotm7.obd.service.WheelService.start(getApplication())
+    }
+
+    fun stopWheels() = wheels.stop()
+
+    // ---------------------------------------------------------------- ABS module
+
+    private val _absResult = MutableStateFlow<io.github.gustavotm7.obd.diag.DiagResult?>(null)
+    val absResult: StateFlow<io.github.gustavotm7.obd.diag.DiagResult?> = _absResult.asStateFlow()
+
+    private val _absBusy = MutableStateFlow<String?>(null)
+    val absBusy: StateFlow<String?> = _absBusy.asStateFlow()
+
+    private val _absConfirm = MutableStateFlow(false)
+    /** True while the "clear ABS codes?" dialog is shown. */
+    val absConfirm: StateFlow<Boolean> = _absConfirm.asStateFlow()
+
+    fun readAbs() {
+        if (_absBusy.value != null) return
+        _absBusy.value = "Reading ABS codes…"
+        g.scope.launch {
+            _absResult.value = g.abs.readCodes()
+            _absBusy.value = null
+        }
+    }
+
+    fun askClearAbs() { _absConfirm.value = true }
+    fun cancelClearAbs() { _absConfirm.value = false }
+
+    fun clearAbs() {
+        _absConfirm.value = false
+        if (_absBusy.value != null) return
+        _absBusy.value = "Clearing ABS codes…"
+        logger.log(Source.TERM, name = "confirmed", rawHex = "14 FF 00", value = "Clear ABS codes")
+        g.scope.launch {
+            val r = g.abs.clearCodes()
+            if (r.ok) wheels.codesCleared()
+            _absResult.value = if (r.ok) g.abs.readCodes().let { it.copy(message = "Cleared. Now: ${it.message}") } else r
+            _absBusy.value = null
+        }
+    }
+
+    fun setCircumference(m: Double) {
+        g.circumferenceM = m
+    }
+
+    val defaultCircumferenceM: Double get() = profile.wheels?.defaultCircumferenceM ?: 2.0
+
+    override fun onCleared() {
+        gps.stop()
+        super.onCleared()
     }
 
     // ---------------------------------------------------------------- terminal

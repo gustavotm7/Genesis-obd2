@@ -49,6 +49,23 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Phase 2 — engine OBD-II and ABS module
+
+- **Diag tab** (new): engine live data, codes and readiness, freeze frame, VIN, and the ABS card.
+- **Live data:** RPM, speed, **boost (MAP − baro, in bar)**, MAP, coolant, intake air, timing,
+  throttle, load, short/long fuel trims, lambda (wide-band O2 and commanded), module voltage, oil
+  temperature: only the PIDs the ECU says it supports (01 00/20/40 bitmaps). Up to six PIDs per
+  request when the ECU accepts it, otherwise one at a time. Every value is logged as a `CALC` row.
+- **Codes:** stored (03), pending (07), permanent (0A); **clear with mode 04** after a confirm
+  dialog. **Readiness (01 01):** check-engine light, code count, each monitor complete or not.
+- **Freeze frame (02):** the code that stored it and its values. **VIN (09 02)** with maker and
+  model year.
+- **ABS/ESC module** (from Phase 1): KWP read/clear with UDS fallback, status byte, C1207 vs C1206.
+- Engine requests restore the normal adapter state (init sequence) when anything else changed it,
+  so they also work while the wheel monitor runs, between its windows.
+- Tests (74): PID formulas, supported bitmaps, multi-PID replies, readiness bits, code parsing,
+  VIN helpers, the whole engine flow on the demo ECU, and VIN while the wheel monitor runs.
+
 ### Phase 1 — wheel speed monitor
 
 Includes the results of real-car testing (`docs/obd_app_plan.md` has the updated plan).

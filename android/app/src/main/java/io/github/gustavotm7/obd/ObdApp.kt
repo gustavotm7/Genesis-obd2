@@ -36,6 +36,7 @@ class AppGraph(context: Context) {
 
     val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
     val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
+    val obd = io.github.gustavotm7.obd.obd.ObdService(session, logger, profile)
 
     init {
         logger.log(

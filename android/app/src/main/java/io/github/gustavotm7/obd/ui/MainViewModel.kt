@@ -206,6 +206,92 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopWheels() = wheels.stop()
 
+    // ---------------------------------------------------------------- engine (standard OBD-II)
+
+    data class EngineState(
+        val live: Boolean = false,
+        val values: Map<Int, io.github.gustavotm7.obd.obd.PidValue> = emptyMap(),
+        val supported: Set<Int>? = null,
+        val codes: io.github.gustavotm7.obd.obd.EngineCodes? = null,
+        val readiness: io.github.gustavotm7.obd.obd.Readiness? = null,
+        val freeze: io.github.gustavotm7.obd.obd.FreezeFrame? = null,
+        val vin: String? = null,
+        val busy: String? = null,
+        val message: String? = null,
+        val confirmClear: Boolean = false,
+    )
+
+    private val _engine = MutableStateFlow(EngineState())
+    val engine: StateFlow<EngineState> = _engine.asStateFlow()
+    private var liveJob: Job? = null
+
+    private fun engineTask(label: String, block: suspend () -> Unit) {
+        if (_engine.value.busy != null) return
+        _engine.update { it.copy(busy = label, message = null) }
+        g.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _engine.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun startLive() {
+        if (liveJob?.isActive == true) return
+        _engine.update { it.copy(live = true, message = null) }
+        liveJob = g.scope.launch {
+            try {
+                val sup = g.obd.supportedPids()
+                _engine.update { it.copy(supported = sup) }
+                val pids = io.github.gustavotm7.obd.obd.Pids.LIVE.filter { it in sup }
+                while (_engine.value.live) {
+                    val v = g.obd.readLive(pids)
+                    _engine.update { it.copy(values = it.values + v) }
+                    delay(150)
+                }
+            } catch (e: Exception) {
+                _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                _engine.update { it.copy(live = false) }
+            }
+        }
+    }
+
+    fun stopLive() = _engine.update { it.copy(live = false) }
+
+    fun readEngineCodes() = engineTask("Reading codes…") {
+        val c = g.obd.codes()
+        val r = g.obd.readiness()
+        _engine.update { it.copy(codes = c, readiness = r) }
+    }
+
+    fun readFreezeFrame() = engineTask("Reading freeze frame…") {
+        val f = g.obd.freezeFrame()
+        _engine.update { it.copy(freeze = f) }
+    }
+
+    fun readVin() = engineTask("Reading VIN…") {
+        val v = g.obd.vin()
+        _engine.update { it.copy(vin = v, message = if (v == null) "No VIN reply" else null) }
+    }
+
+    fun askClearEngine() = _engine.update { it.copy(confirmClear = true) }
+    fun cancelClearEngine() = _engine.update { it.copy(confirmClear = false) }
+
+    fun clearEngine() {
+        _engine.update { it.copy(confirmClear = false) }
+        logger.log(Source.TERM, name = "confirmed", rawHex = "04", value = "Clear engine codes")
+        engineTask("Clearing engine codes…") {
+            val ok = g.obd.clearCodes()
+            val c = g.obd.codes()
+            val r = g.obd.readiness()
+            _engine.update { it.copy(codes = c, readiness = r, message = if (ok) "Engine codes cleared" else "Clear not confirmed by the ECU") }
+        }
+    }
+
     // ---------------------------------------------------------------- ABS module
 
     private val _absResult = MutableStateFlow<io.github.gustavotm7.obd.diag.DiagResult?>(null)

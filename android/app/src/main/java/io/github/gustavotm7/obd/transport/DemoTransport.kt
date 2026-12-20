@@ -217,6 +217,10 @@ class DemoTransport(
         val vin = "KMHHT6KD4EU115970"
         return when {
             req.size == 2 && req[0] == 0x01 -> pid(req[1])?.let { listOf(0x41, req[1]) + it }
+            // Several PIDs in one request: the reply lists each PID followed by its data.
+            req.size in 3..7 && req[0] == 0x01 -> req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it } ?: emptyList() }
+                .takeIf { it.isNotEmpty() }?.let { listOf(0x41) + it }
+            req.size == 3 && req[0] == 0x02 -> if (req[1] == 0x02) listOf(0x42, 0x02, req[2], 0x00, 0x00) else null
             req == listOf(0x03) -> listOf(0x43, 0x00)
             req == listOf(0x07) -> listOf(0x47, 0x00)
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
@@ -228,9 +232,20 @@ class DemoTransport(
 
     private fun pid(p: Int): List<Int>? = when (p) {
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
+        0x01 -> listOf(0x00, 0x07, 0x65, 0x04) // MIL off, 0 codes; evap monitor not complete
+        0x20 -> listOf(0x90, 0x00, 0x20, 0x11)
+        0x40 -> listOf(0x54, 0x00, 0x00, 0x10)
+        0x06 -> listOf(0x80)                 // STFT 0 %
+        0x07 -> listOf(0x82)                 // LTFT +1.6 %
+        0x24 -> listOf(0x80, 0x00, 0x66, 0x66) // lambda 1.000
+        0x3C -> listOf(0x15, 0x18)           // catalyst 500 °C
+        0x44 -> listOf(0x80, 0x00)           // commanded lambda 1.000
+        0x46 -> listOf(0x41)                 // ambient 25 °C
+        0x5C -> listOf(0x82)                 // oil 90 °C
+        0x21 -> listOf(0x00, 0x00)
         0x04 -> listOf(0x40)                 // load 25 %
         0x05 -> listOf(0x5A)                 // coolant 50 °C
-        0x0B -> listOf(0x64)                 // MAP 100 kPa
+        0x0B -> listOf(0x28)                 // MAP 40 kPa (idle vacuum)
         0x0C -> listOf(0x0C, 0x80)           // 800 rpm
         0x0D -> listOf(currentKmh().toInt()) // speed
         0x0E -> listOf(0x94)                 // timing 10°

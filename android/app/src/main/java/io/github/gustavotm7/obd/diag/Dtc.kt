@@ -8,7 +8,7 @@ data class Dtc(
     /** UDS only: the third DTC byte (failure type). */
     val failureType: Int? = null,
 ) {
-    enum class Protocol { KWP, UDS }
+    enum class Protocol { KWP, UDS, OBD }
 
     val description: String? get() = DESCRIPTIONS[code]
     val statusHex: String get() = "%02X".format(status)
@@ -18,6 +18,7 @@ data class Dtc(
         get() = when (protocol) {
             Protocol.KWP -> kwpStatus(status)
             Protocol.UDS -> udsStatus(status)
+            Protocol.OBD -> "" // modes 03/07/0A carry no status byte
         }
 
     companion object {

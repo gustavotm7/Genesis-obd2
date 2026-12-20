@@ -120,6 +120,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Replays a fixture bundled from /testdata, with long gaps between its segments shortened. */
+    fun connectBundled(asset: String, label: String) {
+        stopScan()
+        g.scope.launch {
+            val text = runCatching { getApplication<Application>().assets.open(asset).use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+            val frames = compressGaps(io.github.gustavotm7.obd.log.LogReader.readFrames(text ?: ""))
+            if (frames.isEmpty()) {
+                _replayError.value = "Could not read $asset"
+                return@launch
+            }
+            _replayError.value = null
+            logger.log(Source.SYS, name = "replay", rawHex = asset, value = frames.size.toString(), unit = "frames")
+            session.connect(DemoTransport(replay = frames, replayName = label), profile)
+        }
+    }
+
+    /** Gaps longer than 2 s (joined log segments) become 2 s, so a replay does not sit idle. */
+    private fun compressGaps(f: List<io.github.gustavotm7.obd.log.RecordedFrame>): List<io.github.gustavotm7.obd.log.RecordedFrame> {
+        var shift = 0L
+        return f.mapIndexed { i, x ->
+            if (i > 0) {
+                val gap = x.tMs - f[i - 1].tMs
+                if (gap > 2000) shift += gap - 2000
+            }
+            io.github.gustavotm7.obd.log.RecordedFrame(x.tMs - shift, x.data, x.raw)
+        }
+    }
+
     private val _replayError = MutableStateFlow<String?>(null)
     val replayError: StateFlow<String?> = _replayError.asStateFlow()
 

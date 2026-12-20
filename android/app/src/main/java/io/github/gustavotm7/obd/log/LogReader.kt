@@ -7,9 +7,10 @@ class RecordedFrame(val tMs: Long, val data: IntArray, val raw: String)
  * Reads CAN frames for one ID from a recorded log, in any of these forms:
  * - this app's session CSV (`CAN,4B1,frame,<hex>` rows);
  * - the web tool's CSV (`CAN,4B1,FL_count,<hex>,…` — several rows per frame, which are merged);
+ * - the test fixtures' CSV (`id,timestamp_ms,raw_hex`, one row per frame);
  * - plain monitor text, one `4B1 F0 09 33 CD 00 00 00 F9` per line, with no times: frames are then
  *   spaced at [assumedPeriodMs].
- * Both CSVs share the header `timestamp_ms,source,id,name,raw_hex,value,unit`.
+ * The CSV columns are found by name, so their order does not matter.
  */
 object LogReader {
     private val HEXBYTES = Regex("^(?:[0-9A-Fa-f]{2}\\s*){1,8}$")
@@ -18,29 +19,33 @@ object LogReader {
     fun readFrames(text: String, id: String = "4B1", assumedPeriodMs: Long = 21): List<RecordedFrame> {
         val lines = text.lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
         if (lines.isEmpty()) return emptyList()
-        return if (lines.first().startsWith("timestamp_ms")) readCsv(lines, id) else readPlain(lines, id, assumedPeriodMs)
+        val header = lines.first()
+        return if (header.contains("timestamp_ms") && header.contains("raw_hex")) readCsv(lines, id) else readPlain(lines, id, assumedPeriodMs)
     }
 
     private fun readCsv(lines: List<String>, id: String): List<RecordedFrame> {
         val header = splitCsv(lines.first())
         val iT = header.indexOf("timestamp_ms")
-        val iSrc = header.indexOf("source")
+        val iSrc = header.indexOf("source") // absent in the fixtures: every row is a frame
         val iId = header.indexOf("id")
         val iRaw = header.indexOf("raw_hex")
-        if (iT < 0 || iSrc < 0 || iId < 0 || iRaw < 0) return emptyList()
+        if (iT < 0 || iId < 0 || iRaw < 0) return emptyList()
+        // Only the web tool writes several rows per frame (one per wheel, named in "name").
+        val merge = header.contains("name")
         val out = ArrayList<RecordedFrame>()
         var lastRaw: String? = null
         var lastT = Long.MIN_VALUE
         for (l in lines.drop(1)) {
             val f = splitCsv(l)
             if (f.size <= maxOf(iT, iSrc, iId, iRaw)) continue
-            if (!f[iSrc].equals("CAN", true) || !f[iId].equals(id, true)) continue
+            if (iSrc >= 0 && !f[iSrc].equals("CAN", true)) continue
+            if (!f[iId].equals(id, true)) continue
             val raw = f[iRaw].trim().uppercase()
             if (!HEXBYTES.matches(raw)) continue
             val t = f[iT].trim().toLongOrNull() ?: continue
             // The web tool writes several rows for each frame; the counter byte 8 changes every
             // frame, so equal hex within a few ms is the same frame.
-            if (raw == lastRaw && t - lastT <= 5) continue
+            if (merge && raw == lastRaw && t - lastT <= 5) continue
             out += RecordedFrame(t, bytes(raw), normalise(raw))
             lastRaw = raw
             lastT = t

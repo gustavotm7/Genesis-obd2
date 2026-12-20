@@ -45,6 +45,12 @@ android {
         compose = true
         buildConfig = true
     }
+    // The real-car fixtures in /testdata are bundled so they can be replayed in the app.
+    sourceSets {
+        getByName("main") {
+            assets.directories.add("../../testdata/fixtures")
+        }
+    }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }

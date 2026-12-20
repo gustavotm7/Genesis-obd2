@@ -123,6 +123,7 @@ class DriveReportBuilder(
     var windows = 0
     private val faults = mutableListOf<FaultSummary>()
     private val latchedMs = LongArray(4)
+    private val episodeLatchedMs = LongArray(4) // latched time of each wheel's current fault
     private val stalls = IntArray(4)
     private var deviations = 0
 
@@ -162,20 +163,23 @@ class DriveReportBuilder(
             EventType.FAULT_ONSET -> {
                 faults += FaultSummary(e.wheel, e.wallMs, e.speedKmh, e.ratioBefore, null, null)
                 latchedMs[e.wheel] += s.tMs - e.tMs // the confirmation time, from the first frozen frame
+                episodeLatchedMs[e.wheel] = s.tMs - e.tMs
                 pending = null // the held-back frames were the start of the fault
             }
             EventType.STALL -> stalls[e.wheel]++
             EventType.DEVIATION -> deviations++
             EventType.RESUMED -> {
                 val i = faults.indexOfLast { it.wheel == e.wheel && it.latchedS == null }
-                if (i >= 0) faults[i] = faults[i].copy(latchedS = (e.latchedMs ?: 0) / 1000.0, afterClear = e.afterClear)
+                if (i >= 0) faults[i] = faults[i].copy(latchedS = episodeLatchedMs[e.wheel] / 1000.0, afterClear = e.afterClear)
             }
         }
         if (pending != null && !det.anyPending()) {
             pending!!.addTo(bins) // the episode was a stall: keep its frames
             pending = null
         }
-        for (i in 0 until 4) if (det.latched(i)) latchedMs[i] += s.gapMs
+        // Latched time counts only while frames come in: a long gap (joined log segments, an
+        // ignition cycle, a lost link) is not time we saw the counter frozen.
+        if (!s.reset) for (i in 0 until 4) if (det.latched(i)) { latchedMs[i] += s.gapMs; episodeLatchedMs[i] += s.gapMs }
 
         val d = s.deltas
         if (d != null) {

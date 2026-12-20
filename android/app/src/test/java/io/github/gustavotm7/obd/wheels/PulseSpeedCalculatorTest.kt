@@ -89,4 +89,24 @@ class PulseSpeedCalculatorTest {
         repeat(200) { val (t, n) = sim.frame(kmh4(36.0)); last = c.onFrame(t, n) }
         assertEquals(36.0 * 2.1 / 2.0, last!!.speeds!![FL], 0.05)
     }
+
+    @Test fun latchJumpToFfIsNotCountedAsPulses() {
+        // From the highway fixture: 00 55 3B 9C → 1B 6F FF B6, then RL held at FF.
+        val c = calc()
+        c.onFrame(0, intArrayOf(0x00, 0x55, 0x3B, 0x9C))
+        val s = c.onFrame(15, intArrayOf(0x1B, 0x6F, 0xFF, 0xB6))
+        assertEquals(listOf(27, 26, 0, 26), s.deltas!!.toList())
+        assertTrue(s.glitches!![RL])
+        val next = c.onFrame(46, intArrayOf(0x35, 0x89, 0xFF, 0xD0))
+        assertEquals(0, next.deltas!![RL])
+    }
+
+    @Test fun turnsAndGapsAreNotGlitches() {
+        val c = calc()
+        c.onFrame(0, intArrayOf(0, 0, 0, 0))
+        // After a 120 ms window-restart gap every wheel moves ~150: no glitch.
+        assertNull(c.onFrame(120, intArrayOf(149, 150, 149, 151)).glitches)
+        // Tight turn at low speed: inner 2, outer 4.
+        assertNull(c.onFrame(140, intArrayOf(151, 154, 151, 155)).glitches)
+    }
 }

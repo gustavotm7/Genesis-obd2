@@ -65,6 +65,8 @@ class FaultDetector(
     private class Episode(val startT: Long, val startWall: Long) {
         var bigStep = false // others advanced ≥ 3 in some frame
         var latched = false
+        /** Frozen time actually observed: long gaps without frames are not counted. */
+        var frozenMs = 0L
     }
 
     private val episodes = arrayOfNulls<Episode>(4)
@@ -95,6 +97,7 @@ class FaultDetector(
 
         val d = s.deltas
         val sp = s.speeds
+        if (!s.reset) for (ep in episodes) if (ep != null) ep.frozenMs += s.gapMs
         if (d != null) {
             for (i in 0 until 4) {
                 val others = (0 until 4).filter { it != i }
@@ -105,12 +108,12 @@ class FaultDetector(
                             val afterClear = s.tMs - lastClearMs in 0..60_000
                             out += WheelEvent(
                                 EventType.RESUMED, i, s.tMs, wallMs,
-                                "${WHEELS[i]} counter moving again after %.1f s".format(Locale.US, (s.tMs - ep.startT) / 1000.0) +
-                                    if (afterClear) " (after code clear)" else " (by itself: no code clear)",
-                                latchedMs = s.tMs - ep.startT, afterClear = afterClear,
+                                "${WHEELS[i]} counter moving again after %.1f s frozen".format(Locale.US, ep.frozenMs / 1000.0) +
+                                    if (afterClear) " (after code clear)" else " (no code clear seen)",
+                                latchedMs = ep.frozenMs, afterClear = afterClear,
                             )
                         } else if (ep.bigStep) {
-                            out += WheelEvent(EventType.STALL, i, ep.startT, ep.startWall, "${WHEELS[i]} stall (${s.tMs - ep.startT} ms)")
+                            out += WheelEvent(EventType.STALL, i, ep.startT, ep.startWall, "${WHEELS[i]} stall (${ep.frozenMs} ms)")
                         }
                         episodes[i] = null
                         quietUntil = s.tMs + 2500
@@ -129,7 +132,7 @@ class FaultDetector(
                     }
                 } else if (!ep.latched) {
                     if (others.all { d[it] >= stallOthersPulses }) ep.bigStep = true
-                    if (s.tMs - ep.startT >= onsetMs && othersFast(sp, others)) {
+                    if (ep.frozenMs >= onsetMs && othersFast(sp, others)) {
                         ep.latched = true
                         out += onset(i, ep, s.tMs)
                     }

@@ -24,6 +24,8 @@ class SpeedStep(
     /** Time since the previous frame (0 for the first). */
     val gapMs: Long,
     val reset: Boolean,
+    /** Wheels whose counter jumped impossibly in this frame (counted as 0 pulses), or null. */
+    val glitches: BooleanArray? = null,
 )
 
 /**
@@ -35,6 +37,12 @@ class SpeedStep(
  * each frame adds (new − old) mod 256. After a long gap the wrap count is unknowable, so the
  * history is reset: after more than [maxGapMs], or when the wheels at their last speed could have
  * turned more than 192 pulses (three quarters of a wrap) during the gap.
+ *
+ * A counter that jumps impossibly compared with the other three wheels in the same frame is a
+ * glitch, not pulses, and counts as 0: more than twice the others' median and more than 16 above
+ * it. This is what the ESC module does when it latches a wheel fault on this car: the counter is
+ * set to FF (e.g. 3B → FF, a fake +196) and then held. The same rule catches the jump when a
+ * latched counter starts again after the code is cleared.
  */
 class PulseSpeedCalculator(
     /** Pulses per wheel revolution, FL FR RL RR (2 × teeth on the Genesis). */
@@ -65,6 +73,18 @@ class PulseSpeedCalculator(
         val gap = if (prev == null) 0L else tMs - prevT
         val reset = prev == null || gap < 0 || gap > maxGapMs || ratePerMs * gap > 192
         val deltas = if (reset) null else IntArray(4) { (counts[it] - prev[it] + 256) % 256 }
+        var glitches: BooleanArray? = null
+        if (deltas != null) {
+            for (i in 0 until 4) {
+                val others = (0 until 4).filter { it != i }.map { deltas[it] }.sorted()
+                val median = others[1]
+                if (deltas[i] > 2 * median && deltas[i] > median + 16) {
+                    if (glitches == null) glitches = BooleanArray(4)
+                    glitches[i] = true
+                }
+            }
+            glitches?.let { g -> for (i in 0 until 4) if (g[i]) deltas[i] = 0 }
+        }
         if (reset) {
             ring.clear()
         } else {
@@ -79,7 +99,7 @@ class PulseSpeedCalculator(
         val (speeds, pulses, wMs) = window(tMs, windowMs)
         val (longSpeeds, _, _) = window(tMs, longWindowMs)
         ratePerMs = if (pulses != null && wMs > 0) pulses.max().toDouble() / wMs else ratePerMs
-        return SpeedStep(tMs, counts.copyOf(), deltas, speeds, pulses, wMs, longSpeeds, gap, reset)
+        return SpeedStep(tMs, counts.copyOf(), deltas, speeds, pulses, wMs, longSpeeds, gap, reset, glitches)
     }
 
     /** Speeds over the oldest snapshot no more than [w] ms old; null until the span is ≥ 40 % of [w]. */

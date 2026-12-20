@@ -240,6 +240,16 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                 BigOutlinedButton("Use demo adapter", vm::connectDemo)
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
+                Spacer(Modifier.height(16.dp))
+                Label("Recorded on the Genesis (from /testdata)")
+                Spacer(Modifier.height(6.dp))
+                BigOutlinedButton("Highway: 3 RL faults (~6 min)", {
+                    vm.connectBundled("genesis_4b1_highway_faults.csv", "highway log")
+                })
+                Spacer(Modifier.height(8.dp))
+                BigOutlinedButton("City: no faults (~6 min)", {
+                    vm.connectBundled("genesis_4b1_city_clean.csv", "city log")
+                })
                 replayError?.let { Text(it, color = Palette.bad) }
             }
         }

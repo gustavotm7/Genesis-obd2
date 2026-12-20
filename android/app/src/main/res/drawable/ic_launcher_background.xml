@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark navy with a soft glow and a faint oscilloscope graticule. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="43"
+                android:gradientRadius="78">
+                <item android:offset="0" android:color="#FF1B2547" />
+                <item android:offset="1" android:color="#FF090C15" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:strokeColor="#0DFFFFFF"
+        android:strokeWidth="0.6"
+        android:pathData="M9,0V108M0,9H108M18,0V108M0,18H108M27,0V108M0,27H108M36,0V108M0,36H108M45,0V108M0,45H108M54,0V108M0,54H108M63,0V108M0,63H108M72,0V108M0,72H108M81,0V108M0,81H108M90,0V108M0,90H108M99,0V108M0,99H108" />
+</vector>

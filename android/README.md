@@ -1,4 +1,4 @@
-# Genesis OBD — Android app
+# OBD Bench — Android app
 
 Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
@@ -44,9 +44,9 @@ Every push that changes `android/` runs **Actions → Android APK**, which runs 
 builds a debug APK.
 
 - **From `main`:** open the repository's **Releases → "Android debug build (latest)"** and tap
-  `GenesisOBD-debug.apk`. This is the easiest route on a phone.
+  `OBDBench-debug.apk`. This is the easiest route on a phone.
 - **From any branch (or `main`):** **Actions → latest "Android APK" run → Artifacts →
-  `GenesisOBD-debug-<n>`**. Artifacts download as a `.zip` (you need to be signed in to GitHub);
+  `OBDBench-debug-<n>`**. Artifacts download as a `.zip` (you need to be signed in to GitHub);
   open it in Files and tap the `.apk` inside.
 
 The APK is signed with the debug key in `keystore/debug.keystore` (debug only, password
@@ -87,6 +87,16 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### OBD Bench: new name, icon, VIN copy
+
+- The app is now **OBD Bench** (was Genesis OBD). The package id is unchanged, so the new build
+  installs over the old one and keeps its settings. The APK is now `OBDBench-debug.apk`.
+- **New icon:** the OBD-II connector with a live signal trace running through it, on a dark
+  oscilloscope grid. Vector adaptive icon, with a one-colour layer for Android 13+ themed icons.
+- **Copy the VIN:** the camera scanner's result has a **Copy** button next to Use VIN. On
+  Overview, tap the **VIN (ECU)** or **VIN (plate)** row to copy it (marked COPY). Android 13+
+  confirms the copy itself; older versions show a short toast.
 
 ### Workflows, second batch
 

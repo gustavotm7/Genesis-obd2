@@ -62,7 +62,7 @@ class WheelService : Service() {
         }
         if (wakeLock == null) {
             wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GenesisOBD:wheels")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OBDBench:wheels")
                 .apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
         }
         wheels.onFault = { e -> postFault(e) }

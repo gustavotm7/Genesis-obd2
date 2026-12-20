@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,10 +35,27 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: @Composa
 
 /** Label on the left, value on the right; values in monospace. */
 @Composable
-fun KV(label: String, value: String, valueColor: Color = Palette.ink, mono: Boolean = true) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+fun KV(
+    label: String,
+    value: String,
+    valueColor: Color = Palette.ink,
+    mono: Boolean = true,
+    /** When set, tapping the row copies this text (the row gets a COPY tag and a 48 dp target). */
+    copy: String? = null,
+) {
+    val context = LocalContext.current
+    val base = Modifier.fillMaxWidth()
+    val row = if (copy == null) base.padding(vertical = 3.dp) else base
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(onClickLabel = "Copy $label") { copyToClipboard(context, label, copy) }
+        .heightIn(min = 48.dp)
+    Row(row, verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Palette.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(110.dp))
-        Text(value, color = valueColor, style = if (mono) Mono.copy(fontSize = 14.sp) else MaterialTheme.typography.bodyMedium)
+        Text(
+            value, color = valueColor, style = if (mono) Mono.copy(fontSize = 14.sp) else MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (copy != null) Pill("COPY", Palette.accent)
     }
 }
 

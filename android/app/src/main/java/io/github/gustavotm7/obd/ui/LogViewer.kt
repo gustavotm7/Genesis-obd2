@@ -39,6 +39,7 @@ private class Row7(val t: Long?, val source: String, val id: String, val name: S
  */
 @Composable
 fun LogViewer(file: File, onBack: () -> Unit) {
+    if (file.name.startsWith("CAPTURE_")) return CaptureViewer(file, onBack)
     var rows by remember { mutableStateOf<List<Row7>?>(null) }
     var hidden by remember { mutableStateOf(setOf("CAN", "CALC")) }
     LaunchedEffect(file) {
@@ -90,6 +91,38 @@ fun LogViewer(file: File, onBack: () -> Unit) {
                     }
                     val detail = listOf(r.raw, listOf(r.value, r.unit).filter { it.isNotEmpty() }.joinToString(" ")).filter { it.isNotEmpty() }.joinToString("  →  ")
                     if (detail.isNotEmpty()) Text(detail, style = Mono, color = Palette.ink)
+                }
+            }
+        }
+    }
+}
+
+/** A triggered capture: a plain table, time from the trigger then one column per value. */
+@Composable
+private fun CaptureViewer(file: File, onBack: () -> Unit) {
+    var lines by remember { mutableStateOf<List<List<String>>?>(null) }
+    LaunchedEffect(file) {
+        lines = withContext(Dispatchers.IO) { runCatching { file.readLines().map { LogReader.splitCsv(it) } }.getOrDefault(emptyList()) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            BigOutlinedButton("Back", onBack)
+            Text(file.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        }
+        val all = lines ?: return@Column Text("Reading…", Modifier.padding(16.dp), color = Palette.muted)
+        val header = all.firstOrNull().orEmpty()
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            items(all.drop(1)) { r ->
+                val t = r.firstOrNull()?.toLongOrNull()
+                Column(Modifier.padding(vertical = 3.dp)) {
+                    Text(
+                        t?.let { "%+.2f s".format(Locale.US, it / 1000.0) } ?: "",
+                        style = Mono, color = if (t != null && t >= 0 && t < 200) Palette.warn else Palette.muted,
+                    )
+                    Text(
+                        header.drop(1).zip(r.drop(1)).filter { it.second.isNotEmpty() }.joinToString("  ") { (h, v) -> "${h.substringBefore(" (")}=$v" },
+                        style = Mono, color = Palette.ink,
+                    )
                 }
             }
         }

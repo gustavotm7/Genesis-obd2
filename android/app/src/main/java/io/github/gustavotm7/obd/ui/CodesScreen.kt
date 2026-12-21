@@ -245,10 +245,10 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
         r.module?.partNumber?.let { KV("Module part", it) }
 
         // Freeze frame belongs to the engine's stored code.
-        val ff = engine.freeze
-        if (r.module == null && ff?.cause == d.code && ff.values.isNotEmpty()) {
+        val frames = (engine.freezes.ifEmpty { listOfNotNull(engine.freeze) }).filter { it.cause == d.code && it.values.isNotEmpty() }
+        if (r.module == null) frames.forEach { ff ->
             Spacer(Modifier.height(6.dp))
-            SectionTitle("Freeze frame")
+            SectionTitle(if (ff.frame == 0) "Freeze frame" else "Freeze frame ${ff.frame}")
             ff.values.forEach { v -> KV(v.short, "${v.text()} ${v.unit}") }
         }
 

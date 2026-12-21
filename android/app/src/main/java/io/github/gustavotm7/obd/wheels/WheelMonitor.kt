@@ -149,6 +149,7 @@ class WheelMonitor(
         _state.value = WheelState(running = true, status = "Starting…", circumferenceM = calc.circumferenceM)
 
         var error: String? = null
+        session.holdFastLink(true)
         try {
             while (keepRunning) {
                 val r = canMonitor.window(cfg.canId, windowMs) { frame, t -> process(frame.data, frame.rawData, t, wallClock()) }
@@ -160,6 +161,8 @@ class WheelMonitor(
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
             logger.log(Source.SYS, name = "wheel_monitor_error", rawHex = error)
+        } finally {
+            session.holdFastLink(false)
         }
 
         // Clear the ATCRA filter and CAF0 so the terminal and OBD work normally again.

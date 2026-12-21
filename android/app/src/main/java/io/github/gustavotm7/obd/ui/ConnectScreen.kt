@@ -77,6 +77,7 @@ private fun ConnectedView(vm: MainViewModel, info: AdapterInfo, onDisconnect: ()
         item {
             SectionCard {
                 KV("Adapter", info.version)
+                info.stn?.let { KV("STN chip", it) }
                 KV("Battery", info.voltage)
                 KV("Protocol", "${info.protocol} (${info.protocolNumber})")
                 KV("ECU (0100)", if (info.vehicleResponds) "responds" else "${info.vehicleReply} (ignition on?)")
@@ -170,7 +171,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             else -> {
                 last?.let { l ->
                     item {
-                        BigButton("Reconnect ${l.name} (${if (l.kind == FoundDevice.Kind.BLE) "BLE" else "SPP"})", vm::connectLast)
+                        BigButton("Reconnect ${l.name} (${l.kind.short})", vm::connectLast)
                     }
                 }
                 item {
@@ -182,6 +183,9 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                     } else {
                         BigButton(if (devices.isEmpty()) "Scan for adapters" else "Scan again", vm::startScan)
                     }
+                }
+                if (io.github.gustavotm7.obd.bt.CompanionPairing.available(context)) {
+                    item { SystemPairCard(vm) }
                 }
                 scanError?.let { e -> item { Text(e, color = Palette.bad) } }
                 if (devices.isEmpty() && !scanning) {
@@ -206,6 +210,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                 }
             }
         }
+        item { WifiCard(vm) }
         item {
             val replayError by vm.replayError.collectAsStateWithLifecycle()
             val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -328,5 +333,70 @@ private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         androidx.compose.material3.Switch(checked = value, onCheckedChange = onChange)
+    }
+}
+
+/** Wi-Fi ELM327 adapters: join the adapter's network in Android settings, then connect here. */
+@Composable
+private fun WifiCard(vm: MainViewModel) {
+    var address by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf("${io.github.gustavotm7.obd.transport.WifiTransport.DEFAULT_HOST}:${io.github.gustavotm7.obd.transport.WifiTransport.DEFAULT_PORT}")
+    }
+    var bad by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    SectionCard {
+        Label("Wi-Fi adapter")
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Join the adapter's Wi-Fi network in Android settings first (it has no Internet; keep it connected when asked).",
+            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.material3.OutlinedTextField(
+            address, { address = it.trim(); bad = false },
+            label = { Text("Address") }, singleLine = true, textStyle = Mono,
+            isError = bad, modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        BigOutlinedButton("Connect over Wi-Fi", { bad = !vm.connectWifi(address) })
+    }
+}
+
+/** Pairing through the system picker: no location permission, and reconnects when in range. */
+@Composable
+private fun SystemPairCard(vm: MainViewModel) {
+    val context = LocalContext.current
+    val paired by vm.companion.collectAsStateWithLifecycle()
+    val inRange by vm.connectInRange.collectAsStateWithLifecycle()
+    var error by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val r = io.github.gustavotm7.obd.bt.CompanionPairing.result(res.data)
+        if (r != null) vm.pairedWithSystem(r.first, r.second) else if (res.resultCode != android.app.Activity.RESULT_CANCELED) error = "No adapter chosen"
+    }
+    SectionCard {
+        Label("System pairing")
+        Spacer(Modifier.height(4.dp))
+        Text(
+            paired?.let { "Paired: $it." } ?: "Pick the adapter in Android's own dialog. The app is then told when it comes in range.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        BigOutlinedButton(if (paired == null) "Pair with system picker" else "Pair another adapter", {
+            error = null
+            io.github.gustavotm7.obd.bt.CompanionPairing.start(
+                context,
+                onChooser = { launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) },
+                onError = { error = it },
+            )
+        })
+        if (paired != null && android.os.Build.VERSION.SDK_INT >= 31) {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.setConnectInRange(!inRange) }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Connect when it comes in range", Modifier.weight(1f), color = Palette.ink)
+                androidx.compose.material3.Switch(inRange, { vm.setConnectInRange(it) })
+            }
+        }
+        error?.let { Text(it, color = Palette.bad) }
     }
 }

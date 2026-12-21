@@ -23,7 +23,7 @@ data class FoundDevice(
     val rssi: Int?,
     val kind: Kind,
 ) {
-    enum class Kind { BLE, CLASSIC }
+    enum class Kind(val short: String) { BLE("BLE"), CLASSIC("SPP"), WIFI("Wi-Fi") }
 
     /** Names the Veepeak and similar adapters advertise. */
     val looksLikeObd: Boolean

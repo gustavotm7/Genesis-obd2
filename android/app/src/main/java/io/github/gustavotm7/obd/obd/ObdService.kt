@@ -12,7 +12,37 @@ import java.util.Locale
 /** Codes from mode 03 (stored), 07 (pending) or 0A (permanent). */
 data class EngineCodes(val stored: List<Dtc>, val pending: List<Dtc>, val permanent: List<Dtc>, val notes: List<String>)
 
-data class FreezeFrame(val cause: String?, val values: List<PidValue>)
+data class FreezeFrame(val cause: String?, val values: List<PidValue>, val frame: Int = 0)
+
+/** How the ELM327's expected-response digit (e.g. `010C0D 1`) is used on Mode 01 requests. */
+enum class DigitMode(val label: String) {
+    UNTESTED("not tested yet"),
+    MESSAGES("on (counts messages)"),
+    FRAMES("on (counts frames)"),
+    OFF("off"),
+}
+
+/**
+ * Per-vehicle link settings learned on the car and saved by the app: whether the adapter accepts
+ * the expected-response digit, and the ATST timeout (in 4 ms steps; null = adapter default).
+ */
+data class LinkTuning(val digit: DigitMode = DigitMode.UNTESTED, val st: Int? = null) {
+    fun encode() = "${digit.name},${st?.let { "%02X".format(it) } ?: ""}"
+
+    companion object {
+        fun decode(s: String?): LinkTuning {
+            if (s.isNullOrBlank()) return LinkTuning()
+            val (d, st) = (s.split(",") + "").take(2)
+            return LinkTuning(
+                DigitMode.entries.firstOrNull { it.name == d } ?: DigitMode.UNTESTED,
+                st.toIntOrNull(16),
+            )
+        }
+    }
+}
+
+/** One configuration tried by [ObdService.speedTest]. */
+data class SpeedTrial(val label: String, val tuning: LinkTuning, val hz: Double, val misses: Int, val rounds: Int)
 
 /**
  * Standard OBD-II on the engine ECU (SAE J1979): live PIDs, codes, readiness, freeze frame, VIN.
@@ -24,11 +54,36 @@ class ObdService(
     private val session: ElmSession,
     private val logger: SessionLogger,
     private val profile: VehicleProfile,
+    initialTuning: LinkTuning = LinkTuning(),
+    private val saveTuning: (LinkTuning) -> Unit = {},
 ) {
     private var setupGeneration = -1L
     private var supported: Set<Int>? = null
     /** Several PIDs per request is a CAN feature; K-line ECUs answer one at a time. */
     private var multiPidWorks: Boolean? = if (profile.can) null else false
+
+    private val _tuning = kotlinx.coroutines.flow.MutableStateFlow(initialTuning)
+    val tuning: kotlinx.coroutines.flow.StateFlow<LinkTuning> = _tuning
+
+    /** How many ECUs answered 0100. The response digit is only used when exactly one does. */
+    @Volatile var ecuCount: Int? = null
+        private set
+
+    /** Requests where the digit gave no usable reply; after a few, the digit is switched off. */
+    private var digitMisses = 0
+
+    private fun setTuning(t: LinkTuning, save: Boolean = true) {
+        _tuning.value = t
+        if (save) saveTuning(t)
+        logger.log(Source.SYS, name = "link_tuning", rawHex = t.encode(), value = t.digit.label)
+    }
+
+    /** Forgets what was learned; the digit is tested again on the next live read. */
+    fun resetTuning() {
+        setTuning(LinkTuning())
+        digitMisses = 0
+        setupGeneration = -1 // re-run the init so ATST goes back to the default
+    }
 
     /** Engine replies come from 7E8 on 11-bit CAN; other ECUs (e.g. 7E9) are ignored. */
     private val ecu = "7E8"
@@ -36,16 +91,19 @@ class ObdService(
     private suspend fun <T> withAdapter(block: suspend ElmSession.AdapterLink.() -> T): T = session.exclusive {
         if (setupGeneration != session.generation) {
             for (c in profile.initCommands) exec(c)
-            setupGeneration = session.generation
+            exec("ATST%02X".format(_tuning.value.st ?: DEFAULT_ST))
         }
-        block()
+        // Remember the generation after this block's own commands too: otherwise every call
+        // would see its own previous commands as "someone else used the adapter" and redo the
+        // whole init (ATD and six more commands) before each live-data read.
+        block().also { setupGeneration = session.generation }
     }
 
     /** The message from the engine ECU, reassembled, or null. */
-    private fun message(r: ElmResponse): List<Int>? {
+    private fun message(r: ElmResponse, from: String = ecu): List<Int>? {
         if (r.error != null) return null
         val byId = r.lines.groupBy { it.substringBefore(' ').uppercase() }
-        val lines = byId[ecu] ?: byId.entries.firstOrNull { it.key.length == 3 }?.value ?: r.lines
+        val lines = byId[from] ?: byId.entries.firstOrNull { it.key.length == 3 }?.value ?: r.lines
         return IsoTp.reassemble(lines)
     }
 
@@ -55,7 +113,9 @@ class ObdService(
         val s = mutableSetOf<Int>()
         var base = 0
         while (base <= 0xC0) {
-            val m = message(exec("01%02X".format(base)))
+            val r = exec("01%02X".format(base))
+            if (base == 0) ecuCount = countEcus(r)
+            val m = message(r)
             if (m == null || m.size < 6 || m[0] != 0x41 || m[1] != base) break
             val bits = Pids.supported(base, m.subList(2, 6))
             s += bits
@@ -67,29 +127,153 @@ class ObdService(
         s
     }
 
-    /** Reads [pids] (mode 01), six per request when the ECU accepts it, else one at a time. */
+    /**
+     * Reads [pids] (mode 01), six per request when the ECU accepts it, else one at a time.
+     * With one ECU on the bus, each request carries the expected-response digit once it has
+     * been checked against a plain request, so the adapter returns without waiting out its
+     * timeout.
+     */
     suspend fun readLive(pids: List<Int>): Map<Int, PidValue> = withAdapter {
         val out = LinkedHashMap<Int, PidValue>()
-        val todo = pids.filter { Pids.ALL.containsKey(it) }
-        if (multiPidWorks != false) {
-            for (chunk in todo.chunked(6)) {
-                val m = message(exec("01" + chunk.joinToString("") { "%02X".format(it) }))
-                val parts = m?.takeIf { it.firstOrNull() == 0x41 }?.let { Pids.split(it.drop(1)) }
-                if (parts == null || parts.isEmpty()) {
-                    if (multiPidWorks == null) multiPidWorks = false
-                    break
-                }
-                multiPidWorks = true
-                for ((pid, data) in parts) Pids.decode(pid, data)?.let { out[pid] = it }
-            }
-        }
-        if (multiPidWorks == false) {
-            for (pid in todo) {
-                val m = message(exec("01%02X".format(pid))) ?: continue
-                if (m.size >= 3 && m[0] == 0x41 && m[1] == pid) Pids.decode(pid, m.drop(2))?.let { out[pid] = it }
-            }
-        }
+        for ((pid, data) in readRaw(this, pids.filter { Pids.ALL.containsKey(it) })) Pids.decode(pid, data)?.let { out[pid] = it }
         for (v in out.values) logger.log(Source.CALC, id = ecu, name = v.name, rawHex = v.raw.joinToString(" ") { "%02X".format(it) }, value = v.text(), unit = v.unit)
+        out
+    }
+
+    /** Mode 01 data bytes per PID, for [pids] (which may include custom-formula PIDs' sources). */
+    private suspend fun readRaw(link: ElmSession.AdapterLink, todo: List<Int>): Map<Int, List<Int>> {
+        if (todo.isEmpty()) return emptyMap()
+        if (ecuCount == null) ecuCount = countEcus(link.exec("0100"))
+        if (multiPidWorks == null) {
+            multiPidWorks = if (todo.size > 1) !parse(link.exec(request(todo.take(6)))).isNullOrEmpty() else null
+        }
+        val chunks = if (multiPidWorks == true) todo.chunked(6) else todo.map { listOf(it) }
+        if (_tuning.value.digit == DigitMode.UNTESTED && ecuCount == 1) calibrateDigit(link, chunks.first())
+        val out = LinkedHashMap<Int, List<Int>>()
+        for (chunk in chunks) {
+            val parts = readChunk(link, chunk) ?: continue
+            for ((pid, data) in parts) if (pid in chunk) out[pid] = data
+        }
+        return out
+    }
+
+    private fun request(chunk: List<Int>) = "01" + chunk.joinToString("") { "%02X".format(it) }
+
+    private fun parse(r: ElmResponse): Map<Int, List<Int>>? =
+        message(r)?.takeIf { it.firstOrNull() == 0x41 }?.let { Pids.split(it.drop(1)) }
+
+    /** The digit to append for [chunk], or null to send the request plain. */
+    private fun digitFor(chunk: List<Int>): String? {
+        if (ecuCount != 1) return null
+        return when (_tuning.value.digit) {
+            DigitMode.MESSAGES -> "1"
+            DigitMode.FRAMES -> "%X".format(framesFor(chunk).coerceAtMost(15))
+            else -> null
+        }
+    }
+
+    private suspend fun readChunk(link: ElmSession.AdapterLink, chunk: List<Int>): Map<Int, List<Int>>? {
+        val base = request(chunk)
+        val digit = digitFor(chunk)
+        if (digit != null) {
+            val parts = parse(link.exec("$base $digit"))
+            if (!parts.isNullOrEmpty()) return parts
+            if (++digitMisses >= 3) {
+                logger.log(Source.SYS, name = "response_digit", rawHex = "off", value = "no usable reply 3 times")
+                setTuning(_tuning.value.copy(digit = DigitMode.OFF))
+            }
+        }
+        return parse(link.exec(base))
+    }
+
+    /**
+     * Compares the reply to a plain request with the replies to the same request with the digit,
+     * counting messages and then frames. Uses whichever gives the same PIDs; else switches it off.
+     */
+    private suspend fun calibrateDigit(link: ElmSession.AdapterLink, chunk: List<Int>) {
+        val base = request(chunk)
+        val ref = parse(link.exec(base))?.keys?.takeIf { it.isNotEmpty() } ?: return // car not answering: try later
+        val mode = when {
+            parse(link.exec("$base 1"))?.keys == ref -> DigitMode.MESSAGES
+            framesFor(chunk) > 1 && parse(link.exec("$base %X".format(framesFor(chunk).coerceAtMost(15))))?.keys == ref -> DigitMode.FRAMES
+            else -> DigitMode.OFF
+        }
+        digitMisses = 0
+        setTuning(_tuning.value.copy(digit = mode))
+    }
+
+    /**
+     * Runs the live-data request [rounds] times in each configuration (plain, with the digit,
+     * shorter ATST timeouts) and keeps the fastest one that never lost a PID. Read-only.
+     */
+    suspend fun speedTest(pids: List<Int>, rounds: Int = 12, onTrial: (SpeedTrial) -> Unit = {}): LinkTuning {
+        val todo = pids.filter { Pids.ALL.containsKey(it) && it in supportedPids() }.ifEmpty { listOf(0x0C, 0x0D) }
+        val start = _tuning.value
+        val trials = mutableListOf<SpeedTrial>()
+        val ref = withAdapter { readRaw(this, todo).keys }
+        suspend fun trial(label: String, t: LinkTuning): SpeedTrial = withAdapter {
+            _tuning.value = t
+            exec("ATST%02X".format(t.st ?: DEFAULT_ST))
+            var misses = 0
+            val t0 = System.nanoTime()
+            repeat(rounds) { if (readRaw(this, todo).keys != ref) misses++ }
+            val hz = rounds / ((System.nanoTime() - t0) / 1e9)
+            SpeedTrial(label, t, hz, misses, rounds).also { trials += it; onTrial(it) }
+        }
+        try {
+            trial("Plain requests", LinkTuning(DigitMode.OFF))
+            if (ecuCount == 1) {
+                withAdapter { _tuning.value = LinkTuning(); calibrateDigit(this, todo.take(if (multiPidWorks == true) 6 else 1)) }
+                val digit = _tuning.value.digit
+                if (digit != DigitMode.OFF) trial("Expected-response digit", LinkTuning(digit))
+            }
+            val bestDigit = trials.filter { it.misses == 0 }.maxByOrNull { it.hz }?.tuning?.digit ?: DigitMode.OFF
+            for (st in listOf(0x19, 0x10, 0x0A)) {
+                trial("Timeout ATST %02X (%d ms)".format(st, st * 4), LinkTuning(bestDigit, st))
+            }
+        } catch (e: Exception) {
+            setTuning(start, save = false)
+            setupGeneration = -1
+            throw e
+        }
+        // Fastest clean configuration; within 5 % of it, the longer timeout is kept for margin.
+        val clean = trials.filter { it.misses == 0 }
+        val fastest = clean.maxByOrNull { it.hz }
+        val pick = fastest?.let { f -> clean.filter { it.hz >= f.hz * 0.95 }.maxByOrNull { it.tuning.st ?: DEFAULT_ST } } ?: SpeedTrial("", LinkTuning(DigitMode.OFF), 0.0, 0, 0)
+        setTuning(pick.tuning)
+        setupGeneration = -1
+        log("speed_test", trials.joinToString(" · ") { "${it.label}: %.1f Hz, %d lost".format(Locale.US, it.hz, it.misses) })
+        return pick.tuning
+    }
+
+    /**
+     * Reads user-defined PIDs, grouped by request header (ATSH), and puts the default header
+     * back afterwards. Each request was checked as read-only when the PID was saved.
+     */
+    suspend fun readCustom(pids: List<CustomPid>): Map<Int, Double> = if (pids.isEmpty()) emptyMap() else withAdapter {
+        val out = LinkedHashMap<Int, Double>()
+        var headerChanged = false
+        try {
+            // Default-header PIDs first, then one ATSH per module.
+            for ((header, group) in pids.groupBy { it.header.uppercase() }.toSortedMap()) {
+                val from = if (header.length == 3) "%03X".format(header.toInt(16) + 8) else ecu
+                if (header.isNotEmpty()) {
+                    exec("ATSH$header")
+                    headerChanged = true
+                } else if (headerChanged) {
+                    exec("ATSH7DF")
+                    headerChanged = false
+                }
+                for (p in group) {
+                    val m = message(exec(p.request), from) ?: continue
+                    val v = p.evaluate(m) ?: continue
+                    out[p.id] = v
+                    logger.log(Source.CALC, id = from, name = p.name, rawHex = m.joinToString(" ") { "%02X".format(it) }, value = "%.3f".format(Locale.US, v), unit = p.unit)
+                }
+            }
+        } finally {
+            if (headerChanged) exec("ATSH7DF")
+        }
         out
     }
 
@@ -111,6 +295,67 @@ class ObdService(
             io.github.gustavotm7.obd.workflows.MisfireAnalysis.parse(m)
         }
     }.also { c -> log("mode06_misfire", c.joinToString(" ") { "#${it.cylinder}:${it.current}/${it.average}" }) }
+
+    /** Supported IDs for a mode from its 00/20/40… bitmaps (e.g. `0600`, `0900`). */
+    private suspend fun supportedFor(link: ElmSession.AdapterLink, mode: Int, maxBase: Int = 0xE0): Set<Int> {
+        val s = mutableSetOf<Int>()
+        var base = 0
+        while (base <= maxBase) {
+            val m = message(link.exec("%02X%02X".format(mode, base)))
+            if (m == null || m.size < 6 || m[0] != mode + 0x40 || m[1] != base) break
+            val bits = Pids.supported(base, m.subList(2, 6))
+            s += bits
+            if (base + 0x20 !in bits) break
+            base += 0x20
+        }
+        return s - (0..0xE0 step 0x20).toSet()
+    }
+
+    /**
+     * Every Mode 06 result (CAN) or Mode 05 O2 test (older protocols), plus Mode 09 calibration
+     * IDs, CVNs, ECU name and in-use performance counts. Read-only.
+     */
+    suspend fun monitorReport(onProgress: (String) -> Unit = {}): MonitorTests.Report = withAdapter {
+        val notes = mutableListOf<String>()
+        val tests = mutableListOf<MonitorTests.Test>()
+        val o2 = mutableListOf<MonitorTests.O2Test>()
+        if (profile.can) {
+            onProgress("Mode 06: supported monitors")
+            val mids = supportedFor(this, 0x06)
+            if (mids.isEmpty()) notes += "Mode 06: no monitors reported"
+            for (mid in mids.sorted()) {
+                onProgress("Mode 06: ${MonitorTests.midName(mid)}")
+                message(exec("06%02X".format(mid)))?.let { tests += MonitorTests.parse06(it).filter { t -> t.mid == mid } }
+            }
+        } else {
+            onProgress("Mode 05: O2 sensor tests")
+            // Sensors present from PID 13 (bit 0 = B1S1 … bit 7 = B2S4).
+            val present = message(exec("0113"))?.takeIf { it.size >= 3 && it[0] == 0x41 }?.get(2) ?: 0x03
+            for (bit in 0 until 8) {
+                if (present and (1 shl bit) == 0) continue
+                val sensor = bit + 1
+                for (tid in 0x01..0x0A) {
+                    val r = exec("05%02X%02X".format(tid, sensor))
+                    if (r.error != null) continue
+                    r.lines.mapNotNull { l -> MonitorTests.parse05(l.split(" ").filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) }) }
+                        .firstOrNull()?.let { o2 += it }
+                }
+            }
+            if (o2.isEmpty()) notes += "Mode 05: no O2 sensor results"
+        }
+        onProgress("Mode 09: vehicle information")
+        val infos = supportedFor(this, 0x09, maxBase = 0)
+        fun has(i: Int) = infos.isEmpty() || i in infos
+        val calIds = if (has(0x04)) message(exec("0904", 5000))?.let { MonitorTests.parseCalIds(it) } ?: emptyList() else emptyList()
+        val cvns = if (has(0x06)) message(exec("0906", 5000))?.let { MonitorTests.parseCvns(it) } ?: emptyList() else emptyList()
+        val iupr = if (has(0x08)) message(exec("0908", 5000))?.let { MonitorTests.parseIupr(it) } else null
+        val name = if (has(0x0A)) message(exec("090A", 5000))?.let { MonitorTests.parseEcuName(it) } else null
+        if (calIds.isEmpty()) notes += "Mode 09: no calibration ID"
+        MonitorTests.Report(tests, o2, calIds, cvns, name, iupr, notes)
+    }.also { r ->
+        log("mode06", r.tests.joinToString(" ") { "%02X/%02X:%s".format(it.mid, it.tid, if (it.passed) "ok" else "FAIL") })
+        log("mode09", "cal ${r.calIds} cvn ${r.cvns} ecu ${r.ecuName ?: "-"} ign ${r.iupr?.ignitions ?: "-"}")
+    }
 
     suspend fun readiness(): Readiness? = withAdapter {
         val m = message(exec("0101"))
@@ -153,20 +398,31 @@ class ObdService(
         m?.firstOrNull() == 0x44
     }.also { log("clear_codes", if (it) "cleared" else "not confirmed") }
 
-    suspend fun freezeFrame(): FreezeFrame = withAdapter {
-        val causeMsg = message(exec("020200"))
-        val cause = causeMsg?.takeIf { it.size >= 5 && it[0] == 0x42 && it[1] == 0x02 }?.let {
-            if (it[3] == 0 && it[4] == 0) null else Dtc.code(it[3], it[4])
-        }
-        val values = mutableListOf<PidValue>()
-        if (cause != null) {
+    suspend fun freezeFrame(): FreezeFrame = freezeFrames().firstOrNull() ?: FreezeFrame(null, emptyList())
+
+    /**
+     * Every freeze frame the ECU keeps (frame 0, then 1, 2 … while a different code answers).
+     * Most ECUs keep only frame 0.
+     */
+    suspend fun freezeFrames(maxFrames: Int = 4): List<FreezeFrame> = withAdapter {
+        val out = mutableListOf<FreezeFrame>()
+        for (frame in 0 until maxFrames) {
+            val causeMsg = message(exec("0202%02X".format(frame)))
+            val cause = causeMsg?.takeIf { it.size >= 5 && it[0] == 0x42 && it[1] == 0x02 && it[2] == frame }?.let {
+                if (it[3] == 0 && it[4] == 0) null else Dtc.code(it[3], it[4])
+            } ?: break
+            if (out.any { it.cause == cause }) break // an ECU that ignores the frame number
+            val values = mutableListOf<PidValue>()
             for (pid in Pids.LIVE) {
-                val m = message(exec("02%02X00".format(pid))) ?: continue
+                val m = message(exec("02%02X%02X".format(pid, frame))) ?: continue
                 if (m.size >= 4 && m[0] == 0x42 && m[1] == pid) Pids.decode(pid, m.drop(3))?.let { values += it }
             }
+            out += FreezeFrame(cause, values, frame)
         }
-        FreezeFrame(cause, values)
-    }.also { f -> log("freeze_frame", f.cause?.let { "$it: " + f.values.joinToString { v -> "${v.name} ${v.text()} ${v.unit}" } } ?: "none") }
+        out
+    }.also { fs ->
+        log("freeze_frames", fs.joinToString(" | ") { f -> "#${f.frame} ${f.cause}: " + f.values.joinToString { v -> "${v.name} ${v.text()} ${v.unit}" } }.ifEmpty { "none" })
+    }
 
     suspend fun vin(): String? = withAdapter {
         val m = message(exec("0902", 5000))
@@ -201,5 +457,25 @@ class ObdService(
         }
 
         fun fmt(v: Double) = "%.1f".format(Locale.US, v)
+
+        /** The ELM327's default ATST (0x32 × 4 ms = 200 ms). */
+        const val DEFAULT_ST = 0x32
+
+        /**
+         * ECUs that answered a 0100 request: distinct CAN IDs with headers on, otherwise one
+         * "41 00" line per ECU. Null if nothing answered.
+         */
+        fun countEcus(r: ElmResponse): Int? {
+            if (r.error != null) return null
+            val ids = r.lines.mapNotNull { Regex("^([0-9A-F]{3}|[0-9A-F]{8})\\s").find(it.uppercase())?.groupValues?.get(1) }.toSet()
+            if (ids.isNotEmpty()) return ids.size
+            return r.lines.count { it.replace(" ", "").uppercase().contains("4100") }.takeIf { it > 0 }
+        }
+
+        /** ISO-TP frames a Mode 01 reply for [chunk] takes: 7 bytes in a single frame, then 6 + 7 per frame. */
+        fun framesFor(chunk: List<Int>): Int {
+            val payload = 1 + chunk.sumOf { 1 + (if (it % 0x20 == 0) 4 else Pids.ALL[it]?.bytes ?: 4) }
+            return if (payload <= 7) 1 else 1 + Math.ceil((payload - 6) / 7.0).toInt()
+        }
     }
 }

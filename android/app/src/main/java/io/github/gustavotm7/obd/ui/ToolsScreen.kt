@@ -51,6 +51,10 @@ enum class ToolId(val title: String, val subtitle: String) {
     PERFORMANCE("Performance gauges", "Boost, power ≈, timing, IAT, lambda, peaks"),
     TERMINAL("Terminal", "Guarded raw ELM / OBD / KWP / UDS commands"),
     EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings"),
+    MONITORS("Monitor tests", "Mode 06 results vs limits, calibration ID / CVN, monitor counts"),
+    CUSTOM_PIDS("Custom PIDs", "Enhanced PIDs with formulas, Torque CSV import"),
+    CAPTURE("Triggered capture", "Save the seconds around a condition, for intermittent faults"),
+    LINK("Link speed", "Response digit, timeout and BLE priority: test and tune"),
 }
 
 enum class WorkflowId(val title: String, val subtitle: String) {
@@ -128,6 +132,10 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             ToolId.PERFORMANCE -> PerformanceScreen(vm, onGoConnect = onConnect)
             ToolId.TERMINAL -> TerminalScreen(vm)
             ToolId.EXPLORER -> ExplorerScreen(vm)
+            ToolId.MONITORS -> MonitorTestsScreen(vm, onConnect)
+            ToolId.CUSTOM_PIDS -> CustomPidsScreen(vm)
+            ToolId.CAPTURE -> CaptureScreen(vm, onConnect)
+            ToolId.LINK -> LinkSpeedScreen(vm, onConnect)
         }
     }
 }

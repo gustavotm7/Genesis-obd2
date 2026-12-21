@@ -277,6 +277,8 @@ class PrePurchaseWorkflow(
         val sup = obd.supportedPids()
         val pids = obd.readLive(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E).filter { it in sup }).mapValues { it.value.value.toInt() }
         val volts = obd.voltage()
+        busy("Reading monitor tests…", null)
+        val monitors = runCatching { obd.monitorReport() }.getOrNull()
 
         val bySystem = LinkedHashMap<String, List<String>>()
         bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
@@ -294,6 +296,7 @@ class PrePurchaseWorkflow(
                 minutesSinceClear = pids[0x4E],
                 distanceWithMilKm = pids[0x21],
                 batteryV = volts,
+                monitors = monitors,
             ),
         )
     }

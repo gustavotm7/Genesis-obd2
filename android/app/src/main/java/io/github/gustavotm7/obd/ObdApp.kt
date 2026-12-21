@@ -41,7 +41,11 @@ class AppGraph(context: Context) {
 
     val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
     val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
-    val obd = io.github.gustavotm7.obd.obd.ObdService(session, logger, profile)
+    val obd = io.github.gustavotm7.obd.obd.ObdService(
+        session, logger, profile,
+        initialTuning = io.github.gustavotm7.obd.obd.LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
+        saveTuning = { prefs.edit().putString("tuning_${profile.id}", it.encode()).apply() },
+    )
     val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
     val modules = io.github.gustavotm7.obd.diag.ModuleScanner(session, logger, profile)
 
@@ -50,7 +54,17 @@ class AppGraph(context: Context) {
         get() = io.github.gustavotm7.obd.vehicles.SignalMapping.decodeAll(prefs.getString("mappings_${profile.id}", "") ?: "")
         set(v) { prefs.edit().putString("mappings_${profile.id}", io.github.gustavotm7.obd.vehicles.SignalMapping.encodeAll(v)).apply() }
 
+    /** User-defined PIDs, saved per vehicle profile. */
+    var customPids: List<io.github.gustavotm7.obd.obd.CustomPid>
+        get() = io.github.gustavotm7.obd.obd.CustomPids.all
+        set(v) {
+            prefs.edit().putString("custom_${profile.id}", io.github.gustavotm7.obd.obd.CustomPid.encodeAll(v)).apply()
+            io.github.gustavotm7.obd.obd.CustomPids.all = v
+        }
+
     init {
+        io.github.gustavotm7.obd.obd.CustomPids.all =
+            io.github.gustavotm7.obd.obd.CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
         logger.log(
             Source.SYS,
             name = "app_start",

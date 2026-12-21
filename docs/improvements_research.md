@@ -15,7 +15,7 @@ Phase 5 (all-module scan) is done, and so is the C1207 part of Phase 11. The res
 | **Phase 9: active tests** (ESC pump and valves, fan, fuel pump) | Not started | Phase 7 |
 | **Phase 10: read and back up module coding** | Not started | Phase 6's block reader |
 | **Phase 11: C1513 brake switch guide** | Waiting | The brake switch mapped in Phase 6 |
-| **Wi-Fi adapters** (TCP 35000) and **STN chips** (OBDLink) | Not started | Nothing; can be built and tested on the demo adapter |
+| **Wi-Fi adapters** (TCP 35000) and **STN chips** (OBDLink) | Done (2026-12-21); not tried with a real Wi-Fi or STN adapter | A Wi-Fi ELM327 or an OBDLink to test with |
 | **FA5 Civic Si, AP1 S2000, E46 330i** | Profiles exist; protocols are guesses | Each car once: confirm the protocol, then its own module scan (Honda and BMW use other addressing) |
 | **Testing on the real car** | Nothing since Phase 1 | Phases 2–5, the workflows, the VIN scanner and the new icon have only run on the demo adapter |
 
@@ -87,6 +87,10 @@ sends only the VIN, and never automatic.
   parser change that breaks real-car data fails the build.
 - **Screenshot tests kept in the repo** (Robolectric is already set up temporarily for checks):
   catches layout regressions on small phones.
+
+**Status (2026-12-21):** everything in section 2 is built and in the app (see the changelog in
+`android/README.md`), and a bug found on the way was fixed: each live read used to re-send the whole
+adapter init. The speed gains still need measuring on the car with the Link speed test.
 
 ## 3. Suggested order
 

@@ -33,6 +33,8 @@ data class AdapterInfo(
     /** Init commands that did not answer OK. */
     val initProblems: List<String>,
     val drainedOnConnect: String,
+    /** STN chip (OBDLink and others) identification from STI, or null on an ELM327 / clone. */
+    val stn: String? = null,
 )
 
 sealed interface SessionState {
@@ -94,6 +96,7 @@ class ElmSession(
         }
         transport = t
         logger.log(Source.SYS, name = "link_up", rawHex = t.details)
+        if (fastHolds > 0) t.setHighThroughput(true)
         watchJob = scope.launch {
             t.state.first { it == LinkState.DISCONNECTED }
             if (transport === t) onLinkLost(t)
@@ -129,6 +132,25 @@ class ElmSession(
         transport = null
         logger.log(Source.SYS, name = "link_lost", rawHex = t.label)
         _state.value = SessionState.Failed("Connection to ${t.label} lost")
+    }
+
+    // ---------------------------------------------------------------- link speed
+
+    private var fastHolds = 0
+
+    /**
+     * Streaming code (live data, dashboard, wheel monitor) holds a fast link while it runs.
+     * The link goes back to the power-saving setting when the last holder releases it.
+     */
+    @Synchronized
+    fun holdFastLink(on: Boolean) {
+        val before = fastHolds > 0
+        fastHolds = (fastHolds + if (on) 1 else -1).coerceAtLeast(0)
+        val after = fastHolds > 0
+        if (before != after) {
+            transport?.setHighThroughput(after)
+            logger.log(Source.SYS, name = "link_priority", rawHex = if (after) "high" else "balanced")
+        }
     }
 
     // ---------------------------------------------------------------- commands
@@ -187,6 +209,9 @@ class ElmSession(
         // 3. Capability probe.
         step(t, "Reading adapter information")
         val version = exec(t, "ATI")
+        // STN chips (OBDLink) answer STI; ELM327 clones answer "?". Read-only identification.
+        val sti = exec(t, "STI", 1000)
+        val stn = sti.takeIf { it.ok }?.text?.takeIf { it.contains("STN", ignoreCase = true) }
         val description = exec(t, "AT@1")
         val voltage = exec(t, "ATRV")
         val protocol = exec(t, "ATDP")
@@ -206,6 +231,7 @@ class ElmSession(
             vehicleResponds = vehicle.ok && vehicle.lines.any { it.replace(" ", "").contains("4100") },
             initProblems = problems,
             drainedOnConnect = drained.trim(),
+            stn = stn,
         )
     }
 

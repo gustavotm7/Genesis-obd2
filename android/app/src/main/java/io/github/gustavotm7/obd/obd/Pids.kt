@@ -47,6 +47,7 @@ object Pids {
         Pid(0x44, "Commanded lambda", "λ", 2, "λ CMD") { ab(it) * 2 / 65536 },
         Pid(0x46, "Ambient air temperature", "°C", 1, "AAT") { a(it) - 40 },
         Pid(0x5C, "Oil temperature", "°C", 1, "EOT") { a(it) - 40 },
+        Pid(0xA6, "Odometer", "km", 4, "ODO") { (it[0].toLong() shl 24 or (it[1].toLong() shl 16) or (it[2].toLong() shl 8) or it[3].toLong()) / 10.0 },
     ).associateBy { it.pid }
 
     /** What the Engine tab polls, in order, if the car supports it. */

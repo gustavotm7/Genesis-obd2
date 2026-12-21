@@ -76,6 +76,10 @@ class ElmSession(
     @Volatile var generation: Long = 0
         private set
 
+    /** Counts connections, so code can redo per-connection work (e.g. protocol detection). */
+    @Volatile var connectionId: Long = 0
+        private set
+
     /** Text received after the last prompt; only touched while holding [lock]. */
     private val carry = StringBuilder()
 
@@ -95,6 +99,7 @@ class ElmSession(
             return
         }
         transport = t
+        connectionId++
         logger.log(Source.SYS, name = "link_up", rawHex = t.details)
         if (fastHolds > 0) t.setHighThroughput(true)
         watchJob = scope.launch {

@@ -131,10 +131,11 @@ class AfterRepairWorkflow(
 ) : Workflow("After-repair check", 3) {
     private suspend fun scanAll(index: Int, title: String): Pair<Map<String, Set<String>>, List<io.github.gustavotm7.obd.diag.ModuleInfo>> {
         show(StepView(index, steps, title, "Scanning all systems…", progress = 0f))
-        val modules = scanner.scan(profile.busIds) { d, t, n -> show(StepView(index, steps, title, "Scanning address $d of $t · $n module(s)", progress = d.toFloat() / t)) }
+        val modules = scanner.scan(profile.busIds, onProgress = { p -> show(StepView(index, steps, title, p.text(), progress = p.fraction)) })
         val e = obd.codes()
         val map = LinkedHashMap<String, Set<String>>()
         map["Engine"] = (e.stored + e.pending + e.permanent).map { it.code }.toSet()
+        e.others.forEach { o -> map["${o.name} (OBD-II)"] = o.all.map { it.code }.toSet() }
         modules.forEach { m -> map["${m.name} (${m.req})"] = m.codes?.codes?.map { it.code }?.toSet().orEmpty() }
         return map to modules
     }

@@ -12,7 +12,7 @@ object IsoTp {
     private val HEX_BYTES = Regex("^(?:[0-9A-F]{2}\\s*)+$", RegexOption.IGNORE_CASE)
     private val LENGTH = Regex("^[0-9A-F]{3}$", RegexOption.IGNORE_CASE)
     private val INDEXED = Regex("^([0-9A-F]):\\s*((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
-    private val WITH_ID = Regex("^([0-9A-F]{3})\\s+((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
+    private val WITH_ID = Regex("^([0-9A-F]{3}|[0-9A-F]{8})\\s+((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
 
     private fun bytes(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.toInt(16) }
 

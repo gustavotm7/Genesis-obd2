@@ -219,7 +219,13 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             SectionCard {
                 Label("Without a car")
                 Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("Use demo adapter", vm::connectDemo)
+                BigOutlinedButton("Use demo adapter", { vm.connectDemo() })
+                if (vm.profile.generic) {
+                    Spacer(Modifier.height(8.dp))
+                    BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connectDemo(io.github.gustavotm7.obd.transport.DemoCar.VW_11BIT) })
+                    Spacer(Modifier.height(8.dp))
+                    BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connectDemo(io.github.gustavotm7.obd.transport.DemoCar.HONDA_29BIT) })
+                }
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
                 Spacer(Modifier.height(16.dp))

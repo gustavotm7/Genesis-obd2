@@ -10,7 +10,25 @@ import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import java.util.Locale
 
 /** Codes from mode 03 (stored), 07 (pending) or 0A (permanent). */
-data class EngineCodes(val stored: List<Dtc>, val pending: List<Dtc>, val permanent: List<Dtc>, val notes: List<String>)
+data class EngineCodes(
+    val stored: List<Dtc>,
+    val pending: List<Dtc>,
+    val permanent: List<Dtc>,
+    val notes: List<String>,
+    /** Other OBD-II ECUs that answered (transmission, hybrid …), each with its own codes. */
+    val others: List<EcuCodes> = emptyList(),
+) {
+    /** Every code from every OBD-II ECU, engine first. */
+    val all: List<Dtc> get() = (stored + pending + permanent + others.flatMap { it.all }).distinctBy { it.code }
+}
+
+/** Codes from one OBD-II ECU other than the engine. */
+data class EcuCodes(val ecu: String, val name: String, val stored: List<Dtc>, val pending: List<Dtc>, val permanent: List<Dtc>) {
+    val all: List<Dtc> get() = (stored + pending + permanent).distinctBy { it.code }
+}
+
+/** Standard vehicle information any OBD-II car may give (PIDs 1C, 51, A6). */
+data class VehicleInfo(val obdStandard: String?, val fuelType: String?, val odometerKm: Double?)
 
 data class FreezeFrame(val cause: String?, val values: List<PidValue>, val frame: Int = 0)
 
@@ -59,6 +77,18 @@ class ObdService(
 ) {
     private var setupGeneration = -1L
     private var supported: Set<Int>? = null
+
+    /** CAN or not, and 29-bit IDs: from the profile, or found on connect for "any car". */
+    @Volatile var isCan: Boolean = profile.can
+        private set
+    @Volatile var is29: Boolean = false
+        private set
+    /** ELM327 protocol number found on connect (6 = CAN 11-bit 500k …), for "any car". */
+    @Volatile var protocolNumber: String? = null
+        private set
+    private var detectedConn = -1L
+    private var setupConn = -1L
+
     /** Several PIDs per request is a CAN feature; K-line ECUs answer one at a time. */
     private var multiPidWorks: Boolean? = if (profile.can) null else false
 
@@ -85,25 +115,79 @@ class ObdService(
         setupGeneration = -1 // re-run the init so ATST goes back to the default
     }
 
-    /** Engine replies come from 7E8 on 11-bit CAN; other ECUs (e.g. 7E9) are ignored. */
-    private val ecu = "7E8"
+    /** The engine ECU's reply ID: 7E8 on 11-bit CAN, 18DAF110 on 29-bit. */
+    private val ecu: String get() = if (is29) "18DAF110" else "7E8"
+
+    /** What other users of the adapter run to put it back to normal (keeps the detected protocol). */
+    fun restoreCommands(): List<String> = initCommands()
+
+    private var vinConn = -1L
+    private var vinCached: String? = null
+
+    /** The VIN, read once per connection. */
+    suspend fun cachedVin(): String? {
+        if (vinConn == session.connectionId && vinCached != null) return vinCached
+        return vin().also { vinCached = it; vinConn = session.connectionId }
+    }
+
+    /** The profile's init; for "any car" once detected, with the found protocol instead of a new search. */
+    private fun initCommands(): List<String> {
+        val p = protocolNumber
+        if (!profile.generic || p == null || detectedConn != session.connectionId) return profile.initCommands
+        return profile.initCommands.map { if (it == "ATSP0") "ATSP$p" else it } + if (!isCan) listOf("ATH0") else emptyList()
+    }
 
     private suspend fun <T> withAdapter(block: suspend ElmSession.AdapterLink.() -> T): T = session.exclusive {
-        if (setupGeneration != session.generation) {
-            for (c in profile.initCommands) exec(c)
-            exec("ATST%02X".format(_tuning.value.st ?: DEFAULT_ST))
+        val conn = session.connectionId
+        if (profile.generic && setupConn != conn) {
+            // Another car may be on the other end now: forget what was learned about the last one.
+            supported = null
+            ecuCount = null
+            multiPidWorks = null
+            if (_tuning.value.digit != DigitMode.UNTESTED) _tuning.value = _tuning.value.copy(digit = DigitMode.UNTESTED)
         }
+        if (setupGeneration != session.generation || setupConn != conn) {
+            for (c in initCommands()) exec(c)
+            exec("ATST%02X".format(_tuning.value.st ?: DEFAULT_ST))
+            setupConn = conn
+        }
+        if (profile.generic && detectedConn != conn) detect(this)
         // Remember the generation after this block's own commands too: otherwise every call
         // would see its own previous commands as "someone else used the adapter" and redo the
         // whole init (ATD and six more commands) before each live-data read.
         block().also { setupGeneration = session.generation }
     }
 
+    /**
+     * Finds the protocol (ATSP0 searches on the first request), then whether it is CAN and
+     * 29-bit. On a non-CAN car headers are switched off, as the K-line parsing expects.
+     */
+    private suspend fun detect(link: ElmSession.AdapterLink) {
+        val r = link.exec("0100", 20_000) // a K-line search can take several seconds
+        val dpn = link.exec("ATDPN").text.trim().uppercase().removePrefix("A").take(1)
+        if (dpn.isEmpty() || dpn == "0" || r.error != null) {
+            log("protocol", "not found yet (${r.error?.text ?: dpn})")
+            return
+        }
+        protocolNumber = dpn
+        isCan = dpn in setOf("6", "7", "8", "9")
+        is29 = dpn == "7" || dpn == "9"
+        multiPidWorks = if (isCan) null else false
+        if (!isCan) link.exec("ATH0")
+        detectedConn = session.connectionId
+        log("protocol", "ATSP$dpn ${PROTOCOLS[dpn] ?: ""}".trim() + if (is29) " (29-bit)" else "")
+    }
+
+    /** With 29-bit headers the adapter prints "18 DA F1 10 …": join the ID into one token. */
+    private fun norm(lines: List<String>): List<String> =
+        if (!is29) lines else lines.map { HDR29.replace(it.trim(), "$1$2$3$4 ") }
+
     /** The message from the engine ECU, reassembled, or null. */
     private fun message(r: ElmResponse, from: String = ecu): List<Int>? {
         if (r.error != null) return null
-        val byId = r.lines.groupBy { it.substringBefore(' ').uppercase() }
-        val lines = byId[from] ?: byId.entries.firstOrNull { it.key.length == 3 }?.value ?: r.lines
+        val all = norm(r.lines)
+        val byId = all.groupBy { it.substringBefore(' ').uppercase() }
+        val lines = byId[from] ?: byId.entries.firstOrNull { it.key.length == 3 || it.key.length == 8 }?.value ?: all
         return IsoTp.reassemble(lines)
     }
 
@@ -114,7 +198,7 @@ class ObdService(
         var base = 0
         while (base <= 0xC0) {
             val r = exec("01%02X".format(base))
-            if (base == 0) ecuCount = countEcus(r)
+            if (base == 0) ecuCount = countEcus(r.copy(lines = norm(r.lines)))
             val m = message(r)
             if (m == null || m.size < 6 || m[0] != 0x41 || m[1] != base) break
             val bits = Pids.supported(base, m.subList(2, 6))
@@ -143,7 +227,7 @@ class ObdService(
     /** Mode 01 data bytes per PID, for [pids] (which may include custom-formula PIDs' sources). */
     private suspend fun readRaw(link: ElmSession.AdapterLink, todo: List<Int>): Map<Int, List<Int>> {
         if (todo.isEmpty()) return emptyMap()
-        if (ecuCount == null) ecuCount = countEcus(link.exec("0100"))
+        if (ecuCount == null) ecuCount = link.exec("0100").let { countEcus(it.copy(lines = norm(it.lines))) }
         if (multiPidWorks == null) {
             multiPidWorks = if (todo.size > 1) !parse(link.exec(request(todo.take(6)))).isNullOrEmpty() else null
         }
@@ -319,7 +403,7 @@ class ObdService(
         val notes = mutableListOf<String>()
         val tests = mutableListOf<MonitorTests.Test>()
         val o2 = mutableListOf<MonitorTests.O2Test>()
-        if (profile.can) {
+        if (isCan) {
             onProgress("Mode 06: supported monitors")
             val mids = supportedFor(this, 0x06)
             if (mids.isEmpty()) notes += "Mode 06: no monitors reported"
@@ -364,32 +448,63 @@ class ObdService(
 
     suspend fun codes(): EngineCodes = withAdapter {
         val notes = mutableListOf<String>()
-        val stored = readMode(this, "03", 0x43, notes)
-        val pending = readMode(this, "07", 0x47, notes)
-        val permanent = readMode(this, "0A", 0x4A, notes)
-        EngineCodes(stored, pending, permanent, notes)
+        val stored = readModeAll(this, "03", 0x43, notes)
+        val pending = readModeAll(this, "07", 0x47, notes)
+        val permanent = readModeAll(this, "0A", 0x4A, notes)
+        val ids = (stored.keys + pending.keys + permanent.keys).distinct()
+        // The engine is the primary ECU; without headers (K-line) everything is filed under it.
+        val primary = if (ecu in ids) ecu else ids.firstOrNull { it.isEmpty() } ?: ids.firstOrNull() ?: ecu
+        EngineCodes(
+            stored[primary].orEmpty(), pending[primary].orEmpty(), permanent[primary].orEmpty(), notes,
+            others = ids.filter { it != primary }.sorted().map { id ->
+                EcuCodes(id, ecuName(id), stored[id].orEmpty(), pending[id].orEmpty(), permanent[id].orEmpty())
+            },
+        )
     }.also { c ->
-        log("codes", "stored ${c.stored.map { it.code }} pending ${c.pending.map { it.code }} permanent ${c.permanent.map { it.code }}")
+        log("codes", "stored ${c.stored.map { it.code }} pending ${c.pending.map { it.code }} permanent ${c.permanent.map { it.code }}" +
+            c.others.joinToString("") { " · ${it.ecu}: ${it.all.map { d -> d.code }}" })
     }
 
-    private suspend fun readMode(link: ElmSession.AdapterLink, mode: String, positive: Int, notes: MutableList<String>): List<Dtc> {
+    /** One mode's codes from every ECU that answered, by reply ID ("" when headers are off). */
+    private suspend fun readModeAll(link: ElmSession.AdapterLink, mode: String, positive: Int, notes: MutableList<String>): Map<String, List<Dtc>> {
         val r = link.exec(mode)
         if (r.error != null) {
-            notes += "Mode $mode: ${r.error.text}"
-            return emptyList()
+            if (r.error != io.github.gustavotm7.obd.elm.ElmError.NO_DATA) notes += "Mode $mode: ${r.error.text}"
+            return emptyMap()
         }
-        if (!profile.can) {
+        if (!isCan) {
             // K-line: each line is its own message, "43 A1 B1 A2 B2 A3 B3", no count byte.
-            return r.lines.map { l -> l.split(" ").filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) } }
-                .filter { it.firstOrNull() == positive }
-                .flatMap { parseCodes(it.drop(1), can = false) }
+            return mapOf(
+                "" to r.lines.map { l -> l.split(" ").filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) } }
+                    .filter { it.firstOrNull() == positive }
+                    .flatMap { parseCodes(it.drop(1), can = false) },
+            )
         }
-        val m = message(r) ?: return emptyList()
-        if (m.firstOrNull() != positive) {
-            notes += "Mode $mode: unexpected reply ${m.joinToString(" ") { "%02X".format(it) }}"
-            return emptyList()
+        val lines = norm(r.lines)
+        val withId = lines.groupBy { l -> l.substringBefore(' ').uppercase().takeIf { it.length == 3 || it.length == 8 } ?: "" }
+        val out = LinkedHashMap<String, List<Dtc>>()
+        for ((id, ls) in withId) {
+            val m = IsoTp.reassemble(ls) ?: continue
+            when (m.firstOrNull()) {
+                positive -> out[id] = parseCodes(m.drop(1))
+                0x7F -> Unit // this ECU does not support the mode
+                else -> notes += "Mode $mode from ${id.ifEmpty { "ECU" }}: unexpected reply ${m.joinToString(" ") { "%02X".format(it) }}"
+            }
         }
-        return parseCodes(m.drop(1))
+        return out
+    }
+
+    /** Odometer (PID A6, newer cars), OBD standard (1C) and fuel type (51), where supported. */
+    suspend fun vehicleInfo(): VehicleInfo {
+        val sup = supportedPids()
+        return withAdapter {
+            suspend fun read(pid: Int): List<Int>? =
+                if (pid !in sup) null else message(exec("01%02X".format(pid)))?.takeIf { it.size >= 3 && it[0] == 0x41 && it[1] == pid }?.drop(2)
+            val std = read(0x1C)?.let { OBD_STANDARDS[it[0]] ?: "Code ${it[0]}" }
+            val fuel = read(0x51)?.let { FUEL_TYPES[it[0]] ?: "Code ${it[0]}" }
+            val odo = read(0xA6)?.takeIf { it.size >= 4 }?.let { (it[0].toLong() shl 24 or (it[1].toLong() shl 16) or (it[2].toLong() shl 8) or it[3].toLong()) / 10.0 }
+            VehicleInfo(std, fuel, odo)
+        }.also { log("vehicle_info", "standard ${it.obdStandard} · fuel ${it.fuelType} · odometer ${it.odometerKm}") }
     }
 
     /** Clears engine codes (mode 04). The caller must have asked the user to confirm. */
@@ -457,6 +572,42 @@ class ObdService(
         }
 
         fun fmt(v: Double) = "%.1f".format(Locale.US, v)
+
+        private val HDR29 = Regex("^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ", RegexOption.IGNORE_CASE)
+
+        /** ELM327 protocol numbers (ATDPN). */
+        val PROTOCOLS = mapOf(
+            "1" to "SAE J1850 PWM", "2" to "SAE J1850 VPW", "3" to "ISO 9141-2", "4" to "ISO 14230-4 KWP (5-baud init)",
+            "5" to "ISO 14230-4 KWP (fast init)", "6" to "ISO 15765-4 CAN (11-bit, 500 kbps)",
+            "7" to "ISO 15765-4 CAN (29-bit, 500 kbps)", "8" to "ISO 15765-4 CAN (11-bit, 250 kbps)",
+            "9" to "ISO 15765-4 CAN (29-bit, 250 kbps)", "A" to "SAE J1939 CAN", "B" to "User CAN 1", "C" to "User CAN 2",
+        )
+
+        /** Names for the OBD-II ECUs that answer functional requests. */
+        fun ecuName(id: String): String = when (id.uppercase()) {
+            "", "7E8", "18DAF110" -> "Engine (ECM)"
+            "7E9", "18DAF118" -> "Transmission (TCM)"
+            else -> "OBD-II ECU $id"
+        }
+
+        /** PID 1C: which OBD standard the car was built to. */
+        val OBD_STANDARDS = mapOf(
+            1 to "OBD-II (CARB)", 2 to "OBD (EPA)", 3 to "OBD and OBD-II", 4 to "OBD-I", 5 to "Not OBD compliant",
+            6 to "EOBD (Europe)", 7 to "EOBD and OBD-II", 8 to "EOBD and OBD", 9 to "EOBD, OBD and OBD-II",
+            10 to "JOBD (Japan)", 11 to "JOBD and OBD-II", 12 to "JOBD and EOBD", 13 to "JOBD, EOBD and OBD-II",
+            17 to "EMD", 18 to "EMD+", 19 to "HD OBD-C", 20 to "HD OBD", 21 to "WWH OBD", 23 to "HD EOBD-I",
+            24 to "HD EOBD-I N", 25 to "HD EOBD-II", 26 to "HD EOBD-II N", 28 to "OBDBr-1", 29 to "OBDBr-2",
+            30 to "KOBD (Korea)", 31 to "IOBD I", 32 to "IOBD II", 33 to "HD EOBD-IV",
+        )
+
+        /** PID 51: fuel type. */
+        val FUEL_TYPES = mapOf(
+            0 to "Not available", 1 to "Petrol", 2 to "Methanol", 3 to "Ethanol", 4 to "Diesel", 5 to "LPG", 6 to "CNG",
+            7 to "Propane", 8 to "Electric", 9 to "Bi-fuel petrol", 10 to "Bi-fuel methanol", 11 to "Bi-fuel ethanol",
+            12 to "Bi-fuel LPG", 13 to "Bi-fuel CNG", 14 to "Bi-fuel propane", 15 to "Bi-fuel electric",
+            16 to "Bi-fuel electric and combustion", 17 to "Hybrid petrol", 18 to "Hybrid ethanol", 19 to "Hybrid diesel",
+            20 to "Hybrid electric", 21 to "Hybrid electric and combustion", 22 to "Hybrid regenerative", 23 to "Bi-fuel diesel",
+        )
 
         /** The ELM327's default ATST (0x32 × 4 ms = 200 ms). */
         const val DEFAULT_ST = 0x32

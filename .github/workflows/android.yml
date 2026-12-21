@@ -78,7 +78,8 @@ jobs:
         run: |
           APK="out/OBDBench-debug-${GITHUB_RUN_NUMBER}.apk"
           cp "$APK" out/OBDBench-debug.apk
-          NOTES="Debug build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}. Download OBDBench-debug.apk and install it over the previous version."
+          # The logo comes from the repository itself, so the link follows a repository rename.
+          NOTES="$(printf '<img src="https://github.com/%s/raw/main/docs/logo.png" width="96" alt="OBD Bench">\n\n**OBD Bench** debug build %s from %s. Download OBDBench-debug.apk and install it over the previous version.' "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}")"
           if gh release view android-debug >/dev/null 2>&1; then
             gh release edit android-debug --title "OBD Bench debug build (latest)" --notes "$NOTES"
           else

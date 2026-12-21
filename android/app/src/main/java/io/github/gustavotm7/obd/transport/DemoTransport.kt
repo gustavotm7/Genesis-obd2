@@ -37,8 +37,10 @@ class DemoTransport(
     private val replaySpeed: Double = 1.0,
     /** Start with fault codes stored (engine P0301 + pending P0171, ESC C1513), for trying the workflows. */
     private val faults: Boolean = false,
+    /** Which simulated car: the Genesis, or other layouts for trying "any car" without one. */
+    private val car: DemoCar = DemoCar.GENESIS,
 ) : Transport {
-    override val label = if (replay != null) "Replay $replayName" else "Demo adapter"
+    override val label = if (replay != null) "Replay $replayName" else if (car == DemoCar.GENESIS) "Demo adapter" else "Demo adapter (${car.label})"
     override val details = if (replay != null) {
         "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""
     } else {
@@ -65,6 +67,10 @@ class DemoTransport(
     /** ATST in 4 ms steps, and adaptive timing (ATAT0/1/2): together they set the end-of-reply wait. */
     private var st = 0x32
     private var adaptive = 1
+    /** ATCP: the top byte of 29-bit IDs. */
+    private var priority = "18"
+    /** The protocol was found by an automatic search (ATDPN then reads "A6"). */
+    private var auto = false
 
     private val input = StringBuilder()
     private var lastLine = ""
@@ -164,9 +170,9 @@ class DemoTransport(
     private fun handle(cmd: String): String? {
         if (cmd.startsWith("AT")) return handleAt(cmd.substring(2))
         if (cmd.isEmpty() || cmd.any { it !in "0123456789ABCDEF" } || cmd.length % 2 != 0) return reply("?")
-        if (protocol !in listOf("6", "3", "0")) return reply("NO DATA")
+        if (protocol !in listOf("6", "7", "3", "0")) return reply("NO DATA")
         val searching = when {
-            protocol == "0" && !searched -> { searched = true; protocol = "6"; "SEARCHING...${eol()}" }
+            protocol == "0" && !searched -> { searched = true; protocol = car.protocol; auto = true; "SEARCHING...${eol()}" }
             protocol == "3" && !searched -> { searched = true; "BUS INIT: ...OK${eol()}" }
             else -> ""
         }
@@ -182,8 +188,9 @@ class DemoTransport(
             } ?: return searching + reply("NO DATA")
             return searching + reply(r.joinToString(if (spaces) " " else "") { "%02X".format(it) })
         }
-        val (rxId, payload) = ecuReply(bytes) ?: return searching + reply("NO DATA")
-        return searching + reply(*formatIsoTp(rxId, payload).toTypedArray())
+        val replies = ecuReplies(bytes)
+        if (replies.isEmpty()) return searching + reply("NO DATA")
+        return searching + reply(*replies.flatMap { (rxId, payload) -> formatIsoTp(rxId, payload) }.toTypedArray())
     }
 
     private fun handleAt(a: String): String? {
@@ -194,8 +201,11 @@ class DemoTransport(
             a == "I" -> reply("ELM327 v1.5")
             a == "@1" -> reply("OBDII to RS232 Interpreter")
             a == "RV" -> reply("12.4V")
-            a == "DP" -> reply(when (protocol) { "6" -> "ISO 15765-4 (CAN 11/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
-            a == "DPN" -> reply(when (protocol) { "6" -> "6"; "3" -> "3"; else -> "A0" })
+            a == "DP" -> reply((if (auto) "AUTO, " else "") + when (protocol) { "6" -> "ISO 15765-4 (CAN 11/500)"; "7" -> "ISO 15765-4 (CAN 29/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
+            a == "DPN" -> reply(when (protocol) { "0" -> "A0"; else -> (if (auto) "A" else "") + protocol })
+            a.startsWith("CP") && a.length == 4 -> { priority = a.substring(2); ok() }
+            a.startsWith("SH") && a.length == 8 -> { txHeader = priority + a.substring(2); ok() }
+            a.startsWith("CRA") && a.length == 11 -> { filter = a.substring(3); ok() }
             a == "E0" -> { echo = false; ok() }
             a == "E1" -> { echo = true; ok() }
             a == "L0" -> { linefeeds = false; ok() }
@@ -206,7 +216,7 @@ class DemoTransport(
             a == "H1" -> { headers = true; ok() }
             a == "CAF0" -> { caf = false; ok() }
             a == "CAF1" -> { caf = true; ok() }
-            a.startsWith("SP") && a.length == 3 -> { protocol = a.substring(2); searched = false; ok() }
+            a.startsWith("SP") && a.length == 3 -> { protocol = a.substring(2); searched = false; auto = false; ok() }
             a.startsWith("AT") && a.length == 3 -> { adaptive = a[2].digitToIntOrNull() ?: 1; ok() }
             a.startsWith("ST") && a.length == 4 && a.substring(2).all { it in "0123456789ABCDEF" } -> { st = a.substring(2).toInt(16); ok() }
             a.startsWith("SH") && a.length == 5 -> { txHeader = a.substring(2); ok() }
@@ -220,20 +230,57 @@ class DemoTransport(
 
     private fun defaults() {
         echo = true; linefeeds = false; spaces = true; headers = false; caf = true
-        protocol = "0"; searched = false; txHeader = "7DF"; filter = null; st = 0x32; adaptive = 1
+        protocol = "0"; searched = false; txHeader = "7DF"; filter = null; st = 0x32; adaptive = 1; priority = "18"; auto = false
     }
 
     // ------------------------------------------------------------------ simulated ECUs
 
-    private fun ecuReply(req: List<Int>): Pair<String, List<Int>>? {
-        val resp = "%03X".format(txHeader.toInt(16) + 8)
-        return when (txHeader) {
-            "7D1" -> resp to absReply(req)
-            "7DF", "7E0" -> engineReply(req)?.let { "7E8" to it }
-            "7D2" -> resp to kwpModule(req, "95910-2M100") // airbag (demo)
-            "7C6" -> resp to udsModule(req, "94011-2M000") // cluster (demo), UDS only
-            else -> null // nothing at this address
+    /** One simulated ECU: where it listens, where it answers, whether it is an OBD-II ECU, and its replies. */
+    private class Ecu(val req: String, val resp: String, val obd: Boolean, val reply: (List<Int>) -> List<Int>?)
+
+    private val ecus: List<Ecu> by lazy {
+        when (car) {
+            DemoCar.GENESIS -> listOf(
+                Ecu("7E0", "7E8", true) { engineReply(it) },
+                Ecu("7D1", "7D9", false) { absReply(it) },
+                Ecu("7D2", "7DA", false) { kwpModule(it, "95910-2M100") }, // airbag
+                Ecu("7C6", "7CE", false) { udsModule(it, "94011-2M000") }, // cluster, UDS only
+            )
+            // VW-style 11-bit car: a separate transmission ECU, modules answering on request + 0x6A.
+            DemoCar.VW_11BIT -> listOf(
+                Ecu("7E0", "7E8", true) { engineReply(it) },
+                Ecu("7E1", "7E9", true) { tcmReply(it) },
+                Ecu("713", "77D", false) { udsModule(it, "5Q0907379", name = "ABS", dtcs = listOf(0x50, 0x12, 0x00, 0x2F)) },
+                Ecu("710", "77A", false) { udsModule(it, "5Q0907530", name = "Gateway") },
+            )
+            // Honda-style 29-bit car: everything on 18DAxxF1 / 18DAF1xx.
+            DemoCar.HONDA_29BIT -> listOf(
+                Ecu("18DA10F1", "18DAF110", true) { engineReply(it) },
+                Ecu("18DA18F1", "18DAF118", true) { tcmReply(it) },
+                Ecu("18DA28F1", "18DAF128", false) { udsModule(it, "57111-TA0-A01", name = "VSA", dtcs = listOf(0x48, 0x01, 0x00, 0x08)) },
+                Ecu("18DA53F1", "18DAF153", false) { udsModule(it, "77960-TA0-A11", name = "SRS") },
+            )
         }
+    }
+
+    /** Replies to the current request header: every OBD-II ECU for the functional ID, else the one addressed. */
+    private fun ecuReplies(req: List<Int>): List<Pair<String, List<Int>>> {
+        val functional = txHeader == "7DF" || txHeader == "18DB33F1"
+        val is29 = protocol == "7"
+        return ecus.filter { e -> (e.req.length == 8) == is29 }
+            .filter { e -> if (functional) e.obd else e.req == txHeader }
+            .mapNotNull { e -> e.reply(req)?.let { e.resp to it } }
+    }
+
+    /** A separate transmission ECU: supports PID 00 only, one stored code (P0715). */
+    private fun tcmReply(req: List<Int>): List<Int>? = when {
+        req == listOf(0x01, 0x00) -> listOf(0x41, 0x00, 0x80, 0x00, 0x00, 0x00)
+        req == listOf(0x03) -> listOf(0x43, 0x01, 0x07, 0x15)
+        req == listOf(0x07) -> listOf(0x47, 0x00)
+        req == listOf(0x0A) -> listOf(0x4A, 0x00)
+        req == listOf(0x04) -> listOf(0x44)
+        req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
+        else -> null // silent for everything else, like a real TCM on a functional request
     }
 
     private fun ascii(s: String) = s.map { it.code }
@@ -248,10 +295,11 @@ class DemoTransport(
     }
 
     /** A UDS-only module with no codes stored. */
-    private fun udsModule(req: List<Int>, part: String): List<Int> = when {
+    private fun udsModule(req: List<Int>, part: String, name: String? = null, dtcs: List<Int> = emptyList()): List<Int> = when {
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
         req == listOf(0x22, 0xF1, 0x87) -> listOf(0x62, 0xF1, 0x87) + ascii(part)
-        req == listOf(0x19, 0x02, 0xFF) -> listOf(0x59, 0x02, 0xFF)
+        name != null && req == listOf(0x22, 0xF1, 0x97) -> listOf(0x62, 0xF1, 0x97) + ascii(name)
+        req == listOf(0x19, 0x02, 0xFF) -> listOf(0x59, 0x02, 0xFF) + dtcs
         req == listOf(0x14, 0xFF, 0xFF, 0xFF) -> listOf(0x54)
         else -> listOf(0x7F, req[0], 0x11)
     }
@@ -276,7 +324,7 @@ class DemoTransport(
     }
 
     private fun engineReply(req: List<Int>): List<Int>? {
-        val vin = "KMHHT6KD4EU115970"
+        val vin = car.vin
         return when {
             req.size == 2 && req[0] == 0x01 -> pid(req[1])?.let { listOf(0x41, req[1]) + it }
             // Several PIDs in one request: the reply lists each PID followed by its data.
@@ -439,6 +487,9 @@ class DemoTransport(
     private fun formatIsoTp(rxId: String, payload: List<Int>): List<String> {
         fun hex(bs: List<Int>) = bs.joinToString(if (spaces) " " else "") { "%02X".format(it) }
         val sp = if (spaces) " " else ""
+        // A real ELM327 prints 29-bit IDs as four bytes: "18 DA F1 10".
+        @Suppress("NAME_SHADOWING")
+        val rxId = if (rxId.length == 8 && spaces) rxId.chunked(2).joinToString(" ") else rxId
         if (payload.size <= 7) {
             val frame = listOf(payload.size) + payload
             return listOf(if (headers) rxId + sp + hex(frame) else hex(if (caf) payload else frame))
@@ -672,4 +723,11 @@ object DemoDrive {
         val fault = t in 100.0..100.2
         return Point(kmh, turn, 0.999, stall, fault)
     }
+}
+
+/** Simulated cars for the demo adapter. */
+enum class DemoCar(val label: String, val protocol: String, val vin: String) {
+    GENESIS("Genesis Coupe", "6", "KMHHT6KD4EU115970"),
+    VW_11BIT("VW-style, 11-bit", "6", "WVWZZZAUZHW000001"),
+    HONDA_29BIT("Honda-style, 29-bit", "7", "SHHFK7H50KU000001"),
 }

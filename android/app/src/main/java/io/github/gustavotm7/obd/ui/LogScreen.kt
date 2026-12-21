@@ -99,7 +99,7 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
         if (older.isNotEmpty()) {
             item {
                 SectionCard {
-                    Label("Earlier sessions")
+                    Label("Earlier sessions and captures")
                     older.forEachIndexed { i, f ->
                         if (i > 0) HorizontalDivider(color = Palette.line)
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -107,8 +107,11 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                             Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
                             Row {
                                 TextButton(onClick = { onView(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("View") }
-                                TextButton(onClick = { vm.analyseFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Analyse") }
-                                TextButton(onClick = { vm.replayFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replay") }
+                                // Triggered captures are value tables, not session logs: nothing to analyse or replay.
+                                if (!f.name.startsWith("CAPTURE_")) {
+                                    TextButton(onClick = { vm.analyseFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Analyse") }
+                                    TextButton(onClick = { vm.replayFile(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replay") }
+                                }
                                 TextButton(onClick = { share(context, f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") }
                             }
                         }

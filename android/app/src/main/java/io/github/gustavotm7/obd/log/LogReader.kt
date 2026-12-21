@@ -89,4 +89,16 @@ object LogReader {
         out += sb.toString()
         return out
     }
+
+    /** Shortens gaps over 2 s (between joined recordings) to 2 s, so a replay does not sit idle. */
+    fun compressGaps(f: List<RecordedFrame>): List<RecordedFrame> {
+        var shift = 0L
+        return f.mapIndexed { i, x ->
+            if (i > 0) {
+                val gap = x.tMs - f[i - 1].tMs
+                if (gap > 2000) shift += gap - 2000
+            }
+            RecordedFrame(x.tMs - shift, x.data, x.raw)
+        }
+    }
 }

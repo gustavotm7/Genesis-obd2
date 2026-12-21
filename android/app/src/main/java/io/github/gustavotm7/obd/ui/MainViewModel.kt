@@ -80,8 +80,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun maybeAutoConnect() {
         if (g.autoConnectTried) return
         g.autoConnectTried = true
-        if (!autoConnect || _lastDevice.value == null) return
-        if (!io.github.gustavotm7.obd.bt.BtPermissions.granted(getApplication()) || !scanner.isEnabled) return
+        val last = _lastDevice.value
+        if (!autoConnect || last == null) return
+        if (last.kind != FoundDevice.Kind.WIFI && (!io.github.gustavotm7.obd.bt.BtPermissions.granted(getApplication()) || !scanner.isEnabled)) return
         if (session.state.value != SessionState.Disconnected) return
         connectLast()
     }
@@ -114,15 +115,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(d: FoundDevice) {
+        if (d.kind == FoundDevice.Kind.WIFI) {
+            val (host, port) = io.github.gustavotm7.obd.transport.WifiTransport.parse(d.address) ?: return
+            stopScan()
+            saveLast(LastDevice(d.address, d.name, d.kind))
+            start(io.github.gustavotm7.obd.transport.WifiTransport(getApplication(), host, port))
+            return
+        }
         val adapter = scanner.adapter ?: return
         val dev = scanner.remoteDevice(d.address) ?: return
         stopScan()
         saveLast(LastDevice(d.address, d.name, d.kind))
         val t: Transport = when (d.kind) {
             FoundDevice.Kind.BLE -> BleTransport(getApplication(), dev)
-            FoundDevice.Kind.CLASSIC -> ClassicTransport(adapter, dev)
+            else -> ClassicTransport(adapter, dev)
         }
         start(t)
+    }
+
+    /** Connects to a Wi-Fi adapter at "host:port" (default 192.168.0.10:35000). */
+    fun connectWifi(address: String): Boolean {
+        val (host, port) = io.github.gustavotm7.obd.transport.WifiTransport.parse(address) ?: return false
+        connect(FoundDevice("$host:$port", "Wi-Fi $host:$port", null, FoundDevice.Kind.WIFI))
+        return true
     }
 
     fun connectLast() {
@@ -167,16 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Gaps longer than 2 s (joined log segments) become 2 s, so a replay does not sit idle. */
-    private fun compressGaps(f: List<io.github.gustavotm7.obd.log.RecordedFrame>): List<io.github.gustavotm7.obd.log.RecordedFrame> {
-        var shift = 0L
-        return f.mapIndexed { i, x ->
-            if (i > 0) {
-                val gap = x.tMs - f[i - 1].tMs
-                if (gap > 2000) shift += gap - 2000
-            }
-            io.github.gustavotm7.obd.log.RecordedFrame(x.tMs - shift, x.data, x.raw)
-        }
-    }
+    private fun compressGaps(f: List<io.github.gustavotm7.obd.log.RecordedFrame>) = io.github.gustavotm7.obd.log.LogReader.compressGaps(f)
 
     private val _replayError = MutableStateFlow<String?>(null)
     val replayError: StateFlow<String?> = _replayError.asStateFlow()
@@ -287,6 +293,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val codes: io.github.gustavotm7.obd.obd.EngineCodes? = null,
         val readiness: io.github.gustavotm7.obd.obd.Readiness? = null,
         val freeze: io.github.gustavotm7.obd.obd.FreezeFrame? = null,
+        /** Every freeze frame the ECU keeps; usually just frame 0 (= [freeze]). */
+        val freezes: List<io.github.gustavotm7.obd.obd.FreezeFrame> = emptyList(),
         val vin: String? = null,
         val busy: String? = null,
         val message: String? = null,
@@ -296,6 +304,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val peakBoostBar: Double? = null,
         val peakCv: Double? = null,
         val minTiming: Double? = null,
+        /** Live reads per second, over the last few seconds. */
+        val hz: Double = 0.0,
     )
 
     private var lastPowerLog = 0L
@@ -331,15 +341,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun startLive(dash: Boolean = false) {
         if (liveJob?.isActive == true) return
         _live.update { it.copy(running = false) }
+        pro.disarm()
         _engine.update { it.copy(live = true, dash = dash, message = null) }
         liveJob = g.scope.launch {
+            session.holdFastLink(true)
             try {
                 val sup = g.obd.supportedPids()
                 _engine.update { it.copy(supported = sup) }
                 val list = if (dash) io.github.gustavotm7.obd.obd.Pids.DASH else io.github.gustavotm7.obd.obd.Pids.LIVE
                 val pids = list.filter { it in sup }
+                var rounds = 0
+                var t0 = System.nanoTime()
                 while (_engine.value.live) {
                     val v = g.obd.readLive(pids)
+                    rounds++
+                    val dt = (System.nanoTime() - t0) / 1e9
+                    val hz = if (dt > 0) rounds / dt else 0.0
+                    if (dt > 5) { rounds = 0; t0 = System.nanoTime() }
                     _engine.update { st ->
                         val all = st.values + v
                         val raw = all.mapValues { it.value.value }
@@ -351,6 +369,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             peakBoostBar = maxOf(st.peakBoostBar ?: -9.0, boost ?: -9.0).takeIf { it > -9 },
                             peakCv = maxOf(st.peakCv ?: 0.0, power?.cv ?: 0.0).takeIf { it > 0 },
                             minTiming = raw[0x0E]?.let { t -> minOf(st.minTiming ?: t, t) } ?: st.minTiming,
+                            hz = hz,
                         )
                     }
                     if (power()) logPower()
@@ -359,6 +378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _engine.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
             } finally {
+                session.holdFastLink(false)
                 _engine.update { it.copy(live = false) }
             }
         }
@@ -373,8 +393,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun readFreezeFrame() = engineTask("Reading freeze frame…") {
-        val f = g.obd.freezeFrame()
-        _engine.update { it.copy(freeze = f) }
+        val fs = g.obd.freezeFrames()
+        _engine.update { it.copy(freeze = fs.firstOrNull(), freezes = fs) }
     }
 
     fun readVin() = engineTask("Reading VIN…") {
@@ -429,8 +449,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** Everything that can be selected: the PIDs the app decodes, plus calculated values. */
-    val livePickable: List<Int> = io.github.gustavotm7.obd.obd.Pids.ALL.keys.sorted() +
-        listOf(io.github.gustavotm7.obd.obd.Virtual.BOOST, io.github.gustavotm7.obd.obd.Virtual.POWER)
+    val livePickable: List<Int> get() = io.github.gustavotm7.obd.obd.Pids.ALL.keys.sorted() +
+        listOf(io.github.gustavotm7.obd.obd.Virtual.BOOST, io.github.gustavotm7.obd.obd.Virtual.POWER) +
+        io.github.gustavotm7.obd.obd.CustomPids.all.map { it.id }
 
     fun setLiveSelection(ids: List<Int>) {
         g.prefs.edit().putString("live_${profile.id}", ids.joinToString(",")).apply()
@@ -450,8 +471,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun startLiveData() {
         if (livePoll?.isActive == true) return
         stopLive() // the performance gauges use the same requests
+        pro.disarm()
         _live.update { it.copy(running = true, message = null) }
         livePoll = g.scope.launch {
+            session.holdFastLink(true)
             try {
                 val sup = g.obd.supportedPids()
                 _live.update { it.copy(supported = sup) }
@@ -460,7 +483,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 while (_live.value.running) {
                     val sel = _live.value.selected
                     val pids = sel.flatMap { io.github.gustavotm7.obd.obd.Virtual.needs(it) }.distinct().filter { it in sup }
-                    val read = g.obd.readLive(pids).mapValues { it.value.value }
+                    val customs = sel.mapNotNull { io.github.gustavotm7.obd.obd.CustomPids.byId(it) }
+                    val read = g.obd.readLive(pids).mapValues { it.value.value } + g.obd.readCustom(customs)
                     val now = System.nanoTime() / 1_000_000
                     val values = HashMap(read)
                     val map = read[0x0B]; val baro = read[0x33]
@@ -485,6 +509,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _live.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
             } finally {
+                session.holdFastLink(false)
                 _live.update { it.copy(running = false) }
             }
         }
@@ -697,8 +722,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val c = g.obd.codes()
             val r = g.obd.readiness()
             val vin = _engine.value.vin ?: g.obd.vin()
-            val ff = if (c.stored.isNotEmpty() || c.pending.isNotEmpty()) g.obd.freezeFrame() else null
-            _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ff) }
+            val ffs = if (c.stored.isNotEmpty() || c.pending.isNotEmpty()) g.obd.freezeFrames() else emptyList()
+            _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ffs.firstOrNull(), freezes = ffs) }
         }
     }
 
@@ -910,6 +935,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         g.prefs.edit().putString("last_addr", d.address).putString("last_name", d.name)
             .putString("last_kind", d.kind.name).apply()
         _lastDevice.value = d
+    }
+
+    /** Link speed test, monitor tests, custom PIDs, triggered capture, online VIN lookup. */
+    val pro = ProControllers(g, stopOtherPolling = { stopLive(); stopLiveData() }, liveSelection = { _live.value.selected })
+
+    /** Adapter associated through the system picker (Android companion device), if any. */
+    private val _companion = MutableStateFlow(io.github.gustavotm7.obd.bt.CompanionPairing.associated(app).firstOrNull())
+    val companion: StateFlow<String?> = _companion.asStateFlow()
+
+    private val _connectInRange = MutableStateFlow(g.prefs.getBoolean("connect_in_range", true))
+    val connectInRange: StateFlow<Boolean> = _connectInRange.asStateFlow()
+    fun setConnectInRange(on: Boolean) {
+        g.prefs.edit().putBoolean("connect_in_range", on).apply()
+        _connectInRange.value = on
+    }
+
+    /** The system picker returned an adapter: remember it, watch for it, connect. */
+    fun pairedWithSystem(address: String, name: String) {
+        _companion.value = address
+        val watching = io.github.gustavotm7.obd.bt.CompanionPairing.observe(getApplication(), address)
+        logger.log(Source.SYS, name = "companion_paired", rawHex = address, value = if (watching) "presence observed" else "no presence events")
+        connect(FoundDevice(address, name, null, FoundDevice.Kind.BLE))
     }
 
     // Declared last: it uses state defined above.

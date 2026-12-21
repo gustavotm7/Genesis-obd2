@@ -62,6 +62,9 @@ class DemoTransport(
     private var searched = false
     private var txHeader = "7DF"
     private var filter: String? = null
+    /** ATST in 4 ms steps, and adaptive timing (ATAT0/1/2): together they set the end-of-reply wait. */
+    private var st = 0x32
+    private var adaptive = 1
 
     private val input = StringBuilder()
     private var lastLine = ""
@@ -139,14 +142,23 @@ class DemoTransport(
     }
 
     private fun respondLater(cmd: String) {
+        // An OBD request ending in one extra hex digit carries the expected-response count: the
+        // adapter returns as soon as that many replies are in. Without it, it waits out its
+        // timeout in case another ECU answers, which is what makes plain requests slower.
+        val obd = !cmd.startsWith("AT")
+        val digit = obd && cmd.length >= 3 && cmd.length % 2 == 1 && cmd.all { it in "0123456789ABCDEF" }
+        val wait = if (obd && !digit) endWaitMs() else 0L
         scope.launch {
-            delay(responseDelayMs)
+            delay(responseDelayMs + wait)
             synchronized(lock) {
-                val reply = handle(cmd) ?: return@synchronized
+                val reply = handle(if (digit) cmd.dropLast(1) else cmd) ?: return@synchronized
                 emit(reply)
             }
         }
     }
+
+    /** How long the simulated adapter listens for more replies after the last one. */
+    private fun endWaitMs(): Long = if (adaptive == 0) st * 4L else minOf(st * 4L, 45L)
 
     /** Returns the full output including the prompt, or null if the adapter stays silent. */
     private fun handle(cmd: String): String? {
@@ -163,6 +175,7 @@ class DemoTransport(
             // K-line (ISO 9141-2): one PID per request, no headers/PCI, codes 3 per line.
             val r = when {
                 bytes.size == 2 && bytes[0] == 0x01 -> pid(bytes[1])?.let { listOf(0x41, bytes[1]) + it }
+                bytes.size == 3 && bytes[0] == 0x05 -> mode05(bytes[1], bytes[2])
                 bytes == listOf(0x03) -> listOf(0x43, 0, 0, 0, 0, 0, 0)
                 bytes == listOf(0x04) -> listOf(0x44)
                 else -> null
@@ -194,8 +207,8 @@ class DemoTransport(
             a == "CAF0" -> { caf = false; ok() }
             a == "CAF1" -> { caf = true; ok() }
             a.startsWith("SP") && a.length == 3 -> { protocol = a.substring(2); searched = false; ok() }
-            a.startsWith("AT") && a.length == 3 -> ok()
-            a.startsWith("ST") -> ok()
+            a.startsWith("AT") && a.length == 3 -> { adaptive = a[2].digitToIntOrNull() ?: 1; ok() }
+            a.startsWith("ST") && a.length == 4 && a.substring(2).all { it in "0123456789ABCDEF" } -> { st = a.substring(2).toInt(16); ok() }
             a.startsWith("SH") && a.length == 5 -> { txHeader = a.substring(2); ok() }
             a.startsWith("CRA") && a.length == 6 -> { filter = a.substring(3); ok() }
             a == "CRA" -> reply("?")
@@ -207,7 +220,7 @@ class DemoTransport(
 
     private fun defaults() {
         echo = true; linefeeds = false; spaces = true; headers = false; caf = true
-        protocol = "0"; searched = false; txHeader = "7DF"; filter = null
+        protocol = "0"; searched = false; txHeader = "7DF"; filter = null; st = 0x32; adaptive = 1
     }
 
     // ------------------------------------------------------------------ simulated ECUs
@@ -269,8 +282,10 @@ class DemoTransport(
             // Several PIDs in one request: the reply lists each PID followed by its data.
             req.size in 3..7 && req[0] == 0x01 -> req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it } ?: emptyList() }
                 .takeIf { it.isNotEmpty() }?.let { listOf(0x41) + it }
-            // Mode 06: misfire counters for 4 cylinders (A2–A5); cylinder 1 misfires while P0301 is stored.
-            req == listOf(0x06, 0xA0) -> listOf(0x46, 0xA0, 0x7C, 0x00, 0x00, 0x00) // A2–A6 supported
+            // Mode 06: supported-monitor bitmaps, then results per monitor.
+            req.size == 2 && req[0] == 0x06 && req[1] % 0x20 == 0 -> listOf(0x46, req[1]) + bitmap(MODE06_MIDS, req[1])
+            req.size == 2 && req[0] == 0x06 && req[1] in MODE06_RESULTS -> listOf(0x46) + mode06(req[1])
+            // Misfire counters for 4 cylinders (A2–A5); cylinder 1 misfires while P0301 is stored.
             req.size == 2 && req[0] == 0x06 && req[1] in 0xA2..0xA5 -> {
                 val cyl = req[1] - 0xA1
                 val cur = if (cyl == 1 && misfireCyl1) 45 else if (cyl == 3 && faults) 1 else 0
@@ -283,10 +298,16 @@ class DemoTransport(
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
             req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); clearedKm = 0; listOf(0x44) }
             // Freeze frame: stored by the first stored code, values as at idle.
+            req.size == 3 && req[0] == 0x02 && req[2] != 0 -> null // only frame 0 is kept
             req.size == 3 && req[0] == 0x02 && req[1] == 0x02 ->
                 listOf(0x42, 0x02, req[2]) + (engineStored.firstOrNull()?.let { listOf(it shr 8, it and 0xFF) } ?: listOf(0, 0))
             req.size == 3 && req[0] == 0x02 && engineStored.isNotEmpty() -> pid(req[1])?.let { listOf(0x42, req[1], req[2]) + it }
             req == listOf(0x09, 0x02) -> listOf(0x49, 0x02, 0x01) + vin.map { it.code }
+            req == listOf(0x09, 0x00) -> listOf(0x49, 0x00) + bitmap(setOf(0x02, 0x04, 0x06, 0x08, 0x0A), 0)
+            req == listOf(0x09, 0x04) -> listOf(0x49, 0x04, 0x01) + padAscii("2C0SG14HD1", 16)
+            req == listOf(0x09, 0x06) -> listOf(0x49, 0x06, 0x01, 0x5E, 0x1A, 0x22, 0xC7)
+            req == listOf(0x09, 0x0A) -> listOf(0x49, 0x0A, 0x01) + padAscii("ECM\u0000-EngineControl", 20)
+            req == listOf(0x09, 0x08) -> listOf(0x49, 0x08, 0x14) + iupr().flatMap { listOf(it shr 8, it and 0xFF) }
             req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
             req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("39110-2C000")
             req == listOf(0x1A, 0x90) -> listOf(0x5A, 0x90) + vin.map { it.code }
@@ -294,6 +315,60 @@ class DemoTransport(
             req.size >= 2 && (req[0] == 0x1A || req[0] == 0x22) -> listOf(0x7F, req[0], 0x31)
             else -> null
         }
+    }
+
+    private fun padAscii(t: String, n: Int) = t.map { it.code }.take(n) + List(maxOf(0, n - t.length)) { 0 }
+
+    /** A supported-ID bitmap for IDs base+1 … base+0x20, with the next-base bit if more follow. */
+    private fun bitmap(ids: Set<Int>, base: Int): List<Int> {
+        val b = IntArray(4)
+        for (id in ids) {
+            val o = id - base
+            if (o in 1..32) b[(o - 1) / 8] = b[(o - 1) / 8] or (0x80 shr ((o - 1) % 8))
+        }
+        if (ids.any { it > base + 0x20 }) b[3] = b[3] or 0x01
+        return b.toList()
+    }
+
+    /** One 9-byte Mode 06 record. */
+    private fun rec(mid: Int, tid: Int, uas: Int, v: Int, lo: Int, hi: Int) =
+        listOf(mid, tid, uas, v shr 8, v and 0xFF, lo shr 8, lo and 0xFF, hi shr 8, hi and 0xFF)
+
+    /**
+     * Monitor results. On the faulted car the catalyst sits just inside its limit and the
+     * downstream O2 heater fails.
+     */
+    private fun mode06(mid: Int): List<Int> = when (mid) {
+        0x01 -> rec(0x01, 0x05, 0x10, 85, 0, 400) + rec(0x01, 0x81, 0x0B, 700, 400, 900)
+        0x02 -> rec(0x02, 0x07, 0x0B, 100, 0, 500) + rec(0x02, 0x82, 0x0B, 640, 550, 1100)
+        0x21 -> rec(0x21, 0x80, 0x06, if (faults) 0x0B00 else 0x0500, 0, 0x0C00)
+        0x3B -> rec(0x3B, 0x80, 0xFE, 0xFFC0, 0xFE00, 0x0000)
+        0x3D -> rec(0x3D, 0x81, 0x01, 1, 1, 1)
+        0x41 -> rec(0x41, 0x81, 0x14, 5, 2, 12)
+        0x42 -> rec(0x42, 0x81, 0x14, if (faults) 40 else 6, 2, 12)
+        else -> emptyList()
+    }
+
+    /** Mode 05 (K-line O2 sensor tests): TID 01–0A for sensors 1 and 2. */
+    private fun mode05(tid: Int, sensor: Int): List<Int>? {
+        if (sensor !in 1..2) return null
+        return when (tid) {
+            0x00 -> listOf(0x45, 0x00, sensor, 0xFF, 0xC0, 0x00, 0x00)
+            0x01 -> listOf(0x45, tid, sensor, 0x5A) // 0.45 V threshold, no limits
+            0x02 -> listOf(0x45, tid, sensor, 0x5A)
+            0x05 -> listOf(0x45, tid, sensor, 0x19, 0x00, 0x4B) // 0.10 s, limit 0.30 s
+            0x06 -> listOf(0x45, tid, sensor, 0x16, 0x00, 0x4B)
+            0x07 -> listOf(0x45, tid, sensor, 0x14, 0x00, 0x28) // 0.10 V, max 0.20
+            0x08 -> listOf(0x45, tid, sensor, 0xAA, 0x8C, 0xFF) // 0.85 V, min 0.70
+            else -> null
+        }
+    }
+
+    /** In-use performance counters (09 08): recently cleared on the faulted car. */
+    private fun iupr(): List<Int> = if (faults) {
+        listOf(6, 11, 1, 6, 0, 0, 2, 6, 0, 0, 1, 6, 0, 0, 0, 5, 1, 6, 0, 0)
+    } else {
+        listOf(1240, 2950, 310, 1240, 0, 0, 402, 1240, 0, 0, 288, 1240, 0, 0, 150, 1180, 395, 1240, 0, 0)
     }
 
     /**
@@ -330,6 +405,7 @@ class DemoTransport(
 
     private fun pid(p: Int): List<Int>? = (if (scripted) scriptedPid(p) else null) ?: when (p) {
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
+        0x13 -> listOf(0x03)                 // O2 sensors present: B1S1, B1S2
         // MIL and code count from the stored codes; evap monitor not complete.
         0x01 -> listOf((if (engineStored.isNotEmpty()) 0x80 else 0x00) or engineStored.size, 0x07, 0x65, 0x04)
         0x20 -> listOf(0x90, 0x01, 0xA0, 0x11) // 21, 24 · 30 · 31, 33 · 3C, 40
@@ -552,6 +628,10 @@ class DemoTransport(
     }
 
     companion object {
+        /** Monitors with Mode 06 results on the demo car. */
+        val MODE06_RESULTS = setOf(0x01, 0x02, 0x21, 0x3B, 0x3D, 0x41, 0x42)
+        val MODE06_MIDS = MODE06_RESULTS + (0xA2..0xA6)
+
         val BUS_IDS = listOf(
             "153", "18F", "1F1", "220", "260", "2A0", "2B0", "2C0",
             "316", "329", "350", "382", "430", "4B1", "4F0", "545",

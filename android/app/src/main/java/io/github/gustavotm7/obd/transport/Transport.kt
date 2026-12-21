@@ -31,4 +31,10 @@ interface Transport {
     suspend fun write(bytes: ByteArray)
 
     suspend fun close()
+
+    /**
+     * Asks for a faster, lower-latency link while data streams (BLE: connection priority high),
+     * and back to the balanced, power-saving setting when [on] is false. Optional.
+     */
+    fun setHighThroughput(on: Boolean) {}
 }

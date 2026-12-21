@@ -88,6 +88,42 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Faster link, monitor tests, custom PIDs, triggered capture, Wi-Fi
+
+- **Bug fix, live data speed:** every read used to re-send the whole adapter init (ATD and six more
+  commands) because the service took its own commands for someone else's. Now the init only runs
+  after something else has used the adapter. This alone should multiply the live-data rate.
+- **Expected-response digit:** with one ECU answering, requests end in the number of replies to
+  expect (`010C0D 1`), so the adapter returns without waiting out its timeout. It is first checked
+  against a plain request (counting messages, then frames) and switches itself off if replies go
+  missing. **Tools → Link speed** runs a speed test (plain, digit, shorter ATST timeouts) and keeps
+  the fastest setting that never lost a value, per vehicle. The BLE link asks for high priority
+  while live data, the dashboard, the wheel monitor or a capture runs. The dashboard shows updates/s.
+- **Tools → Monitor tests:** every Mode 06 result with the ECU's own limits, PASS/FAIL and how close
+  each is to its limit (catalyst, O2 sensors and heaters, EVAP, EGR, misfire); Mode 05 O2 tests on
+  K-line cars; Mode 09 calibration ID, CVN (tuned-software check), ECU name and in-use monitor
+  counts. The **pre-purchase check** now adds failing and near-limit tests, a reset of the monitor
+  counters that does not match the code-clear distance, and the calibration ID.
+- **All freeze frames:** frames 1, 2 … are read where the ECU keeps them, not only frame 0.
+- **Tools → Custom PIDs:** read-only requests (services 01, 21, 22, 1A) to any module header, with
+  a formula over the reply bytes (`(A*256+B)/4`, `signed(A)`, `{A:3}` …). Requests that write are
+  refused by the command guard. Import Torque-style CSV lists. Custom PIDs appear in Live data and
+  in captures.
+- **Tools → Triggered capture:** pick a value, above/below a threshold, seconds before and after.
+  It polls your Live data selection and saves `CAPTURE_<vehicle>_<time>.csv` around each event, then
+  re-arms. Captures show in Logs and can be shared.
+- **Online VIN decode and recalls** (Overview → Vehicle): an explicit button that sends the VIN to
+  NHTSA (vPIC decode, then recalls by make/model/year), after a confirmation. The only feature that
+  uses the Internet.
+- **Wi-Fi adapters** (Connect → Wi-Fi adapter, default 192.168.0.10:35000): the socket is opened on
+  the Wi-Fi network even though it has no Internet. **STN chips** (OBDLink) are detected and shown.
+- **System pairing** (Connect → System pairing): pick the adapter in Android's companion-device
+  dialog (no location permission). On Android 12+ the app is told when it comes in range and
+  connects by itself (can be switched off).
+- **Tests:** the recorded highway drive now also runs end to end through the demo adapter, session
+  and live wheel monitor (3 RL onsets at about 103/119/104 km/h); every tool screen is opened in the
+  real app on a 320 dp phone with Robolectric.
+
 ### OBD Bench: new name, icon, VIN copy
 
 - The app is now **OBD Bench** (was Genesis OBD). The package id is unchanged, so the new build

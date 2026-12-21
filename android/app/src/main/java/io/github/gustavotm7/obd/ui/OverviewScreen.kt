@@ -128,6 +128,7 @@ fun OverviewScreen(
                     copy = p,
                 )
             }
+            (engine.vin ?: plate)?.let { v -> VinLookup(vm, v) }
             info?.let {
                 KV("Protocol", "${it.protocol} (${it.protocolNumber})")
                 KV("Adapter", it.version)
@@ -150,5 +151,70 @@ fun OverviewScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/**
+ * "Look up online": decodes the VIN and lists recalls through NHTSA. Asks first, because it is
+ * the only thing in the app that sends data to the Internet.
+ */
+@androidx.compose.runtime.Composable
+private fun VinLookup(vm: MainViewModel, vin: String) {
+    val st by vm.pro.vinLookup.collectAsStateWithLifecycle()
+    var confirm by remember { mutableStateOf(false) }
+    var show by remember { mutableStateOf(false) }
+    TextButton(onClick = { if (st.vin == vin && (st.decoded != null || st.busy)) show = true else confirm = true }, modifier = Modifier.heightIn(min = 44.dp)) {
+        Text(if (st.vin == vin && st.decoded != null) "Online decode and recalls" else "Look up online (NHTSA)")
+    }
+    if (confirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = Palette.card,
+            title = { Text("Send the VIN to NHTSA?") },
+            text = {
+                Text(
+                    "This sends $vin to the US NHTSA's public services (vpic.nhtsa.dot.gov, then make, model and year to " +
+                        "api.nhtsa.gov) to decode it and list safety recalls. Nothing else leaves the phone. Needs Internet; " +
+                        "recall data covers US-market vehicles.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirm = false; show = true; vm.pro.lookupVin(vin) }) { Text("Send") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
+    }
+    if (show) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { show = false },
+            containerColor = Palette.card,
+            title = { Text(vin, style = Mono) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (st.busy) Text("Looking up…", color = Palette.muted)
+                    st.error?.let { Text(it, color = Palette.bad) }
+                    st.decoded?.let { d ->
+                        d.error?.let { Text("NHTSA: $it", color = Palette.warn, style = MaterialTheme.typography.bodySmall) }
+                        d.fields.forEach { (k, v) -> KV(k, v, mono = false) }
+                    }
+                    st.recalls?.let { rs ->
+                        Spacer(Modifier.height(6.dp))
+                        SectionTitle(if (rs.isEmpty()) "No recalls listed" else "${rs.size} recall(s)")
+                        rs.forEach { r ->
+                            Text("${r.campaign} · ${r.component}", color = Palette.warn, style = MaterialTheme.typography.labelLarge)
+                            Text(r.summary, style = MaterialTheme.typography.bodySmall)
+                            if (r.remedy.isNotEmpty()) Text("Remedy: ${r.remedy}", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        if (rs.isNotEmpty()) {
+                            Text(
+                                "Recalls are listed by make, model and year: check with a dealer whether this VIN still needs one.",
+                                style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+                            )
+                        }
+                    }
+                    st.recallNote?.let { Text(it, color = Palette.muted, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { show = false }) { Text("Close") } },
+        )
     }
 }

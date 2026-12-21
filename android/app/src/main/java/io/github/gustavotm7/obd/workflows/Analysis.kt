@@ -185,6 +185,8 @@ data class PrePurchaseData(
     val minutesSinceClear: Int?,
     val distanceWithMilKm: Int?,
     val batteryV: Double?,
+    /** Mode 06 / 09 results, if read: failing monitor tests, ignition count, calibration. */
+    val monitors: io.github.gustavotm7.obd.obd.MonitorTests.Report? = null,
 )
 
 object PrePurchaseAnalysis {
@@ -231,6 +233,31 @@ object PrePurchaseAnalysis {
         }
         d.distanceWithMilKm?.takeIf { it > 0 }?.let { out += Finding(Severity.WARN, "Driven $it km with the check-engine light on") }
         d.batteryV?.let { if (it < 12.2) out += Finding(Severity.WARN, "Battery ${f2(it)} V with the engine off") }
+        d.monitors?.let { m ->
+            m.failed.forEach { t ->
+                out += Finding(Severity.BAD, "Monitor test failing: ${t.midName}", "${t.tidName}: ${t.fmt(t.value)} ${t.unit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}".replace("  ", " "))
+            }
+            m.close.forEach { t ->
+                out += Finding(Severity.WARN, "Close to its limit: ${t.midName}", "${t.tidName}: ${t.fmt(t.value)} ${t.unit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}. May set a code soon.".replace("  ", " "))
+            }
+            m.iupr?.let { iu ->
+                // The counters only reset with an ECU reset/reflash or a battery disconnect (and on some cars a code clear).
+                if (iu.ignitions < 50 && (d.distanceSinceClearKm ?: Int.MAX_VALUE) > 1000) {
+                    out += Finding(
+                        Severity.WARN, "Monitor counters reset recently (${iu.ignitions} ignitions)",
+                        "Yet codes were cleared ${d.distanceSinceClearKm} km ago: an ECU reset, reflash or battery work. Ask why.",
+                    )
+                } else if (iu.ignitions < 50) {
+                    out += Finding(Severity.INFO, "Monitor counters: ${iu.ignitions} ignitions", "Consistent with the recent code clear.")
+                }
+            }
+            if (m.calIds.isNotEmpty()) {
+                out += Finding(
+                    Severity.INFO, "ECU calibration ${m.calIds.joinToString()}" + (m.cvns.firstOrNull()?.let { " · CVN $it" } ?: ""),
+                    "Compare with another car of the same model: a different CVN for the same calibration means modified software.",
+                )
+            }
+        }
         return out.sorted()
     }
 }

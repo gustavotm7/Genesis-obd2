@@ -239,6 +239,14 @@ class BleTransport(
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
+    override fun setHighThroughput(on: Boolean) {
+        val g = gatt ?: return
+        val priority = if (on) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        // Asynchronous; the phone may grant a different interval. Not every stack accepts it.
+        runCatching { g.requestConnectionPriority(priority) }
+    }
+
     override suspend fun close() {
         val g = gatt
         if (g != null) {

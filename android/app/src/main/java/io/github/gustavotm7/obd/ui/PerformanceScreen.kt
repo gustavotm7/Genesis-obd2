@@ -62,6 +62,9 @@ fun PerformanceScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
             BigButton("Start dashboard", { vm.startLive(dash = true) })
         }
         e.message?.let { Text(it, color = Palette.warn) }
+        if (e.live && e.hz > 0) {
+            Text("%.1f updates/s".format(Locale.US, e.hz), style = MaterialTheme.typography.labelMedium, color = Palette.muted)
+        }
         val map = v[0x0B]?.value
         val baro = v[0x33]?.value
         val boost = if (map != null && baro != null) (map - baro) / 100 else null

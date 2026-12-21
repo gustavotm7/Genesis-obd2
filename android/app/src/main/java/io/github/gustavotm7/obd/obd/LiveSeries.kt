@@ -8,19 +8,19 @@ object Virtual {
     fun name(id: Int) = when (id) {
         BOOST -> "Boost (MAP − baro)"
         POWER -> "Power ≈ (from air flow)"
-        else -> Pids.ALL[id]?.name ?: "PID %02X".format(id)
+        else -> Pids.ALL[id]?.name ?: CustomPids.byId(id)?.name ?: "PID %02X".format(id)
     }
 
     fun short(id: Int) = when (id) {
         BOOST -> "BOOST"
         POWER -> "POWER ≈"
-        else -> Pids.ALL[id]?.short ?: "%02X".format(id)
+        else -> Pids.ALL[id]?.short ?: CustomPids.byId(id)?.short ?: "%02X".format(id)
     }
 
     fun unit(id: Int) = when (id) {
         BOOST -> "bar"
         POWER -> "CV"
-        else -> Pids.ALL[id]?.unit ?: ""
+        else -> Pids.ALL[id]?.unit ?: CustomPids.byId(id)?.unit ?: ""
     }
 
     /** The PIDs a virtual value needs. */

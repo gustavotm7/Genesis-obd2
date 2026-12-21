@@ -145,9 +145,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         connect(FoundDevice(l.address, l.name, null, l.kind))
     }
 
-    fun connectDemo() {
+    fun connectDemo(car: io.github.gustavotm7.obd.transport.DemoCar = io.github.gustavotm7.obd.transport.DemoCar.GENESIS) {
         stopScan()
-        start(DemoTransport(scripted = true, faults = true))
+        start(DemoTransport(scripted = true, faults = true, car = car))
     }
 
     /** Connects to the demo adapter replaying a recorded log picked by the user. */
@@ -264,6 +264,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * new vehicle means a new session: the choice is saved and the app restarts.
      */
     @android.annotation.SuppressLint("ApplySharedPref") // commit: the process exits right after
+    /** "ISO 15765-4 CAN (11-bit, 500 kbps)" once "any car" has found the protocol. */
+    fun detectedProtocol(): String? = g.obd.protocolNumber?.let { io.github.gustavotm7.obd.obd.ObdService.PROTOCOLS[it] }
+
     fun selectVehicle(id: String, restart: () -> Unit) {
         if (id == profile.id) return
         logger.log(Source.SYS, name = "vehicle_change", rawHex = "${profile.id} -> $id")
@@ -306,6 +309,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val minTiming: Double? = null,
         /** Live reads per second, over the last few seconds. */
         val hz: Double = 0.0,
+        /** OBD standard, fuel type, odometer (where the car reports them). */
+        val info: io.github.gustavotm7.obd.obd.VehicleInfo? = null,
     )
 
     private var lastPowerLog = 0L
@@ -686,6 +691,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val confirmClear: io.github.gustavotm7.obd.diag.ModuleInfo? = null,
         val confirmClearAll: Boolean = false,
         val lastScanMs: Long? = null,
+        /** Progress of a running scan (null when idle). */
+        val progress: io.github.gustavotm7.obd.diag.ScanProgress? = null,
+        val summary: io.github.gustavotm7.obd.diag.ScanSummary? = null,
+        /** Modules saved for this car (by VIN), with the user's choice of which to read. */
+        val car: io.github.gustavotm7.obd.diag.ModuleStore.Car? = null,
+        val vin: String? = null,
     )
 
     private val _scan = MutableStateFlow(ScanState())
@@ -705,16 +716,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Probes every likely diagnostic address, then reads identification and codes. Read-only. */
-    fun scanModules() = scanTask("Scanning…") {
-        val broadcast = _explorer.value.seen.map { it.id }.toSet() + profile.busIds
-        val found = g.modules.scan(broadcastIds = broadcast) { done, total, n ->
-            _scan.update { it.copy(busy = "Scanning address $done of $total · $n module(s) found") }
+    private var scanJob: Job? = null
+
+    /**
+     * Reads the car's modules: the saved list for this VIN if there is one (fast), else a quick
+     * scan of the maker's ranges. [full] probes every address and saves what it finds. Runs in
+     * the background; modules appear as they are read, and [stopModuleScan] ends it.
+     */
+    fun scanModules(full: Boolean = false, include29: Boolean? = null) {
+        if (_scan.value.busy != null) return
+        _scan.update { it.copy(busy = if (full) "Finding every module…" else "Scanning…", message = null, progress = null) }
+        scanJob = g.scope.launch {
+            val found = mutableListOf<io.github.gustavotm7.obd.diag.ModuleInfo>()
+            try {
+                val broadcast = _explorer.value.seen.map { it.id }.toSet() + profile.busIds
+                g.modules.scan(
+                    broadcastIds = broadcast, full = full, include29 = include29,
+                    onProgress = { p -> _scan.update { it.copy(busy = p.text(), progress = p) } },
+                    onModule = { m -> found += m; _scan.update { it.copy(modules = found.toList(), scanned = true) } },
+                )
+                _scan.update { it.copy(modules = found.toList(), scanned = true, lastScanMs = System.currentTimeMillis(), busy = "Reading engine (OBD-II)…", progress = null) }
+                // The engine's OBD codes, readiness, freeze frame and VIN belong in the same picture.
+                readEngineSummary()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _scan.update { it.copy(modules = found.toList(), message = "Scan stopped · ${found.size} module(s) read") }
+            } catch (e: Exception) {
+                _scan.update { it.copy(message = e.message ?: e.javaClass.simpleName) }
+            } finally {
+                val vin = g.modules.lastSummary?.vin ?: _engine.value.vin
+                _scan.update { it.copy(busy = null, progress = null, summary = g.modules.lastSummary, vin = vin, car = g.moduleStore.load(vin)) }
+            }
         }
-        _scan.update { it.copy(modules = found, scanned = true, lastScanMs = System.currentTimeMillis()) }
-        // The engine's OBD codes, readiness, freeze frame and VIN belong in the same picture.
-        _scan.update { it.copy(busy = "Reading engine (OBD-II)…") }
-        readEngineSummary()
+    }
+
+    fun stopModuleScan() { scanJob?.cancel() }
+
+    /** Include or leave out a module in routine scans of this car. */
+    fun setModuleSelected(a: io.github.gustavotm7.obd.diag.Address, selected: Boolean) {
+        val car = g.moduleStore.setSelected(_scan.value.vin, a, selected)
+        _scan.update { it.copy(car = car) }
+    }
+
+    /** Forgets this car's saved module list; the next scan starts from scratch. */
+    fun forgetModules() {
+        g.moduleStore.forget(_scan.value.vin)
+        _scan.update { it.copy(car = null) }
     }
 
     private suspend fun readEngineSummary() {
@@ -723,7 +769,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = g.obd.readiness()
             val vin = _engine.value.vin ?: g.obd.vin()
             val ffs = if (c.stored.isNotEmpty() || c.pending.isNotEmpty()) g.obd.freezeFrames() else emptyList()
-            _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ffs.firstOrNull(), freezes = ffs) }
+            val info = runCatching { g.obd.vehicleInfo() }.getOrNull()
+            _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ffs.firstOrNull(), freezes = ffs, info = info) }
         }
     }
 
@@ -737,7 +784,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scanTask("Clearing all codes…") {
             val notes = mutableListOf<String>()
             val e = _engine.value.codes
-            if (e != null && (e.stored + e.pending).isNotEmpty()) {
+            if (e != null && e.all.isNotEmpty()) {
                 if (!g.obd.clearCodes()) notes += "engine: not confirmed"
             }
             val updated = _scan.value.modules.map { m ->

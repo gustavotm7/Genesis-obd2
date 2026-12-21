@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.ui
 
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +42,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -129,12 +133,28 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
         is SessionState.Ready -> Palette.ok to listOf(state.info.voltage, state.info.transport.substringBefore(" (")).filter { it.isNotBlank() }.joinToString(" · ")
         is SessionState.Failed -> Palette.bad to "Not connected"
     }
+    val scan by vm.scan.collectAsStateWithLifecycle()
+    val engine by vm.engine.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().background(Palette.bg).statusBarsPadding()) {
     Row(
-        Modifier.fillMaxWidth().background(Palette.bg).statusBarsPadding().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // App mark and name: small and always in the same place, so they cost no screen height.
+        AppMark(Modifier.size(26.dp))
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(vm.profile.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "OBD BENCH", style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+                letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+            val title = if (vm.profile.generic) {
+                engine.vin?.let { io.github.gustavotm7.obd.vin.Makes.brand(it) }?.takeIf { it != io.github.gustavotm7.obd.vin.Brand.OTHER }?.label
+                    ?: "Any OBD-II car"
+            } else {
+                vm.profile.displayName
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         Row(
@@ -150,5 +170,31 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
             Spacer(Modifier.width(8.dp))
             Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp))
         }
+    }
+    // A running module scan shows on every tab as a hairline, so it is never forgotten.
+    val p = scan.progress
+    if (scan.busy != null) {
+        if (p != null && p.total > 0) {
+            androidx.compose.material3.LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
+        } else {
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
+        }
+    } else {
+        Spacer(Modifier.height(2.dp))
+    }
+    }
+}
+
+/** The launcher icon, cropped to its visible part, for the top bar. */
+@Composable
+fun AppMark(modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(7.dp))) {
+        val crop = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(io.github.gustavotm7.obd.R.drawable.ic_launcher_background), null, crop,
+        )
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(io.github.gustavotm7.obd.R.drawable.ic_launcher_foreground), null, crop,
+        )
     }
 }

@@ -44,7 +44,7 @@ fun OverviewScreen(
     val connected = info != null
 
     val moduleCodes = scan.modules.sumOf { it.codes?.codes?.size ?: 0 }
-    val engineCodes = engine.codes?.let { it.stored.size + it.pending.size + it.permanent.size } ?: 0
+    val engineCodes = engine.codes?.all?.size ?: 0
     val systemsWithCodes = scan.modules.count { (it.codes?.codes?.size ?: 0) > 0 } + if (engineCodes > 0) 1 else 0
     val readiness = engine.readiness
 
@@ -128,9 +128,18 @@ fun OverviewScreen(
                     copy = p,
                 )
             }
+            engine.vin?.let { v ->
+                io.github.gustavotm7.obd.vin.Makes.brand(v).takeIf { it != io.github.gustavotm7.obd.vin.Brand.OTHER }?.let { KV("Make", it.label, mono = false) }
+            }
+            engine.info?.let { i ->
+                i.odometerKm?.let { KV("Odometer", "%,.0f km (ECU)".format(Locale.US, it)) }
+                i.obdStandard?.let { KV("OBD standard", it, mono = false) }
+                i.fuelType?.let { KV("Fuel", it, mono = false) }
+            }
+            ProfileHint(vm, engine.vin)
             (engine.vin ?: plate)?.let { v -> VinLookup(vm, v) }
             info?.let {
-                KV("Protocol", "${it.protocol} (${it.protocolNumber})")
+                KV("Protocol", vm.detectedProtocol() ?: "${it.protocol} (${it.protocolNumber})")
                 KV("Adapter", it.version)
                 KV("Link", it.transport)
             }
@@ -216,5 +225,34 @@ private fun VinLookup(vm: MainViewModel, vin: String) {
             },
             confirmButton = { TextButton(onClick = { show = false }) { Text("Close") } },
         )
+    }
+}
+
+/**
+ * Suggests the car's own profile when "any car" is connected to a car the app knows (wheel
+ * monitor, ABS address), and warns when a car-specific profile is used on a different car.
+ */
+@androidx.compose.runtime.Composable
+private fun ProfileHint(vm: MainViewModel, vin: String?) {
+    vin ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val match = io.github.gustavotm7.obd.vehicles.Vehicles.forVin(vin)
+    val restart = {
+        val i = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        context.startActivity(i)
+        Runtime.getRuntime().exit(0)
+    }
+    when {
+        vm.profile.generic && match != null -> {
+            Text("This is a ${match.displayName}: its profile adds the car's own tools.", color = Palette.accent, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { vm.selectVehicle(match.id, restart) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Use the ${match.displayName} profile") }
+        }
+        !vm.profile.generic && vm.profile.vinPrefixes.isNotEmpty() && match?.id != vm.profile.id -> {
+            Text("The VIN does not match ${vm.profile.displayName}.", color = Palette.warn, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { vm.selectVehicle(io.github.gustavotm7.obd.vehicles.Vehicles.AnyCar.id, restart) }, modifier = Modifier.heightIn(min = 44.dp)) {
+                Text("Switch to Any OBD-II car")
+            }
+        }
     }
 }

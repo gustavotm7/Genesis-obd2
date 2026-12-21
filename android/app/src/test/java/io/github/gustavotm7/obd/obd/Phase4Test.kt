@@ -44,9 +44,9 @@ class Phase4Test {
     }
 
     @Test fun profiles() {
-        assertEquals(Vehicles.GenesisBK2, Vehicles.byId(null))
+        assertEquals(Vehicles.AnyCar, Vehicles.byId(null))
         assertEquals(Vehicles.S2000, Vehicles.byId("S2000"))
-        assertEquals(4, Vehicles.all.map { it.id }.toSet().size)
+        assertEquals(5, Vehicles.all.map { it.id }.toSet().size)
         assertTrue(Vehicles.all.all { it.id.all(Char::isLetterOrDigit) }) // used in the CSV name
     }
 

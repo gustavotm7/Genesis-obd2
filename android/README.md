@@ -1,3 +1,5 @@
+<img src="../docs/logo.png" width="72" alt="OBD Bench logo">
+
 # OBD Bench — Android app
 
 Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
@@ -87,6 +89,37 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### Any OBD-II car, full module scan, compact branding
+
+- **Any OBD-II car** is now the default profile for new installs (existing Genesis installs keep the
+  Genesis profile). It finds the protocol on connect (CAN 11/29-bit, K-line, J1850), then keeps it.
+  - Codes are read from **every OBD-II ECU** that answers, not only the engine: the transmission
+    (7E9) and others show as their own systems, and the clear (mode 04) covers them all.
+  - 29-bit CAN cars work (headers like `18 DA F1 10`).
+  - New on Overview: make (from the VIN), odometer (PID A6, newer cars), OBD standard, fuel type,
+    and the detected protocol.
+  - When the VIN matches a car with its own profile (the Genesis, the S2000) the app offers it; a
+    car-specific profile on a different car is flagged.
+- **Module scan for any car:**
+  - **Quick scan** (default): the address ranges the car's maker uses, picked from the VIN, including
+    the pairs that do not reply on request + 8 (VW group + 0x6A, GM 24x → 64x). About 10–20 s.
+  - **Find every module** (Codes → Modules on this car): listens to the bus for a few seconds so it
+    never probes an ID in use, then probes every 11-bit pair 700–7F7 (and, on request or on a 29-bit
+    car, every 29-bit 18DAxxF1 address). About a minute, once per car.
+  - **Saved per VIN:** what was found is remembered, and later scans read only the ticked modules
+    (no probing, a few seconds). Untick the ones you do not want.
+  - Runs in the background in batches of 12 addresses: the rest of the app keeps working (adapter work
+    waits its turn between batches); a hairline under the top bar shows progress on every tab; **Stop**
+    ends it and puts the adapter back to normal.
+  - Each module is identified and read in one adapter setup (was two), and named from its own
+    system name (UDS F197) where it has one. Clear refusals from security gateways are explained.
+  - K-line / J1850 cars: OBD-II codes only; their other modules use maker protocols the ELM327
+    cannot reach.
+- **Demo cars** (Connect, with "Any OBD-II car"): a VW-style 11-bit car (TCM on 7E9, modules on
+  +0x6A) and a Honda-style 29-bit car.
+- **Branding:** a small logo and "OBD BENCH" in the top bar, above the car name, in the same row as
+  the connection chip (no extra height). The logo is also in the README and on the release page.
 
 ### Faster link, monitor tests, custom PIDs, triggered capture, Wi-Fi
 

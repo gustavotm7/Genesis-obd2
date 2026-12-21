@@ -28,7 +28,7 @@ object HealthReport {
         appendLine()
 
         val withCodes = modules.filter { (it.codes?.codes?.size ?: 0) > 0 }
-        val engineCount = engineCodes?.let { it.stored.size + it.pending.size + it.permanent.size } ?: 0
+        val engineCount = engineCodes?.all?.size ?: 0
         appendLine(
             when {
                 modules.isEmpty() && engineCodes == null -> "Summary: nothing read yet"
@@ -68,6 +68,7 @@ object HealthReport {
             appendLine("- Stored: ${e.stored.joinToString { it.code }.ifEmpty { "none" }}")
             appendLine("- Pending: ${e.pending.joinToString { it.code }.ifEmpty { "none" }}")
             appendLine("- Permanent: ${e.permanent.joinToString { it.code }.ifEmpty { "none" }}")
+            e.others.forEach { o -> appendLine("- ${o.name} (${o.ecu}): ${o.all.joinToString { it.code }.ifEmpty { "none" }}") }
             readiness?.let { r ->
                 appendLine("- Check-engine light ${if (r.milOn) "ON" else "off"}; monitors not complete: ${r.incomplete.joinToString().ifEmpty { "none" }}")
             }

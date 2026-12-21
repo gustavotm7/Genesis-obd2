@@ -269,7 +269,7 @@ class PrePurchaseWorkflow(
         val expected = input.trim()
         fun busy(text: String, p: Float?) = show(StepView(2, steps, "Checking", text, progress = p))
         busy("Scanning all systems…", 0f)
-        val modules = scanner.scan(profile.busIds) { done, total, n -> busy("Scanning address $done of $total · $n module(s)", done.toFloat() / total) }
+        val modules = scanner.scan(profile.busIds, onProgress = { p -> busy(p.text(), p.fraction) })
         busy("Reading the engine…", null)
         val codes = obd.codes()
         val readiness = obd.readiness()
@@ -282,6 +282,7 @@ class PrePurchaseWorkflow(
 
         val bySystem = LinkedHashMap<String, List<String>>()
         bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
+        codes.others.forEach { o -> bySystem["${o.name} (OBD-II)"] = o.all.map { it.code } }
         modules.forEach { m -> bySystem["${m.name} (${m.req})"] = m.codes?.codes?.map { it.code } ?: emptyList() }
         return PrePurchaseAnalysis.evaluate(
             PrePurchaseData(

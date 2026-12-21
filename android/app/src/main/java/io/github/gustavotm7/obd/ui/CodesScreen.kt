@@ -63,7 +63,8 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
             c.pending.map { Row1(it, "Engine (OBD-II)", "7E0", "Pending", null) } +
             c.permanent.map { Row1(it, "Engine (OBD-II)", "7E0", "Permanent", null) }
     } ?: emptyList()
-    val total = engineRows.size + scan.modules.sumOf { it.codes?.codes?.size ?: 0 }
+    val total = engineRows.size + (engine.codes?.others?.sumOf { it.stored.size + it.pending.size + it.permanent.size } ?: 0) +
+        scan.modules.sumOf { it.codes?.codes?.size ?: 0 }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -72,7 +73,7 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
                 if (connected) {
-                    BigButton(if (scan.scanned) "Rescan" else "Scan all systems", vm::scanModules, Modifier.weight(1f), enabled = idle)
+                    BigButton(if (scan.scanned) "Rescan" else "Scan all systems", { vm.scanModules() }, Modifier.weight(1f), enabled = idle)
                     BigOutlinedButton("Clear all", vm::askClearAll, Modifier.weight(1f), enabled = idle && total > 0)
                 } else {
                     BigButton("Connect", onConnect)
@@ -82,8 +83,17 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
         scan.busy?.let { b ->
             item {
                 Column {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(b, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(top = 4.dp))
+                    val p = scan.progress
+                    if (p != null && p.total > 0) LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(b, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f).padding(top = 4.dp))
+                        if (p != null) TextButton(onClick = vm::stopModuleScan, modifier = Modifier.heightIn(min = 40.dp)) { Text("Stop", color = Palette.bad) }
+                    }
+                    if (p != null) Text(
+                        "You can keep using the app; anything that talks to the car waits its turn between batches.",
+                        style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+                    )
                 }
             }
         }
@@ -112,12 +122,23 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
             }
         }
 
+        if (connected) item { ModulesCard(vm, scan, idle) }
+
         // Engine (OBD-II)
         engine.codes?.let { c ->
             item { SystemHeader("Engine (OBD-II)", "7E0/7E8", "OBD", engineRows.size, onRead = vm::readEngineCodes, onClear = vm::askClearEngine, enabled = idle) }
             items(engineRows) { r -> CodeRow(r) { detail = r } }
             if (engineRows.isEmpty()) item { NoCodes() }
             c.notes.forEach { n -> item { Text(n, style = MaterialTheme.typography.labelSmall, color = Palette.muted) } }
+            // Other OBD-II ECUs (transmission, hybrid …): read and cleared together with the engine (mode 03/04).
+            for (o in c.others) {
+                val rows = o.stored.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Stored", null) } +
+                    o.pending.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Pending", null) } +
+                    o.permanent.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Permanent", null) }
+                item { SystemHeader("${o.name} (OBD-II)", o.ecu, "OBD", rows.size, onRead = vm::readEngineCodes, onClear = vm::askClearEngine, enabled = idle) }
+                items(rows) { r -> CodeRow(r) { detail = r } }
+                if (rows.isEmpty()) item { NoCodes() }
+            }
         }
 
         // Modules: those with codes first
@@ -259,6 +280,65 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")))
             }, Modifier.weight(1f))
             BigOutlinedButton("Close", onClose, Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * This car's modules: how they were found, which ones routine scans read (tick boxes), and the
+ * full search that finds every module once per car.
+ */
+@Composable
+private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val car = scan.car
+    val summary = scan.summary
+    SectionCard {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Modules on this car", color = Palette.ink, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        car == null && summary == null -> "Scan to find them"
+                        car == null -> "Quick scan · ${summary?.brand?.label ?: ""}".trimEnd(' ', '·')
+                        else -> "${car.modules.count { it.selected }} of ${car.modules.size} read in scans" +
+                            if (car.fullScanDone) " · full search done" else " · quick scan only"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+                )
+            }
+            Text(if (open) "Hide" else "Choose", color = Palette.accent)
+        }
+        summary?.notes?.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.warn) }
+        if (open) {
+            car?.modules?.forEach { m ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.setModuleSelected(m.address, !m.selected) }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(m.selected, { vm.setModuleSelected(m.address, it) })
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name, color = Palette.ink)
+                        Text("${m.address.req}/${m.address.resp}" + (m.protocol?.let { " · $it" } ?: ""), style = Mono.copy(fontSize = 12.sp), color = Palette.muted)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            BigOutlinedButton(
+                if (car?.fullScanDone == true) "Search again for every module" else "Find every module (about 1 min)",
+                { vm.scanModules(full = true) }, enabled = idle,
+            )
+            TextButton(onClick = { vm.scanModules(full = true, include29 = true) }, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
+                Text("Include 29-bit addresses (about 2 min)")
+            }
+            Text(
+                "The full search probes every diagnostic address once and remembers what answers, by VIN. After that, " +
+                    "scans read only the ticked modules. It only sends “tester present”, which changes nothing.",
+                style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+            )
+            if (car != null) TextButton(onClick = vm::forgetModules, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
+                Text("Forget this car's module list", color = Palette.muted)
+            }
         }
     }
 }

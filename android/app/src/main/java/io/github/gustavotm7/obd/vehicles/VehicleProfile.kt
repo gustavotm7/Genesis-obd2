@@ -27,6 +27,10 @@ data class VehicleProfile(
     val turbo: Boolean = false,
     /** Normal broadcast IDs seen on this car's bus; the module scan never sends to these. */
     val busIds: Set<String> = emptySet(),
+    /** Detects the protocol on connect and adapts (any OBD-II car) instead of assuming one. */
+    val generic: Boolean = false,
+    /** VIN prefixes of the cars this profile is for, to suggest it (or flag a mismatch). */
+    val vinPrefixes: List<String> = emptyList(),
 )
 
 /**
@@ -48,6 +52,7 @@ object Vehicles {
     /** 2014 Hyundai Genesis Coupe 2.0T (BK2): ISO 15765-4 CAN, 11-bit, 500 kbps. */
     val GenesisBK2 = VehicleProfile(
         id = "GenesisBK2",
+        vinPrefixes = listOf("KMHHT", "KMHHU"),
         displayName = "2014 Genesis Coupe 2.0T (BK2)",
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP6", "ATAT1"),
         absRequestId = "7D1",
@@ -72,6 +77,7 @@ object Vehicles {
     /** 2000 Honda S2000 (AP1): OBD-II over K-line, ISO 9141-2. Engine data only. */
     val S2000 = VehicleProfile(
         id = "S2000",
+        vinPrefixes = listOf("JHMAP1"),
         displayName = "2000 Honda S2000 (AP1)",
         // K-line: headers off (they would be 3-byte K-line headers plus a checksum).
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP3", "ATAT1"),
@@ -106,8 +112,27 @@ object Vehicles {
             "Check 'Protocol' after connecting. Engine data only.",
     )
 
-    val default = GenesisBK2
-    val all = listOf(GenesisBK2, S2000, CivicSiFA5, E46_330i)
+    /**
+     * Any OBD-II car: the protocol is found on connect (CAN 11/29-bit, K-line, J1850), codes are
+     * read from every ECU that answers, and the module scan sweeps the whole address range.
+     */
+    val AnyCar = VehicleProfile(
+        id = "AnyCar",
+        displayName = "Any OBD-II car (auto-detect)",
+        initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP0", "ATAT1"),
+        can = true,
+        generic = true,
+        notes = "Protocol detected on connect. Engine and transmission OBD-II codes, readiness, freeze frames and " +
+            "VIN on every OBD-II car (US 1996+, EU 2001+ petrol / 2004+ diesel). Other modules on CAN cars through " +
+            "the module scan.",
+    )
+
+    val default = AnyCar
+    val all = listOf(AnyCar, GenesisBK2, S2000, CivicSiFA5, E46_330i)
+
+    /** The specific profile whose VIN prefix matches, if any. */
+    fun forVin(vin: String?): VehicleProfile? =
+        vin?.let { v -> all.firstOrNull { p -> p.vinPrefixes.any { v.uppercase().startsWith(it) } } }
 
     fun byId(id: String?): VehicleProfile = all.firstOrNull { it.id == id } ?: default
 }

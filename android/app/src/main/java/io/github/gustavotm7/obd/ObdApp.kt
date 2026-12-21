@@ -20,7 +20,10 @@ class AppGraph(context: Context) {
     val prefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
 
     /** Chosen on the Connect tab; changing it starts a new session (and session CSV). */
-    val profile = Vehicles.byId(prefs.getString("vehicle", null))
+    val profile = Vehicles.byId(
+        // Installs from before "Any car" existed were set up for the Genesis: keep them on it.
+        prefs.getString("vehicle", null) ?: if (prefs.contains("last_addr")) Vehicles.GenesisBK2.id else null,
+    )
     val logDir = File(context.filesDir, "logs")
 
     /** The session CSV is created here, at app start, and used for the whole session. */
@@ -47,7 +50,19 @@ class AppGraph(context: Context) {
         saveTuning = { prefs.edit().putString("tuning_${profile.id}", it.encode()).apply() },
     )
     val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
-    val modules = io.github.gustavotm7.obd.diag.ModuleScanner(session, logger, profile)
+    /** Modules found per car (by VIN) and which ones to read in routine scans. */
+    val moduleStore = io.github.gustavotm7.obd.diag.ModuleStore(
+        get = { prefs.getString(it, null) },
+        put = { k, v -> prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.apply() },
+    )
+    val modules = io.github.gustavotm7.obd.diag.ModuleScanner(
+        session, logger, profile,
+        restore = { obd.restoreCommands() },
+        bus = { obd.isCan to obd.is29 },
+        protocol = { obd.protocolNumber ?: profile.initCommands.firstOrNull { it.startsWith("ATSP") }?.removePrefix("ATSP") },
+        vinSource = { obd.cachedVin() },
+        store = moduleStore,
+    )
 
     /** Signals mapped with the CAN explorer, saved per vehicle profile. */
     var mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping>

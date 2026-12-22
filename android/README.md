@@ -90,6 +90,30 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Pre-purchase report
+
+- **Odometer step:** the pre-purchase check asks for the dash reading (km) and compares it with what
+  the car itself reports:
+  - the engine ECU's odometer (PID A6, cars from about 2019): a gap of more than 1 % or 50 km fails;
+  - distance since the last code clear, and distance driven with the check-engine light on: more km
+    than the dash shows is impossible, so the odometer was wound back or replaced;
+  - engine starts counted against the distance (under 2 km per start over 1 000 starts is flagged,
+    with the caveat that short trips do this too).
+  Snapshot odometers inside module fault records are maker-specific, so they are not decoded.
+- **One PDF report** (pre-purchase results → **PDF report**; Codes → **PDF**): A4, logo header,
+  verdict with FAIL / CHECK / OK pills, vehicle (VINs from every module, odometers, OBD standard,
+  battery, adapter), every code per system with its description, readiness, self-tests and ECU
+  software (calibration ID, CVN), and recalls when the NHTSA lookup was done. A plain-text version
+  is kept for messaging apps.
+- **Codes in plain English:**
+  - Failure types of module codes in words (e.g. B1601-13 · circuit open), for the common SAE
+    J2012 types; others stay as hex.
+  - **Import code descriptions (CSV)** on the Codes screen, per make: one `code,description` per
+    line, e.g. from a service manual, so brand codes (P1xxx, B1xxx, C1xxx, U1xxx) get names.
+- Fix: Mode 06 counters at 0 (misfires, limits 0–255) are no longer "close to a limit", and misfire
+  monitors for cylinders the engine does not have are left out.
+- The repository is now `gustavotm7/obd-bench`; docs and README links updated.
+
 ### Any OBD-II car, full module scan, compact branding
 
 - **Any OBD-II car** is now the default profile for new installs (existing Genesis installs keep the

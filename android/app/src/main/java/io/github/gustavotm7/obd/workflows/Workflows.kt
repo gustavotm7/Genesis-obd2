@@ -32,6 +32,8 @@ data class StepView(
     val inputValue: String = "",
     /** Offer the camera VIN scanner for the text field. */
     val scanVin: Boolean = false,
+    /** Number keyboard for the text field. */
+    val numeric: Boolean = false,
 )
 
 data class WorkflowState(
@@ -258,16 +260,35 @@ class PrePurchaseWorkflow(
     private val obd: ObdService,
     private val scanner: ModuleScanner,
     private val profile: VehicleProfile,
-) : Workflow("Pre-purchase check", 2) {
+) : Workflow("Pre-purchase check", 3) {
+    /** Everything read, for the PDF report; set when the check finishes. */
+    @Volatile var data: PrePurchaseData? = null
+        private set
+    @Volatile var modulesRead: List<io.github.gustavotm7.obd.diag.ModuleInfo> = emptyList()
+        private set
+    @Volatile var engineCodes: io.github.gustavotm7.obd.obd.EngineCodes? = null
+        private set
+    @Volatile var readinessRead: io.github.gustavotm7.obd.obd.Readiness? = null
+        private set
+
     override suspend fun run(): List<Finding> {
         prompt(
             StepView(
                 1, steps, "Vehicle", "Ignition on, engine off. Optionally type the VIN from the windshield or door pillar to check it against the ECU.",
-                primary = "Start check", inputHint = "VIN on the car (optional)", scanVin = true,
+                primary = "Next", inputHint = "VIN on the car (optional)", scanVin = true,
             ),
         )
         val expected = input.trim()
-        fun busy(text: String, p: Float?) = show(StepView(2, steps, "Checking", text, progress = p))
+        input = ""
+        prompt(
+            StepView(
+                2, steps, "Odometer", "Type the odometer reading from the dash, in km (optional). It is compared with what the car's " +
+                    "modules report, to catch a wound-back odometer.",
+                primary = "Start check", inputHint = "Dash odometer (km)", numeric = true,
+            ),
+        )
+        val dashKm = input.filter { it.isDigit() }.toIntOrNull()
+        fun busy(text: String, p: Float?) = show(StepView(3, steps, "Checking", text, progress = p))
         busy("Scanning all systems…", 0f)
         val modules = scanner.scan(profile.busIds, onProgress = { p -> busy(p.text(), p.fraction) })
         busy("Reading the engine…", null)
@@ -277,6 +298,7 @@ class PrePurchaseWorkflow(
         val sup = obd.supportedPids()
         val pids = obd.readLive(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E).filter { it in sup }).mapValues { it.value.value.toInt() }
         val volts = obd.voltage()
+        val info = runCatching { obd.vehicleInfo() }.getOrNull()
         busy("Reading monitor tests…", null)
         val monitors = runCatching { obd.monitorReport() }.getOrNull()
 
@@ -298,7 +320,15 @@ class PrePurchaseWorkflow(
                 distanceWithMilKm = pids[0x21],
                 batteryV = volts,
                 monitors = monitors,
-            ),
+                dashKm = dashKm,
+                ecuOdometerKm = info?.odometerKm,
+                info = info,
+            ).also { d ->
+                data = d
+                modulesRead = modules
+                engineCodes = codes
+                readinessRead = readiness
+            },
         )
     }
 }

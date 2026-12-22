@@ -187,9 +187,67 @@ data class PrePurchaseData(
     val batteryV: Double?,
     /** Mode 06 / 09 results, if read: failing monitor tests, ignition count, calibration. */
     val monitors: io.github.gustavotm7.obd.obd.MonitorTests.Report? = null,
+    /** Odometer typed in from the dash, km. */
+    val dashKm: Int? = null,
+    /** Odometer reported by the engine ECU (PID A6, cars from about 2019), km. */
+    val ecuOdometerKm: Double? = null,
+    val info: io.github.gustavotm7.obd.obd.VehicleInfo? = null,
 )
 
 object PrePurchaseAnalysis {
+    /**
+     * Odometer checks that hold on any car: the dash against the engine ECU's own odometer, and
+     * distances the ECU counted that cannot fit in the dash reading. Distances since a code clear
+     * stop counting at 65 535 km, so only lower values are used.
+     */
+    fun odometerFindings(d: PrePurchaseData): List<Finding> {
+        val out = mutableListOf<Finding>()
+        val dash = d.dashKm
+        val ecu = d.ecuOdometerKm
+        if (dash != null && ecu != null) {
+            val diff = Math.abs(dash - ecu)
+            out += if (diff > maxOf(50.0, ecu * 0.01)) {
+                Finding(
+                    Severity.BAD, "Odometer mismatch: dash $dash km, engine ECU ${ecu.toLong()} km",
+                    "A difference of ${diff.toLong()} km. The dash (or the cluster) may have been changed or wound back; ask for records.",
+                )
+            } else {
+                Finding(Severity.OK, "Odometer matches the engine ECU", "Dash $dash km · ECU ${ecu.toLong()} km")
+            }
+        } else if (ecu != null) {
+            out += Finding(Severity.INFO, "Engine ECU odometer: ${ecu.toLong()} km", "Compare it with the dash reading.")
+        }
+        if (dash != null) {
+            val sinceClear = d.distanceSinceClearKm?.takeIf { it < 65535 }
+            if (sinceClear != null && sinceClear > dash + 10) {
+                out += Finding(
+                    Severity.BAD, "Impossible: $sinceClear km since codes were cleared, but $dash km on the dash",
+                    "The engine ECU counted more distance since its last code clear than the whole odometer shows: the odometer was wound back or replaced.",
+                )
+            }
+            val withMil = d.distanceWithMilKm?.takeIf { it < 65535 }
+            if (withMil != null && withMil > dash + 10) {
+                out += Finding(
+                    Severity.BAD, "Impossible: $withMil km driven with the check-engine light on, but $dash km on the dash",
+                    "The odometer was wound back or replaced.",
+                )
+            }
+            d.monitors?.iupr?.let { iu ->
+                // Normal use is several km per engine start; far fewer with many starts is unusual.
+                if (iu.ignitions >= 1000 && dash > 0 && dash.toDouble() / iu.ignitions < 2.0) {
+                    out += Finding(
+                        Severity.WARN, "${iu.ignitions} engine starts recorded for $dash km",
+                        "Under 2 km per start. Possible with very short trips, but also a sign the odometer reads low. The counter itself resets with an ECU reset.",
+                    )
+                }
+            }
+        }
+        if (dash == null && ecu == null) {
+            out += Finding(Severity.INFO, "Odometer not checked", "Type the dash reading next time. Cars before about 2019 do not report the odometer over OBD-II; check service records and the cluster.")
+        }
+        return out
+    }
+
     fun evaluate(d: PrePurchaseData): List<Finding> {
         val out = mutableListOf<Finding>()
         val exp = d.vinExpected?.uppercase()?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() }
@@ -233,6 +291,7 @@ object PrePurchaseAnalysis {
         }
         d.distanceWithMilKm?.takeIf { it > 0 }?.let { out += Finding(Severity.WARN, "Driven $it km with the check-engine light on") }
         d.batteryV?.let { if (it < 12.2) out += Finding(Severity.WARN, "Battery ${f2(it)} V with the engine off") }
+        out += odometerFindings(d)
         d.monitors?.let { m ->
             m.failed.forEach { t ->
                 out += Finding(Severity.BAD, "Monitor test failing: ${t.midName}", "${t.tidName}: ${t.fmt(t.value)} ${t.unit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}".replace("  ", " "))

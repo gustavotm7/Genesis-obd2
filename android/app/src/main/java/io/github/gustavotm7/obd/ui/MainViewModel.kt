@@ -751,6 +751,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopModuleScan() { scanJob?.cancel() }
 
+    /** The make the code list applies to: from the VIN, else the profile (the BK2 is a Hyundai). */
+    fun codeListBrand(): io.github.gustavotm7.obd.vin.Brand = io.github.gustavotm7.obd.diag.ScanPlan.brandFor(
+        io.github.gustavotm7.obd.vin.Makes.brand(_engine.value.vin), profile,
+    )
+
+    private fun useCodeListFor(vin: String?) {
+        val brand = io.github.gustavotm7.obd.diag.ScanPlan.brandFor(io.github.gustavotm7.obd.vin.Makes.brand(vin), profile)
+        io.github.gustavotm7.obd.diag.DtcDescriptions.custom = g.codeList(brand)
+    }
+
+    /** Adds a CSV code list (code, description) for the car's make; later imports add to it. */
+    fun importCodeList(text: String) {
+        val brand = codeListBrand()
+        val (read, skipped) = io.github.gustavotm7.obd.diag.DtcDescriptions.parseList(text)
+        val merged = g.codeList(brand) + read
+        g.saveCodeList(brand, merged)
+        io.github.gustavotm7.obd.diag.DtcDescriptions.custom = merged
+        _scan.update {
+            it.copy(
+                message = "${read.size} code description(s) added for ${brand.label} (${merged.size} in total)" +
+                    if (skipped > 0) ", $skipped line(s) skipped" else "",
+                // Refresh the lists so the new descriptions show.
+                modules = it.modules.toList(),
+            )
+        }
+        _engine.update { it.copy(codes = it.codes) }
+    }
+
     /** Include or leave out a module in routine scans of this car. */
     fun setModuleSelected(a: io.github.gustavotm7.obd.diag.Address, selected: Boolean) {
         val car = g.moduleStore.setSelected(_scan.value.vin, a, selected)
@@ -770,6 +798,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val vin = _engine.value.vin ?: g.obd.vin()
             val ffs = if (c.stored.isNotEmpty() || c.pending.isNotEmpty()) g.obd.freezeFrames() else emptyList()
             val info = runCatching { g.obd.vehicleInfo() }.getOrNull()
+            useCodeListFor(vin)
             _engine.update { it.copy(codes = c, readiness = r, vin = vin, freeze = ffs.firstOrNull(), freezes = ffs, info = info) }
         }
     }
@@ -822,6 +851,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    // ---------------------------------------------------------------- reports
+
+    private fun adapterText(): String? = (session.state.value as? SessionState.Ready)?.info?.let { "${it.version} · ${it.transport}" }
+
+    private fun protocolText(): String? = detectedProtocol() ?: (session.state.value as? SessionState.Ready)?.info?.protocol
+
+    private fun recallsFor(vin: String?): List<io.github.gustavotm7.obd.vin.Nhtsa.Recall>? =
+        pro.vinLookup.value.takeIf { vin != null && it.vin == vin }?.recalls
+
+    /** The report for what has been read so far (Codes screen). */
+    fun reportFromState(): io.github.gustavotm7.obd.report.ReportInput {
+        val e = _engine.value
+        return io.github.gustavotm7.obd.report.ReportInput(
+            title = "Vehicle health report",
+            createdMs = System.currentTimeMillis(),
+            profileName = profile.displayName,
+            appVersion = io.github.gustavotm7.obd.BuildConfig.VERSION_NAME,
+            vinEcu = e.vin, vinPlate = _plateVin.value, info = e.info,
+            protocol = protocolText(), adapter = adapterText(),
+            readiness = e.readiness, engine = e.codes, modules = _scan.value.modules,
+            recalls = recallsFor(e.vin),
+        )
+    }
+
+    /** The report for a finished pre-purchase check. */
+    fun reportFromPrePurchase(
+        wf: io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow,
+        findings: List<io.github.gustavotm7.obd.workflows.Finding>,
+    ): io.github.gustavotm7.obd.report.ReportInput {
+        val d = wf.data
+        return io.github.gustavotm7.obd.report.ReportInput(
+            title = "Pre-purchase inspection",
+            createdMs = System.currentTimeMillis(),
+            profileName = profile.displayName,
+            appVersion = io.github.gustavotm7.obd.BuildConfig.VERSION_NAME,
+            vinEcu = d?.vinEcu, vinPlate = d?.vinExpected?.takeIf { it.isNotBlank() } ?: _plateVin.value,
+            dashKm = d?.dashKm, info = d?.info, protocol = protocolText(), adapter = adapterText(),
+            batteryV = d?.batteryV, readiness = wf.readinessRead, distanceSinceClearKm = d?.distanceSinceClearKm,
+            engine = wf.engineCodes, modules = wf.modulesRead, monitors = d?.monitors,
+            findings = findings, recalls = recallsFor(d?.vinEcu),
+        )
+    }
+
+    /** Writes the report as a PDF in the app's cache (shared through the file provider). */
+    suspend fun writePdf(r: io.github.gustavotm7.obd.report.ReportInput): java.io.File = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(r.createdMs))
+        val name = "OBDBench_" + (r.vinEcu ?: profile.id).filter { it.isLetterOrDigit() } + "_$stamp.pdf"
+        io.github.gustavotm7.obd.report.PdfReport.write(app, r, java.io.File(java.io.File(app.cacheDir, "reports"), name))
     }
 
     fun healthReport(): String = io.github.gustavotm7.obd.diag.HealthReport.build(

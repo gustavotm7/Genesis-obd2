@@ -102,6 +102,9 @@ class ImprovementsTest {
         assertTrue(s.passed)
         assertEquals(-16.0, s.value, 1e-9)
         assertFalse(MonitorTests.Test(0x42, 0x81, 0x14, 40, 2, 12).passed)
+        // A counter at 0 with limits 0–255 is the best result, not "close to a limit".
+        assertEquals(1.0, MonitorTests.Test(0xA2, 0x0B, 0x24, 0, 0, 255).margin!!, 1e-9)
+        assertEquals(0.0, MonitorTests.Test(0xA2, 0x0B, 0x24, 255, 0, 255).margin!!, 1e-9)
     }
 
     @Test fun mode09Decoding() {

@@ -69,6 +69,14 @@ class AppGraph(context: Context) {
         get() = io.github.gustavotm7.obd.vehicles.SignalMapping.decodeAll(prefs.getString("mappings_${profile.id}", "") ?: "")
         set(v) { prefs.edit().putString("mappings_${profile.id}", io.github.gustavotm7.obd.vehicles.SignalMapping.encodeAll(v)).apply() }
 
+    /** Code descriptions the user imported, per make (e.g. "codes_HYUNDAI_KIA"). */
+    fun codeList(brand: io.github.gustavotm7.obd.vin.Brand): Map<String, String> =
+        io.github.gustavotm7.obd.diag.DtcDescriptions.parseList(prefs.getString("codes_${brand.name}", "") ?: "").first
+
+    fun saveCodeList(brand: io.github.gustavotm7.obd.vin.Brand, list: Map<String, String>) {
+        prefs.edit().putString("codes_${brand.name}", io.github.gustavotm7.obd.diag.DtcDescriptions.encodeList(list)).apply()
+    }
+
     /** User-defined PIDs, saved per vehicle profile. */
     var customPids: List<io.github.gustavotm7.obd.obd.CustomPid>
         get() = io.github.gustavotm7.obd.obd.CustomPids.all

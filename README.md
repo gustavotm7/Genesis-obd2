@@ -9,5 +9,6 @@ the Genesis Coupe.
 - **Download the latest APK:** [OBDBench-debug.apk](../../releases/download/android-debug/OBDBench-debug.apk)
   (install it over the previous version; settings are kept).
 - **App source and changelog:** [`android/`](android/README.md)
-- **Web wheel tool:** `index.html` at the root, served by GitHub Pages.
+- **Web wheel tool:** `index.html` at the root, served by GitHub Pages at
+  [gustavotm7.github.io/obd-bench](https://gustavotm7.github.io/obd-bench/).
 - **Plans and research:** [`docs/`](docs/)

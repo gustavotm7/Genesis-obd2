@@ -41,6 +41,7 @@ import io.github.gustavotm7.obd.diag.DtcDescriptions
 import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.NameSource
 import io.github.gustavotm7.obd.elm.SessionState
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,14 +111,18 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f),
                 )
                 if (scan.scanned) {
+                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    TextButton(onClick = {
+                        scope.launch { sharePdf(context, vm.writePdf(vm.reportFromState())) }
+                    }, enabled = scan.busy == null, modifier = Modifier.heightIn(min = 40.dp)) { Text("PDF") }
                     TextButton(onClick = {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_SUBJECT, "Vehicle health report")
-                            putExtra(Intent.EXTRA_TEXT, vm.healthReport())
+                            putExtra(Intent.EXTRA_TEXT, io.github.gustavotm7.obd.report.InspectionReport.text(vm.reportFromState()))
                         }
                         context.startActivity(Intent.createChooser(send, "Share report"))
-                    }, enabled = scan.busy == null, modifier = Modifier.heightIn(min = 40.dp)) { Text("Share report") }
+                    }, enabled = scan.busy == null, modifier = Modifier.heightIn(min = 40.dp)) { Text("Text") }
                 }
             }
         }
@@ -159,6 +164,7 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 rows.isEmpty() -> item { NoCodes() }
             }
         }
+        item { CodeListImport(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 
@@ -232,7 +238,8 @@ private fun CodeRow(r: Row1, onClick: () -> Unit) {
         Text(d.code, style = Mono.copy(fontSize = 17.sp), fontWeight = FontWeight.Bold, color = Palette.ink, modifier = Modifier.width(76.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                d.description ?: DtcDescriptions.structure(d.code),
+                (d.description ?: DtcDescriptions.structure(d.code)) +
+                    (DtcDescriptions.failureType(d.failureType)?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (d.description != null) Palette.ink else Palette.muted,
                 maxLines = 2,
@@ -261,7 +268,7 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
         if (d.protocol != Dtc.Protocol.OBD) {
             KV("Status", "${d.statusHex} (${d.protocol})")
             if (d.statusText.isNotEmpty()) Text(d.statusText, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-            d.failureType?.let { KV("Failure type", "%02X".format(it)) }
+            d.failureType?.let { KV("Failure type", "%02X".format(it) + (DtcDescriptions.failureType(it)?.let { t -> " · $t" } ?: "")) }
         }
         r.module?.partNumber?.let { KV("Module part", it) }
 
@@ -340,5 +347,27 @@ private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: 
                 Text("Forget this car's module list", color = Palette.muted)
             }
         }
+    }
+}
+
+/** Imports descriptions for brand-specific codes (P1xxx, B1xxx, C1xxx …) from a CSV list. */
+@Composable
+private fun CodeListImport(vm: MainViewModel) {
+    val context = LocalContext.current
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                ?.let(vm::importCodeList)
+        }
+    }
+    Column(Modifier.padding(top = 8.dp)) {
+        TextButton(onClick = { pick.launch(arrayOf("text/*", "*/*")) }, modifier = Modifier.heightIn(min = 44.dp)) {
+            Text("Import code descriptions for ${vm.codeListBrand().label} (CSV)")
+        }
+        Text(
+            "Brand codes (P1xxx, B1xxx, C1xxx, U1xxx) mean different things per maker. A list from a service manual or forum, " +
+                "one \"code,description\" per line, names them here. Failure types (the -2F part) are shown in words where common.",
+            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
+        )
     }
 }

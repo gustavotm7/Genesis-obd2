@@ -57,6 +57,32 @@ number.
 
 The first install asks you to allow installs from your browser or Files app.
 
+## Release build
+
+Besides the debug APK, CI can make a **release build**: optimised with R8 (about 3 MB instead of
+about 20 MB, faster to start) and signed with your own release key. That is the build to give to
+other people, and its bundle (`OBDBench.aab`) is what the Play Store takes.
+
+- It appears on the [android-release](../../../releases/tag/android-release) release after each
+  push to main, once the key is set up. Without the key, CI skips it and says so.
+- It **cannot be installed over the debug build** (different signing key): uninstall the debug app
+  first. Settings and logs of the debug app are not carried over.
+- **Keep the key safe.** Every future update must be signed with the same key; if it is lost, the
+  app can only be published again under a new name.
+
+**Setting up the key (once):** create a keystore, then add four repository secrets (GitHub →
+repository → Settings → Secrets and variables → Actions → New repository secret):
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE_B64` | the keystore file, base64-encoded (`base64 -w0 release.keystore`) |
+| `RELEASE_STORE_PASSWORD` | the keystore password |
+| `RELEASE_KEY_ALIAS` | the key alias (e.g. `obdbench`) |
+| `RELEASE_KEY_PASSWORD` | the key password |
+
+On a computer with Java: `keytool -genkeypair -keystore release.keystore -alias obdbench -keyalg RSA
+-keysize 4096 -validity 10000`. Store the file and the passwords in a password manager as well.
+
 ## Building locally (optional)
 
 JDK 21, Android SDK with platform 37.2, then from `android/`: `./gradlew testDebugUnitTest assembleDebug`.
@@ -89,6 +115,24 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### Release build, track mode (first steps)
+
+- **Release build:** R8 shrinks the app to about **3 MB** (the debug APK is about 20 MB). CI signs
+  it with your release key when the key is set up as repository secrets, and publishes
+  `OBDBench.apk` and the Play Store bundle `OBDBench.aab` on the `android-release` release. See
+  "Release build" above for setting up the key. Without it, the step is skipped.
+- **Tools → Track (lap timer)**, steps T0–T1 of `docs/track_day_plan.md`:
+  - **GPS logging:** every fix (position, speed, heading, accuracy, monotonic time) goes into the
+    session CSV as `GPS` rows; the screen shows the real fix rate and accuracy.
+  - **Tracks:** "Set start/finish here" and "Add sector line here" while driving across the line
+    (the line is set at right angles to the GPS heading, 30 m wide). Saved on the phone.
+  - **Lap timer:** crossings are timed where the path between two fixes meets the line, not at
+    the next fix; only crossings in the driving direction count; a lap needs the minimum lap time
+    and 200 m of driving, so car-park shuffling is ignored. Sector splits, best lap, theoretical
+    best (best sectors), spread.
+  - **Live laps** on the selected track, and **laps of any recorded log** (time a drive again
+    later, or on a track defined afterwards).
 
 ### Pre-purchase report
 

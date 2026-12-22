@@ -22,6 +22,8 @@ object Source {
     const val REPORT = "REPORT"
     const val FAULT = "FAULT" // wheel fault onsets and their 2 s snapshot
     const val DIAG = "DIAG"   // module code reads and clears
+    const val GPS = "GPS"     // a GPS fix: raw = lat;lon;bearing;accuracy;elapsed_ms, value = speed
+    const val LAP = "LAP"     // lap timer events
 }
 
 /**

@@ -101,4 +101,26 @@ object LogReader {
             RecordedFrame(x.tMs - shift, x.data, x.raw)
         }
     }
+
+    /** GPS fixes from a session CSV (rows with source GPS, name fix), in time order. */
+    fun readGps(text: String): List<io.github.gustavotm7.obd.track.Fix> {
+        val lines = text.lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return emptyList()
+        val header = splitCsv(lines.first())
+        val iSrc = header.indexOf("source"); val iName = header.indexOf("name")
+        val iRaw = header.indexOf("raw_hex"); val iVal = header.indexOf("value")
+        if (iSrc < 0 || iName < 0 || iRaw < 0) return emptyList()
+        return lines.drop(1).mapNotNull { l ->
+            val f = splitCsv(l)
+            if (f.size <= maxOf(iSrc, iName, iRaw, iVal) || f[iSrc] != "GPS" || f[iName] != "fix") return@mapNotNull null
+            val p = f[iRaw].split(";")
+            if (p.size < 5) return@mapNotNull null
+            io.github.gustavotm7.obd.track.Fix(
+                p[4].toDoubleOrNull() ?: return@mapNotNull null,
+                p[0].toDoubleOrNull() ?: return@mapNotNull null,
+                p[1].toDoubleOrNull() ?: return@mapNotNull null,
+                f.getOrNull(iVal)?.toDoubleOrNull(), p[2].toDoubleOrNull(), p[3].toDoubleOrNull(),
+            )
+        }.sortedBy { it.tMs }
+    }
 }

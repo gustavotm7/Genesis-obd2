@@ -56,6 +56,7 @@ enum class ToolId(val title: String, val subtitle: String) {
     CUSTOM_PIDS("Custom PIDs", "Enhanced PIDs with formulas, Torque CSV import"),
     CAPTURE("Triggered capture", "Save the seconds around a condition, for intermittent faults"),
     LINK("Link speed", "Response digit, timeout and BLE priority: test and tune"),
+    TRACK("Track (lap timer)", "GPS rate check, start/finish and sectors, laps live and from logs"),
 }
 
 enum class WorkflowId(val title: String, val subtitle: String) {
@@ -144,6 +145,7 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             ToolId.CUSTOM_PIDS -> CustomPidsScreen(vm)
             ToolId.CAPTURE -> CaptureScreen(vm, onConnect)
             ToolId.LINK -> LinkSpeedScreen(vm, onConnect)
+            ToolId.TRACK -> TrackScreen(vm)
         }
     }
 }

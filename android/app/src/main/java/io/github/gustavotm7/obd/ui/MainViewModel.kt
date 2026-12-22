@@ -961,6 +961,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val defaultCircumferenceM: Double get() = profile.wheels?.defaultCircumferenceM ?: 2.0
 
     override fun onCleared() {
+        track.stopGps()
         gps.stop()
         super.onCleared()
     }
@@ -1063,6 +1064,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putString("last_kind", d.kind.name).apply()
         _lastDevice.value = d
     }
+
+    /** Track mode: GPS logging, lap timer, lap analysis. */
+    val track = TrackController(g, io.github.gustavotm7.obd.gps.GpsLogger(app, g.logger))
 
     /** Link speed test, monitor tests, custom PIDs, triggered capture, online VIN lookup. */
     val pro = ProControllers(g, stopOtherPolling = { stopLive(); stopLiveData() }, liveSelection = { _live.value.selected })

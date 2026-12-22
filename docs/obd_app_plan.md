@@ -15,7 +15,7 @@ Out of scope: module programming, coding, actuator tests, and anything that writ
 
 ## 2. Repository and build workflow
 
-- **Repository:** `github.com/gustavotm7/Genesis-obd2` (public). It already hosts a working web version of the wheel tool at the repository root (`index.html`, served by GitHub Pages at `gustavotm7.github.io/Genesis-obd2/`). **Do not move or break `index.html`.** Put the Android project in an `/android` folder.
+- **Repository:** `github.com/gustavotm7/obd-bench` (public; renamed from `Genesis-obd2` on 2026-12-21, old links redirect). It already hosts a working web version of the wheel tool at the repository root (`index.html`, served by GitHub Pages at `gustavotm7.github.io/obd-bench/`). **Do not move or break `index.html`.** Put the Android project in an `/android` folder.
 - **I build from my phone, not a PC.** Add a GitHub Actions workflow (`.github/workflows/android.yml`) that, on every push to `main`, builds a **debug APK** from `/android` and uploads it as a workflow artifact. I download the APK on my phone and install it.
 - Use a fixed debug keystore committed to the repository (debug only), so each new APK installs over the previous one without uninstalling.
 - If you can't push to the repository yourself, give me the files as a zip with the exact folder layout, plus upload steps.

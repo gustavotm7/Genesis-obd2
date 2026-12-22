@@ -35,6 +35,16 @@ fun copyToClipboard(context: Context, label: String, text: String) {
     }
 }
 
+/** Opens the share sheet for a PDF the app wrote. */
+fun sharePdf(context: Context, file: java.io.File) {
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/pdf")
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .putExtra(android.content.Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(send, "Share report"))
+}
+
 /** Full-width 48 dp+ primary button. */
 @Composable
 fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color? = null) {

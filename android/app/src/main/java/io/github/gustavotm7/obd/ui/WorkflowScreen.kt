@@ -61,7 +61,13 @@ fun sevLabel(s: Severity) = when (s) {
 
 /** Runs one guided workflow: steps with live readouts, then the findings. */
 @Composable
-fun WorkflowScreen(wf: Workflow, onClose: () -> Unit, onRestart: () -> Unit) {
+fun WorkflowScreen(
+    wf: Workflow,
+    onClose: () -> Unit,
+    onRestart: () -> Unit,
+    /** Offered on the results when the workflow can make a PDF report (the pre-purchase check). */
+    onPdf: ((List<Finding>) -> Unit)? = null,
+) {
     val st by wf.state.collectAsStateWithLifecycle()
     val hostView = LocalView.current
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -89,7 +95,7 @@ fun WorkflowScreen(wf: Workflow, onClose: () -> Unit, onRestart: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     BigButton("Run again", onRestart)
                 }
-                findings != null -> Results(wf.title, findings, onClose, onRestart)
+                findings != null -> Results(wf.title, findings, onClose, onRestart, onPdf)
                 st.step != null -> Step(wf, st.step!!)
                 else -> LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -136,7 +142,8 @@ private fun Step(wf: Workflow, v: StepView) {
                     label = { Text(hint) },
                     singleLine = true,
                     textStyle = Mono,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    keyboardOptions = if (v.numeric) KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    else KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
                 )
@@ -160,7 +167,7 @@ private fun Step(wf: Workflow, v: StepView) {
 }
 
 @Composable
-private fun Results(title: String, findings: List<Finding>, onClose: () -> Unit, onRestart: () -> Unit) {
+private fun Results(title: String, findings: List<Finding>, onClose: () -> Unit, onRestart: () -> Unit, onPdf: ((List<Finding>) -> Unit)?) {
     val context = LocalContext.current
     val verdict = findings.firstOrNull()
     verdict?.let { v ->
@@ -180,8 +187,9 @@ private fun Results(title: String, findings: List<Finding>, onClose: () -> Unit,
         }
     }
     Spacer(Modifier.height(6.dp))
+    onPdf?.let { pdf -> BigButton("PDF report", { pdf(findings) }) }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigOutlinedButton("Share", {
+        BigOutlinedButton(if (onPdf != null) "Share text" else "Share", {
             val text = title + "\n" + findings.joinToString("\n") { "[${sevLabel(it.severity)}] ${it.title}" + if (it.detail.isNotEmpty()) "\n    ${it.detail}" else "" }
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"

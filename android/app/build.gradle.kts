@@ -57,6 +57,8 @@ android {
     // Screen smoke tests run on the JVM with Robolectric (no emulator).
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // A test can write its output (e.g. the PDF report) where it is easy to look at.
+        unitTests.all { t -> System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) } }
     }
 }
 

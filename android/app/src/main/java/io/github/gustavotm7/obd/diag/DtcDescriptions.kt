@@ -133,8 +133,55 @@ object DtcDescriptions {
         put("U0415", "Invalid data received from ABS control module")
     }
 
-    /** Known description, or null. Vehicle-specific descriptions ([Dtc.DESCRIPTIONS]) come first. */
-    fun describe(code: String): String? = Dtc.DESCRIPTIONS[code] ?: GENERIC[code]
+    /**
+     * Code lists the user imported for the car's make (brand codes such as P1xxx, B1xxx, C1xxx),
+     * set when the VIN is known. They come before the generic list.
+     */
+    @Volatile var custom: Map<String, String> = emptyMap()
+
+    /** Known description, or null: imported brand list, then vehicle-specific ([Dtc.DESCRIPTIONS]), then generic. */
+    fun describe(code: String): String? = custom[code] ?: Dtc.DESCRIPTIONS[code] ?: GENERIC[code]
+
+    /**
+     * Common failure types (the third byte of a UDS code, e.g. C1012-2F), as widely used from SAE
+     * J2012. The full table is in the SAE J2012 digital annex; unlisted values show as hex.
+     */
+    private val FAILURE_TYPES = mapOf(
+        0x00 to "no subtype", 0x01 to "general electrical failure", 0x02 to "general signal failure",
+        0x04 to "system internal failure", 0x11 to "circuit short to ground", 0x12 to "circuit short to battery",
+        0x13 to "circuit open", 0x14 to "circuit short to ground or open", 0x15 to "circuit short to battery or open",
+        0x16 to "circuit voltage below threshold", 0x17 to "circuit voltage above threshold",
+        0x1C to "circuit voltage out of range", 0x29 to "signal invalid", 0x2F to "signal erratic",
+        0x31 to "no signal", 0x62 to "signal compare failure", 0x64 to "signal plausibility failure",
+        0x71 to "actuator stuck", 0x87 to "missing message", 0x88 to "bus off",
+        0x92 to "performance or incorrect operation", 0x96 to "component internal failure",
+    )
+
+    fun failureType(b: Int?): String? = b?.let { FAILURE_TYPES[it] }
+
+    /**
+     * Reads a code list: one code per line, then a comma, semicolon or tab, then the text
+     * ("C1207,RL wheel speed sensor range/performance"). Quotes are allowed. Returns the codes
+     * read and the number of lines skipped.
+     */
+    fun parseList(text: String): Pair<Map<String, String>, Int> {
+        val out = LinkedHashMap<String, String>()
+        var skipped = 0
+        val code = Regex("^[PCBU][0-9A-F]{4}$")
+        for (raw in text.lines()) {
+            val line = raw.trim().removePrefix("\uFEFF")
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val sep = line.indexOfFirst { it == ',' || it == ';' || it == '\t' }
+            if (sep < 0) { skipped++; continue }
+            val c = line.substring(0, sep).trim().trim('"').uppercase()
+            val d = line.substring(sep + 1).trim().trim('"').replace("\"\"", "\"")
+            if (!code.matches(c) || d.isEmpty()) { skipped++; continue }
+            out[c] = d
+        }
+        return out to skipped
+    }
+
+    fun encodeList(m: Map<String, String>) = m.entries.joinToString("\n") { "${it.key}\t${it.value.replace("\n", " ")}" }
 
     /** What the code's letters and digits say, for codes without a description. */
     fun structure(code: String): String {

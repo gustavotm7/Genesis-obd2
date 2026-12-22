@@ -40,7 +40,14 @@ object MonitorTests {
                 val v = s(rawValue); val lo = s(rawMin); val hi = s(rawMax)
                 if (hi <= lo) return null
                 val span = (hi - lo).toDouble()
-                return minOf(v - lo, hi - v) / span
+                return when {
+                    // A lower limit of 0 on an unsigned value (counts, leak size, …) is not a limit to
+                    // worry about: 0 is the best result. Only the distance to the upper limit counts.
+                    !signed && rawMin == 0 -> (hi - v) / span
+                    // Likewise an upper limit at the top of the range means only the lower one matters.
+                    (!signed && rawMax == 0xFFFF) || (signed && rawMax == 0x7FFF) -> (v - lo) / span
+                    else -> minOf(v - lo, hi - v) / span
+                }
             }
 
         /** True when the limits are the full range, i.e. the ECU reports a value without a test. */

@@ -409,6 +409,9 @@ class ObdService(
             if (mids.isEmpty()) notes += "Mode 06: no monitors reported"
             for (mid in mids.sorted()) {
                 onProgress("Mode 06: ${MonitorTests.midName(mid)}")
+                // Misfire monitors for cylinders the engine does not have are left out.
+                val cyl = mid - 0xA1
+                if (mid in 0xA2..0xAD && profile.cylinders != null && cyl > profile.cylinders) continue
                 message(exec("06%02X".format(mid)))?.let { tests += MonitorTests.parse06(it).filter { t -> t.mid == mid } }
             }
         } else {

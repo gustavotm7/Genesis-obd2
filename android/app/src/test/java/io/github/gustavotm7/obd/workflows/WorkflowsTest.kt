@@ -93,8 +93,12 @@ class WorkflowRunTest {
     @Test fun prePurchaseOnTheDemoCar() = runBlocking {
         val (s, log) = connect()
         val wf = PrePurchaseWorkflow(ObdService(s, log, Vehicles.GenesisBK2), ModuleScanner(s, log, Vehicles.GenesisBK2), Vehicles.GenesisBK2)
-        val f = drive(wf) { wf.input = "KMHHT6KD4EU115970"; UserAction.Primary }
+        val f = drive(wf) { st -> wf.input = if (st.numeric) "30" else "KMHHT6KD4EU115970"; UserAction.Primary }
         val titles = f.map { it.title }
+        // The demo car counted 42 km since its code clear: more than the 30 km typed for the dash.
+        assertTrue(titles.toString(), titles.any { it.startsWith("Impossible: 42 km since codes were cleared") })
+        assertEquals(30, wf.data!!.dashKm)
+        assertTrue(wf.modulesRead.isNotEmpty())
         assertTrue(titles.toString(), titles.contains("Codes were cleared recently"))
         assertTrue(titles.contains("Check-engine light is on"))
         assertTrue(titles.contains("VIN matches the engine ECU"))

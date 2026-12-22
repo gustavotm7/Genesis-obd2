@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.can.DiffRank
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.vehicles.SignalMapping
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 enum class ToolId(val title: String, val subtitle: String) {
@@ -96,7 +97,14 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = wf != null) { vm.closeWorkflow() }
 
     wf?.let { (_, w) ->
-        WorkflowScreen(w, onClose = vm::closeWorkflow, onRestart = { vm.startWorkflow(wf!!.first) })
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        WorkflowScreen(
+            w, onClose = vm::closeWorkflow, onRestart = { vm.startWorkflow(wf!!.first) },
+            onPdf = (w as? io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow)?.let { pw ->
+                { findings -> scope.launch { sharePdf(context, vm.writePdf(vm.reportFromPrePurchase(pw, findings))) } }
+            },
+        )
         return
     }
     val tool = open

@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.elm
 
+import kotlinx.coroutines.launch
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.transport.DemoTransport
 import io.github.gustavotm7.obd.vehicles.Vehicles
@@ -86,5 +87,36 @@ class ElmSessionDemoTest {
         val (s, _) = newSession()
         val e = runCatching { s.command("ATI") }.exceptionOrNull()
         assertTrue(e is NotConnectedException)
+    }
+
+    /** Stop and Cancel buttons cancel the running job: the next command must still get its own reply. */
+    @Test fun cancellingMidCommandDoesNotShiftReplies() = runBlocking {
+        val log = SessionLogger(java.nio.file.Files.createTempDirectory("c").toFile(), "T")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = ElmSession(scope, log)
+        session.connect(DemoTransport(responseDelayMs = 60, startMonitoring = false), Vehicles.GenesisBK2)
+        repeat(5) {
+            val job = scope.launch { session.command("ATRV") }
+            kotlinx.coroutines.delay(20)
+            job.cancel()
+            assertEquals("ELM327 v1.5", session.command("ATI").text)
+        }
+        session.disconnect()
+    }
+
+    /** Cancel while the Bluetooth link is still being opened. */
+    @Test fun cancelWhileConnecting() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = ElmSession(scope, SessionLogger(java.nio.file.Files.createTempDirectory("c").toFile(), "T"))
+        val demo = DemoTransport(responseDelayMs = 1, startMonitoring = false)
+        val slow = object : io.github.gustavotm7.obd.transport.Transport by demo {
+            override suspend fun connect() { kotlinx.coroutines.delay(300); demo.connect() }
+        }
+        val job = scope.launch { session.connect(slow, Vehicles.GenesisBK2) }
+        kotlinx.coroutines.delay(100)
+        session.disconnect()
+        assertEquals(SessionState.Disconnected, session.state.value)
+        job.join()
+        assertEquals("the late link must not come back", SessionState.Disconnected, session.state.value)
     }
 }

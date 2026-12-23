@@ -1,7 +1,7 @@
 package io.github.gustavotm7.obd.obd
 
 import java.io.File
-import java.text.SimpleDateFormat
+import io.github.gustavotm7.obd.log.fileStamp
 import java.util.Date
 import java.util.Locale
 
@@ -73,7 +73,7 @@ class TriggeredCapture(
          */
         fun write(dir: File, vehicleId: String, cap: Capture, name: (Int) -> String, unit: (Int) -> String): File {
             dir.mkdirs()
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(cap.triggerWall))
+            val stamp = fileStamp(cap.triggerWall)
             val f = File(dir, "CAPTURE_${vehicleId.replace(Regex("[^A-Za-z0-9]"), "")}_$stamp.csv")
             val ids = cap.samples.flatMap { it.values.keys }.distinct().sortedWith(compareBy({ it != cap.channel }, { it }))
             f.bufferedWriter().use { w ->

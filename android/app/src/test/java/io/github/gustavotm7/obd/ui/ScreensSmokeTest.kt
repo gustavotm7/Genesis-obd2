@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The real app on a small phone (320 dp wide), no adapter connected: every tool opens from the
@@ -21,6 +22,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w320dp-h640dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreensSmokeTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
@@ -62,5 +64,45 @@ class ScreensSmokeTest {
         rule.onNodeWithText("Add PID").performClick()
         rule.onNodeWithText("Save").performClick()
         shows("Give it a name")
+    }
+
+    /** A stranger's first minute: start card, demo car, scan, codes, and the way to report a problem. */
+    @Test fun firstRunToCodes() {
+        shows("Start here")
+        shot("1-first-run")
+        rule.onNodeWithText("Try a demo car").performClick()
+        rule.waitUntil(60_000) { rule.onAllNodesWithText("Last scan", substring = true).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Scanning…").fetchSemanticsNodes().isEmpty() }
+        shows("Demo data: not a real car")
+        shot("2-overview")
+        rule.onNodeWithText("Codes  ›").performClick()
+        rule.waitForIdle()
+        shows("P0301")
+        shot("3-codes")
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("C1012", substring = true))
+        openTools()
+        shows("CHECK A CAR")
+        shot("4-tools")
+        rule.onNodeWithText("Logs", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        shot("5-logs")
+    }
+
+    @Test fun problemCanBeReported() {
+        rule.onNodeWithText("Connect", useUnmergedTree = true, substring = false)
+        rule.onAllNodesWithText("Connect")[0].performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction())[1].performScrollToNode(hasText("Report a problem"))
+        rule.onNodeWithText("Report a problem").performClick()
+        rule.waitForIdle()
+        shows("What did you do, and what happened?")
+    }
+
+    /** Writes a picture of the screen when the PDF_OUT folder is set, to look at the layout. */
+    private fun shot(name: String) {
+        val dir = System.getProperty("pdf.out") ?: return
+        val v = rule.activity.window.decorView
+        val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+        java.io.File(dir, "$name.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

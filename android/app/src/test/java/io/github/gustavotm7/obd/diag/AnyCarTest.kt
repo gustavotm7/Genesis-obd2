@@ -148,6 +148,18 @@ class AnyCarTest {
         r.session.disconnect()
     }
 
+    @Test fun customPidsReach29BitModules() = runBlocking {
+        val r = rig(DemoCar.HONDA_29BIT)
+        r.obd.vin()
+        fun pid(id: Int, header: String, request: String) = io.github.gustavotm7.obd.obd.CustomPid(id, "p$id", "p", "", header, request, "A")
+        val first = io.github.gustavotm7.obd.obd.CustomPid.FIRST_ID
+        val v = r.obd.readCustom(listOf(pid(first, "18DA28F1", "22F187"), pid(first + 1, "", "0105")))
+        assertEquals('5'.code.toDouble(), v[first]!!, 0.0) // the VSA part number starts with "5"
+        assertEquals(0x5A.toDouble(), v[first + 1]!!, 0.0) // and the engine still answers the default header
+        assertEquals(800.0, r.obd.readLive(listOf(0x0C))[0x0C]!!.value, 0.0)
+        r.session.disconnect()
+    }
+
     @Test fun genesisStillScansItsKnownModules() = runBlocking {
         val r = rig(DemoCar.GENESIS, Vehicles.GenesisBK2)
         val found = r.scanner.scan(broadcastIds = Vehicles.GenesisBK2.busIds)

@@ -1,0 +1,100 @@
+# MVP plan: OBD Bench in the hands of real people
+
+Written 2026-12-23, after a full review of the app. The Play Store is the reference for "good enough
+for strangers"; store paperwork is left for later.
+
+## The MVP in one sentence
+
+Plug a cheap ELM327 adapter into almost any car, and within a minute know what is wrong with it,
+with an answer you can trust and hand to someone else.
+
+**Who it is for:** people who work on their own cars or inspect cars before buying. Not beginners;
+they know what a fault code is, but they do not know this app.
+
+**The three jobs that must work every time**
+
+1. Connect and read every system the adapter can reach.
+2. Pre-purchase check, ending in a PDF.
+3. Clear codes and see whether they come back.
+
+Live data and the fault workflows support these. Everything else (track mode, CAN explorer, wheel
+monitor, custom PIDs, terminal) stays in the app but does not hold up a release.
+
+## What the review found
+
+| Finding | Why it matters | State |
+|---|---|---|
+| Systems that did not answer counted as "no codes"; unread readiness counted as "complete" | A buyer could be told a faulty car is clean | Fixed |
+| A second car could show the first car's VIN and codes | Wrong car in the report | Fixed |
+| "Not tested yet" UDS codes listed as faults; Hyundai code texts shown on other makes | False alarms, wrong descriptions | Fixed |
+| Modules that ask for more time ("response pending") counted as a refusal | Codes missed on newer cars | Fixed |
+| Stop in the middle of a command shifted every later reply by one | Wrong values under the right names | Fixed |
+| Cancel did nothing while the Bluetooth link was opening | App looks frozen | Fixed |
+| One 1100-line class ran everything; three copies of the live-data loop | Each fix risked breaking something else | Fixed: one controller per area |
+| No first-run guidance, no crash record, no way to report a problem or delete logs | Testers give up silently | Fixed |
+| Tested on one car and one adapter only | The biggest open risk | **The beta is for this** |
+
+## Release gates
+
+A build goes to testers only when all of these hold:
+
+- Unit, demo-car and screen tests pass, and lint has no errors (CI, every push).
+- The **release** build (not only the debug one) has been through the 10-minute check below on a phone.
+- No open bug where the app says something false about a car. These block a release; missing
+  features and looks do not.
+
+**10-minute check, on a real car with the release build**
+
+1. Fresh install: start card → Connect → allow Bluetooth → adapter found → connected.
+2. All systems scanned; the count of modules is plausible; the VIN is right.
+3. Ignition off, reconnect: the app says the car does not answer. Ignition on, Try again: works.
+4. Pull the adapter out during a scan: a clear message, and reconnecting works.
+5. Pre-purchase check to the end; share the PDF; open it.
+6. Live data for one minute; leave the app and come back.
+7. Connection chip → Report a problem → read the file: no full VIN, no position.
+
+## Beta in three rounds
+
+| Round | Who | Goal | Move on when |
+|---|---|---|---|
+| **A: you** | You, 2 or 3 different cars | The 10-minute check passes on each | No false statement on any car |
+| **B: people you know** | 3 to 5 people, their own adapters and cars, signed APK from GitHub | Can they do job 1 without help? | 4 of 5 connect on the first try; every problem has a report |
+| **C: store test** | 12 or more, Play closed test | Many adapters and makes | 14 days, no blocker open, at least 10 different cars scanned |
+
+Round C has a fixed rule: a personal Play account created after 13 November 2023 needs a closed test
+with **at least 12 testers opted in for 14 days in a row** before it can publish
+([Google's help page](https://support.google.com/googleplay/android-developer/answer/14151465)).
+Recruit 15 to 20, as some will drop out. Rounds A and B do not need a Play account. Play's *internal*
+test (up to 100 people, no waiting) is an alternative to sending APKs in round B
+([help page](https://support.google.com/googleplay/android-developer/answer/9845334)).
+
+**What to ask each tester**, nothing more: car (make, model, year), adapter name, did it connect on
+the first try, was anything it said wrong, one thing that annoyed you. For any problem: Connection →
+Report a problem.
+
+**What to measure** (by hand, in a table; the app sends nothing by itself): share of testers who
+connect on the first try, cars where the protocol was found, modules found per make, false statements
+(target: zero), crashes.
+
+## Not in the MVP, on purpose
+
+- Coding, actuator tests, service functions: need other hardware and carry real risk.
+- Accounts, cloud sync, analytics, ads, payments.
+- Track mode beyond what is there.
+- Brand code databases inside the app (licensing). Users can import their own list.
+
+## Next, in this order
+
+1. Whatever rounds A and B show. Real cars outrank everything below.
+2. Imperial units (mph, °F, psi) and hp, before testers in the US or UK join. The app is metric with CV now.
+3. Translations: move the texts to string resources first; Portuguese is the likely first one.
+4. Store paperwork: privacy policy, data-safety form, screenshots, foreground-service and
+   location declarations.
+
+## Decisions only the owner can make
+
+- The four release-key secrets in GitHub: without them no signed build for testers exists.
+- Who the first 3 to 5 testers are.
+- Where reports go (an e-mail address or a chat group). The app opens the share sheet and does not
+  contain an address.
+- Before the first store upload: the application ID `io.github.gustavotm7.obd` can never change after it.

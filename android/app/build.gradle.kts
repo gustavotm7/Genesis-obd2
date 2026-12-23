@@ -29,11 +29,29 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // The release key is never in the repo: CI writes it from a secret and passes the path
+        // and passwords in environment variables. Without them the release build is unsigned.
+        val releaseStore = System.getenv("RELEASE_KEYSTORE")
+        if (releaseStore != null && file(releaseStore).exists()) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
+        }
+        release {
+            // R8: removes unused code and resources, so the APK is smaller and faster to start.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -58,7 +76,11 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // A test can write its output (e.g. the PDF report) where it is easy to look at.
-        unitTests.all { t -> System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) } }
+        unitTests.all { t ->
+            // Test classes in parallel, leaving half the cores free: several tests check timing.
+            t.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+            System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) }
+        }
     }
 }
 

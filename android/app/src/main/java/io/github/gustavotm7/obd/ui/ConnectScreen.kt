@@ -1,9 +1,12 @@
 package io.github.gustavotm7.obd.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,22 +15,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,17 +45,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.bt.BtPermissions
+import io.github.gustavotm7.obd.bt.CompanionPairing
 import io.github.gustavotm7.obd.bt.FoundDevice
 import io.github.gustavotm7.obd.elm.AdapterInfo
 import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.transport.DemoCar
+import io.github.gustavotm7.obd.transport.WifiTransport
+import io.github.gustavotm7.obd.vehicles.Vehicles
 
 @Composable
 fun ConnectScreen(vm: MainViewModel, onConnected: () -> Unit = {}) {
     val state by vm.session.state.collectAsStateWithLifecycle()
     when (val s = state) {
-        is SessionState.Ready -> ConnectedView(vm, s.info, onDisconnect = vm::disconnect)
-        is SessionState.Connecting -> BusyView("Connecting to ${s.label}…", onCancel = vm::disconnect)
-        is SessionState.Initialising -> BusyView(s.step + "…", onCancel = vm::disconnect)
+        is SessionState.Ready -> ConnectedView(vm, s.info, onDisconnect = vm.connection::disconnect)
+        is SessionState.Connecting -> BusyView("Connecting to ${s.label}…", onCancel = vm.connection::disconnect)
+        is SessionState.Initialising -> BusyView(s.step + "…", onCancel = vm.connection::disconnect)
         is SessionState.Failed -> PickerView(vm, error = s.message)
         SessionState.Disconnected -> PickerView(vm, error = null)
     }
@@ -97,15 +109,8 @@ private fun ConnectedView(vm: MainViewModel, info: AdapterInfo, onDisconnect: ()
         item { BigOutlinedButton("Disconnect", onDisconnect) }
         item { WorkflowCard(vm) }
         item { VehicleCard(vm) }
+        item { HelpCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(label, Modifier.width(110.dp), color = Palette.muted)
-        Text(value.ifEmpty { "—" }, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -116,7 +121,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
     val devices by vm.scanner.devices.collectAsStateWithLifecycle()
     val scanning by vm.scanner.scanning.collectAsStateWithLifecycle()
     val scanError by vm.scanner.error.collectAsStateWithLifecycle()
-    val last by vm.lastDevice.collectAsStateWithLifecycle()
+    val last by vm.connection.last.collectAsStateWithLifecycle()
 
     // Bumped after permission or enable results so the checks below re-run.
     var recheck by remember { mutableIntStateOf(0) }
@@ -125,13 +130,13 @@ private fun PickerView(vm: MainViewModel, error: String?) {
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         recheck++
-        if (BtPermissions.granted(context) && vm.scanner.isEnabled) vm.startScan()
+        if (BtPermissions.granted(context) && vm.scanner.isEnabled) vm.connection.startScan()
     }
     val enableLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         recheck++
     }
 
-    DisposableEffect(Unit) { onDispose { vm.stopScan() } }
+    DisposableEffect(Unit) { onDispose { vm.connection.stopScan() } }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -157,6 +162,8 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                     )
                     Spacer(Modifier.height(12.dp))
                     BigButton("Allow Bluetooth", { permLauncher.launch(BtPermissions.required) })
+                    // Android stops asking after two refusals; then only the settings page helps.
+                    TextButton(onClick = { openAppSettings(context) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nothing happens? Open the app's settings") }
                 }
             }
             !enabled -> item {
@@ -171,29 +178,29 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             else -> {
                 last?.let { l ->
                     item {
-                        BigButton("Reconnect ${l.name} (${l.kind.short})", vm::connectLast)
+                        BigButton("Reconnect ${l.name} (${l.kind.short})", vm.connection::connectLast)
                     }
                 }
                 item {
                     if (scanning) {
                         Column {
-                            BigOutlinedButton("Stop scanning", vm::stopScan)
+                            BigOutlinedButton("Stop scanning", vm.connection::stopScan)
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                         }
                     } else {
-                        BigButton(if (devices.isEmpty()) "Scan for adapters" else "Scan again", vm::startScan)
+                        BigButton(if (devices.isEmpty()) "Scan for adapters" else "Scan again", vm.connection::startScan)
                     }
                 }
-                if (io.github.gustavotm7.obd.bt.CompanionPairing.available(context)) {
+                if (CompanionPairing.available(context)) {
                     item { SystemPairCard(vm) }
                 }
                 scanError?.let { e -> item { Text(e, color = Palette.bad) } }
                 if (devices.isEmpty() && !scanning) {
                     item {
                         Text(
-                            "Plug the Veepeak into the OBD port, switch the ignition on, then scan. " +
-                                "It usually shows up as VEEPEAK or OBDBLE." +
-                                if (android.os.Build.VERSION.SDK_INT < 31) " On this Android version, Location must be on for scanning." else "",
+                            "Plug the adapter into the OBD port (under the dashboard), switch the ignition on, then scan. " +
+                                "Names like OBDBLE, VEEPEAK, vLinker or OBDII are listed first." +
+                                if (Build.VERSION.SDK_INT < 31) " On this Android version, Location must be on for scanning." else "",
                             color = Palette.muted,
                         )
                     }
@@ -203,7 +210,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                         SectionCard {
                             devices.forEachIndexed { i, d ->
                                 if (i > 0) HorizontalDivider(color = Palette.line)
-                                DeviceRow(d) { vm.connect(d) }
+                                DeviceRow(d) { vm.connection.connect(d) }
                             }
                         }
                     }
@@ -212,37 +219,40 @@ private fun PickerView(vm: MainViewModel, error: String?) {
         }
         item { WifiCard(vm) }
         item {
-            val replayError by vm.replayError.collectAsStateWithLifecycle()
+            val replayError by vm.connection.replayError.collectAsStateWithLifecycle()
             val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                if (uri != null) vm.connectReplay(uri)
+                if (uri != null) vm.connection.replay(uri)
             }
             SectionCard {
                 Label("Without a car")
                 Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("Use demo adapter", { vm.connectDemo() })
+                BigOutlinedButton(if (vm.profile.generic) "Demo: Genesis Coupe" else "Demo car", { vm.connection.connectDemo() })
                 if (vm.profile.generic) {
                     Spacer(Modifier.height(8.dp))
-                    BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connectDemo(io.github.gustavotm7.obd.transport.DemoCar.VW_11BIT) })
+                    BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
                     Spacer(Modifier.height(8.dp))
-                    BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connectDemo(io.github.gustavotm7.obd.transport.DemoCar.HONDA_29BIT) })
+                    BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
                 }
+                // Recorded drives are wheel-counter logs, for cars that have those mapped.
+                if (vm.profile.wheels == null) return@SectionCard
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
                 Spacer(Modifier.height(16.dp))
                 Label("Recorded drives")
                 Spacer(Modifier.height(6.dp))
                 BigOutlinedButton("Highway: 3 RL faults (~6 min)", {
-                    vm.connectBundled("genesis_4b1_highway_faults.csv", "highway log")
+                    vm.connection.replayBundled("genesis_4b1_highway_faults.csv", "highway log")
                 })
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("City: no faults (~6 min)", {
-                    vm.connectBundled("genesis_4b1_city_clean.csv", "city log")
+                    vm.connection.replayBundled("genesis_4b1_city_clean.csv", "city log")
                 })
                 replayError?.let { Text(it, color = Palette.bad) }
             }
         }
         item { WorkflowCard(vm) }
         item { VehicleCard(vm) }
+        item { HelpCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -289,7 +299,7 @@ private fun VehicleCard(vm: MainViewModel) {
         BigOutlinedButton("Change vehicle", { picking = 1 })
     }
     if (picking == 1) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { picking = 0 },
             title = { Text("Vehicle") },
             text = {
@@ -298,16 +308,11 @@ private fun VehicleCard(vm: MainViewModel) {
                         "Changing vehicle starts a new session file named after it; the app restarts.",
                         style = MaterialTheme.typography.bodySmall, color = Palette.muted,
                     )
-                    io.github.gustavotm7.obd.vehicles.Vehicles.all.forEach { v ->
+                    Vehicles.all.forEach { v ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
                                 picking = 0
-                                vm.selectVehicle(v.id) {
-                                    val i = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                    context.startActivity(i)
-                                    Runtime.getRuntime().exit(0)
-                                }
+                                vm.selectVehicle(v.id) { restartApp(context) }
                             },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -319,18 +324,18 @@ private fun VehicleCard(vm: MainViewModel) {
                     }
                 }
             },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { picking = 0 }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { picking = 0 }) { Text("Close") } },
         )
     }
 }
 
 @Composable
 private fun WorkflowCard(vm: MainViewModel) {
-    val auto by vm.autoConnectFlow.collectAsStateWithLifecycle()
-    val scan by vm.autoScanFlow.collectAsStateWithLifecycle()
+    val auto by vm.connection.autoConnect.on.collectAsStateWithLifecycle()
+    val scan by vm.diag.autoScan.on.collectAsStateWithLifecycle()
     SectionCard {
-        SwitchRow("Reconnect to the last adapter at launch", auto) { vm.autoConnect = it }
-        SwitchRow("Scan all systems when connected", scan) { vm.autoScan = it }
+        SwitchRow("Reconnect to the last adapter at launch", auto) { vm.connection.autoConnect.set(it) }
+        SwitchRow("Scan all systems when connected", scan) { vm.diag.autoScan.set(it) }
     }
 }
 
@@ -338,17 +343,17 @@ private fun WorkflowCard(vm: MainViewModel) {
 private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        androidx.compose.material3.Switch(checked = value, onCheckedChange = onChange)
+        Switch(checked = value, onCheckedChange = onChange)
     }
 }
 
 /** Wi-Fi ELM327 adapters: join the adapter's network in Android settings, then connect here. */
 @Composable
 private fun WifiCard(vm: MainViewModel) {
-    var address by androidx.compose.runtime.saveable.rememberSaveable {
-        androidx.compose.runtime.mutableStateOf("${io.github.gustavotm7.obd.transport.WifiTransport.DEFAULT_HOST}:${io.github.gustavotm7.obd.transport.WifiTransport.DEFAULT_PORT}")
+    var address by rememberSaveable {
+        mutableStateOf("${WifiTransport.DEFAULT_HOST}:${WifiTransport.DEFAULT_PORT}")
     }
-    var bad by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var bad by rememberSaveable { mutableStateOf(false) }
     SectionCard {
         Label("Wi-Fi adapter")
         Spacer(Modifier.height(4.dp))
@@ -357,13 +362,13 @@ private fun WifiCard(vm: MainViewModel) {
             style = MaterialTheme.typography.bodySmall, color = Palette.muted,
         )
         Spacer(Modifier.height(8.dp))
-        androidx.compose.material3.OutlinedTextField(
+        OutlinedTextField(
             address, { address = it.trim(); bad = false },
             label = { Text("Address") }, singleLine = true, textStyle = Mono,
             isError = bad, modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
-        BigOutlinedButton("Connect over Wi-Fi", { bad = !vm.connectWifi(address) })
+        BigOutlinedButton("Connect over Wi-Fi", { bad = !vm.connection.connectWifi(address) })
     }
 }
 
@@ -371,12 +376,12 @@ private fun WifiCard(vm: MainViewModel) {
 @Composable
 private fun SystemPairCard(vm: MainViewModel) {
     val context = LocalContext.current
-    val paired by vm.companion.collectAsStateWithLifecycle()
-    val inRange by vm.connectInRange.collectAsStateWithLifecycle()
+    val paired by vm.connection.companion.collectAsStateWithLifecycle()
+    val inRange by vm.connection.connectInRange.on.collectAsStateWithLifecycle()
     var error by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        val r = io.github.gustavotm7.obd.bt.CompanionPairing.result(res.data)
-        if (r != null) vm.pairedWithSystem(r.first, r.second) else if (res.resultCode != android.app.Activity.RESULT_CANCELED) error = "No adapter chosen"
+        val r = CompanionPairing.result(res.data)
+        if (r != null) vm.connection.pairedWithSystem(r.first, r.second) else if (res.resultCode != Activity.RESULT_CANCELED) error = "No adapter chosen"
     }
     SectionCard {
         Label("System pairing")
@@ -388,19 +393,19 @@ private fun SystemPairCard(vm: MainViewModel) {
         Spacer(Modifier.height(8.dp))
         BigOutlinedButton(if (paired == null) "Pair with system picker" else "Pair another adapter", {
             error = null
-            io.github.gustavotm7.obd.bt.CompanionPairing.start(
+            CompanionPairing.start(
                 context,
-                onChooser = { launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) },
+                onChooser = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
                 onError = { error = it },
             )
         })
-        if (paired != null && android.os.Build.VERSION.SDK_INT >= 31) {
+        if (paired != null && Build.VERSION.SDK_INT >= 31) {
             Row(
-                Modifier.fillMaxWidth().clickable { vm.setConnectInRange(!inRange) }.heightIn(min = 48.dp),
+                Modifier.fillMaxWidth().clickable { vm.connection.connectInRange.set(!inRange) }.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Connect when it comes in range", Modifier.weight(1f), color = Palette.ink)
-                androidx.compose.material3.Switch(inRange, { vm.setConnectInRange(it) })
+                Switch(inRange, { vm.connection.connectInRange.set(it) })
             }
         }
         error?.let { Text(it, color = Palette.bad) }

@@ -6,13 +6,14 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import io.github.gustavotm7.obd.vehicles.WheelConfig
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /** One point of the 30 s chart. */
 class HistPoint(val tMs: Long, val kmh: DoubleArray)
@@ -59,7 +60,7 @@ class WheelMonitor(
 ) {
     /** False for vehicles without a wheel-counter mapping; then nothing can be started. */
     val supported = profile.wheels != null
-    private val cfg = profile.wheels ?: io.github.gustavotm7.obd.vehicles.WheelConfig("000", listOf(0, 1, 2, 3), listOf(1, 1, 1, 1), 1, 2.0)
+    private val cfg = profile.wheels ?: WheelConfig("000", listOf(0, 1, 2, 3), listOf(1, 1, 1, 1), 1, 2.0)
     private val canMonitor = CanMonitor(session, logger, monoClock)
     private val calc = PulseSpeedCalculator(cfg.pulsesPerRev.toIntArray(), circumferenceM)
 
@@ -138,8 +139,6 @@ class WheelMonitor(
         history.clear(); events.clear(); onsets.fill(0); stalls.fill(0); prompt = null
         fpsFrames = 0; fpsStart = monoClock(); fps = 0.0; lastStep = null
     }
-
-    fun buildReport(): DriveReport = report.build()
 
     private suspend fun run() {
         val start = wallClock()

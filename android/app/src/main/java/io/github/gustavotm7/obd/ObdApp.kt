@@ -4,35 +4,46 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import io.github.gustavotm7.obd.bt.BluetoothScanner
+import io.github.gustavotm7.obd.can.CanExplorer
+import io.github.gustavotm7.obd.control.AppControllers
+import io.github.gustavotm7.obd.diag.AbsDiagnostics
+import io.github.gustavotm7.obd.diag.DtcDescriptions
+import io.github.gustavotm7.obd.diag.ModuleScanner
+import io.github.gustavotm7.obd.diag.ModuleStore
+import io.github.gustavotm7.obd.diag.ScanPlan
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
+import io.github.gustavotm7.obd.obd.CustomPid
+import io.github.gustavotm7.obd.obd.CustomPids
+import io.github.gustavotm7.obd.obd.LinkTuning
+import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.support.Support
+import io.github.gustavotm7.obd.vehicles.SignalMapping
 import io.github.gustavotm7.obd.vehicles.Vehicles
+import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.wheels.WheelMonitor
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import java.io.File
 
 /** App-wide singletons. Created once per process, so the adapter link survives screen changes. */
-class AppGraph(context: Context) {
+class AppGraph(app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val prefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
+    val prefs = app.getSharedPreferences("obd", Context.MODE_PRIVATE)
 
     /** Chosen on the Connect tab; changing it starts a new session (and session CSV). */
     val profile = Vehicles.byId(
         // Installs from before "Any car" existed were set up for the Genesis: keep them on it.
         prefs.getString("vehicle", null) ?: if (prefs.contains("last_addr")) Vehicles.GenesisBK2.id else null,
     )
-    val logDir = File(context.filesDir, "logs")
+    val logDir = File(app.filesDir, "logs")
 
     /** The session CSV is created here, at app start, and used for the whole session. */
     val logger = SessionLogger(logDir, profile.id)
     val session = ElmSession(scope, logger)
-    val scanner = BluetoothScanner(context)
-
-    /** Auto-connect is tried once per process, not on every screen rotation. */
-    @Volatile var autoConnectTried = false
+    val scanner = BluetoothScanner(app)
 
     /** Tyre circumference in metres, calibrated per vehicle. */
     var circumferenceM: Double
@@ -43,19 +54,19 @@ class AppGraph(context: Context) {
         }
 
     val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
-    val abs = io.github.gustavotm7.obd.diag.AbsDiagnostics(session, logger, profile)
-    val obd = io.github.gustavotm7.obd.obd.ObdService(
+    val abs = AbsDiagnostics(session, logger, profile)
+    val obd = ObdService(
         session, logger, profile,
-        initialTuning = io.github.gustavotm7.obd.obd.LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
+        initialTuning = LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
         saveTuning = { prefs.edit().putString("tuning_${profile.id}", it.encode()).apply() },
     )
-    val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
+    val explorer = CanExplorer(session, logger, profile) { obd.restoreCommands() }
     /** Modules found per car (by VIN) and which ones to read in routine scans. */
-    val moduleStore = io.github.gustavotm7.obd.diag.ModuleStore(
+    val moduleStore = ModuleStore(
         get = { prefs.getString(it, null) },
         put = { k, v -> prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.apply() },
     )
-    val modules = io.github.gustavotm7.obd.diag.ModuleScanner(
+    val modules = ModuleScanner(
         session, logger, profile,
         restore = { obd.restoreCommands() },
         bus = { obd.isCan to obd.is29 },
@@ -65,29 +76,32 @@ class AppGraph(context: Context) {
     )
 
     /** Signals mapped with the CAN explorer, saved per vehicle profile. */
-    var mappings: List<io.github.gustavotm7.obd.vehicles.SignalMapping>
-        get() = io.github.gustavotm7.obd.vehicles.SignalMapping.decodeAll(prefs.getString("mappings_${profile.id}", "") ?: "")
-        set(v) { prefs.edit().putString("mappings_${profile.id}", io.github.gustavotm7.obd.vehicles.SignalMapping.encodeAll(v)).apply() }
+    var mappings: List<SignalMapping>
+        get() = SignalMapping.decodeAll(prefs.getString("mappings_${profile.id}", "") ?: "")
+        set(v) { prefs.edit().putString("mappings_${profile.id}", SignalMapping.encodeAll(v)).apply() }
 
     /** Code descriptions the user imported, per make (e.g. "codes_HYUNDAI_KIA"). */
-    fun codeList(brand: io.github.gustavotm7.obd.vin.Brand): Map<String, String> =
-        io.github.gustavotm7.obd.diag.DtcDescriptions.parseList(prefs.getString("codes_${brand.name}", "") ?: "").first
+    fun codeList(brand: Brand): Map<String, String> =
+        DtcDescriptions.parseList(prefs.getString("codes_${brand.name}", "") ?: "").first
 
-    fun saveCodeList(brand: io.github.gustavotm7.obd.vin.Brand, list: Map<String, String>) {
-        prefs.edit().putString("codes_${brand.name}", io.github.gustavotm7.obd.diag.DtcDescriptions.encodeList(list)).apply()
+    fun saveCodeList(brand: Brand, list: Map<String, String>) {
+        prefs.edit().putString("codes_${brand.name}", DtcDescriptions.encodeList(list)).apply()
     }
 
     /** User-defined PIDs, saved per vehicle profile. */
-    var customPids: List<io.github.gustavotm7.obd.obd.CustomPid>
-        get() = io.github.gustavotm7.obd.obd.CustomPids.all
+    var customPids: List<CustomPid>
+        get() = CustomPids.all
         set(v) {
-            prefs.edit().putString("custom_${profile.id}", io.github.gustavotm7.obd.obd.CustomPid.encodeAll(v)).apply()
-            io.github.gustavotm7.obd.obd.CustomPids.all = v
+            prefs.edit().putString("custom_${profile.id}", CustomPid.encodeAll(v)).apply()
+            CustomPids.all = v
         }
 
     init {
-        io.github.gustavotm7.obd.obd.CustomPids.all =
-            io.github.gustavotm7.obd.obd.CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
+        // A car-specific profile knows its maker before the VIN is read.
+        val brand = ScanPlan.brandFor(Brand.OTHER, profile)
+        DtcDescriptions.useFor(brand, codeList(brand))
+        CustomPids.all =
+            CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
         logger.log(
             Source.SYS,
             name = "app_start",
@@ -95,14 +109,20 @@ class AppGraph(context: Context) {
             value = profile.id,
         )
     }
+
+    /** The actions and state behind the screens. Last: it uses everything above. */
+    val controllers = AppControllers(this, app)
 }
 
 class ObdApp : Application() {
     lateinit var graph: AppGraph
         private set
+    lateinit var support: Support
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        support = Support(this).apply { install() } // first, so a crash while starting is kept too
         graph = AppGraph(this)
     }
 }

@@ -14,11 +14,20 @@ object IsoTp {
     private val INDEXED = Regex("^([0-9A-F]):\\s*((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
     private val WITH_ID = Regex("^([0-9A-F]{3}|[0-9A-F]{8})\\s+((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
 
+    private val PENDING = Regex(
+        "^(?:(?:[0-9A-F]{3}|[0-9A-F]{8})\\s+)?(?:03\\s+)?7F\\s+[0-9A-F]{2}\\s+78(?:\\s+[0-9A-F]{2})*$", RegexOption.IGNORE_CASE,
+    )
+
+    /** True for a reply that is only "response pending": the module needs more time. */
+    fun isPending(msg: List<Int>?): Boolean = msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78
+
     private fun bytes(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.toInt(16) }
 
     fun reassemble(lines: List<String>): List<Int>? {
-        val clean = lines.map { it.trim() }.filter { it.isNotEmpty() }
-        if (clean.isEmpty()) return null
+        val all = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        if (all.isEmpty()) return null
+        // "Response pending" (7F xx 78) only says the real answer is still coming: use that answer.
+        val clean = all.filterNot { PENDING.matches(it) }.ifEmpty { all.take(1) }
 
         // CAF1 + H0 multi-frame
         val lenLine = clean.firstOrNull { LENGTH.matches(it) && !HEX_BYTES.matches(it) }

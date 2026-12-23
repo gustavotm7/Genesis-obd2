@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.obd.MonitorTests
+import io.github.gustavotm7.obd.obd.VehicleInfo
 import java.util.Locale
 import kotlin.math.abs
 
@@ -177,6 +179,7 @@ data class PrePurchaseData(
     val vinEcu: String?,
     val vinExpected: String?,
     val moduleVins: List<Pair<String, String>>,
+    /** Codes per system that was read; systems that did not answer are in [unread] instead. */
     val codesBySystem: Map<String, List<String>>,
     val milOn: Boolean?,
     val incompleteMonitors: List<String>,
@@ -186,12 +189,16 @@ data class PrePurchaseData(
     val distanceWithMilKm: Int?,
     val batteryV: Double?,
     /** Mode 06 / 09 results, if read: failing monitor tests, ignition count, calibration. */
-    val monitors: io.github.gustavotm7.obd.obd.MonitorTests.Report? = null,
+    val monitors: MonitorTests.Report? = null,
     /** Odometer typed in from the dash, km. */
     val dashKm: Int? = null,
     /** Odometer reported by the engine ECU (PID A6, cars from about 2019), km. */
     val ecuOdometerKm: Double? = null,
-    val info: io.github.gustavotm7.obd.obd.VehicleInfo? = null,
+    val info: VehicleInfo? = null,
+    /** Systems whose codes could not be read: never counted as clean. */
+    val unread: List<String> = emptyList(),
+    /** False when the readiness monitors could not be read. */
+    val readinessRead: Boolean = true,
 )
 
 object PrePurchaseAnalysis {
@@ -253,6 +260,7 @@ object PrePurchaseAnalysis {
         val exp = d.vinExpected?.uppercase()?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() }
         when {
             d.vinEcu == null -> out += Finding(Severity.WARN, "The engine ECU did not report a VIN")
+            exp != null && exp.length != 17 -> out += Finding(Severity.WARN, "VIN not compared", "The VIN typed in has ${exp.length} characters instead of 17. Engine ECU: ${d.vinEcu}")
             exp != null && exp != d.vinEcu -> out += Finding(Severity.BAD, "VIN mismatch", "Car: $exp · engine ECU: ${d.vinEcu}. The ECU may have been swapped.")
             exp != null -> out += Finding(Severity.OK, "VIN matches the engine ECU", d.vinEcu)
             else -> out += Finding(Severity.INFO, "VIN from the engine ECU", d.vinEcu)
@@ -262,8 +270,14 @@ object PrePurchaseAnalysis {
         }
 
         val total = d.codesBySystem.values.sumOf { it.size }
-        out += if (total == 0) Finding(Severity.OK, "No fault codes in any system")
-        else Finding(Severity.BAD, "$total fault code(s)", d.codesBySystem.filter { it.value.isNotEmpty() }.entries.joinToString("; ") { "${it.key}: ${it.value.joinToString()}" })
+        if (d.unread.isNotEmpty()) {
+            out += Finding(
+                Severity.WARN, "${d.unread.size} system(s) could not be read: ${d.unread.joinToString()}",
+                "They may have codes. Check the ignition is on and run the check again before deciding.",
+            )
+        }
+        if (total == 0 && d.unread.isEmpty()) out += Finding(Severity.OK, "No fault codes in the ${d.codesBySystem.size} system(s) read")
+        else if (total > 0) out += Finding(Severity.BAD, "$total fault code(s)", d.codesBySystem.filter { it.value.isNotEmpty() }.entries.joinToString("; ") { "${it.key}: ${it.value.joinToString()}" })
         if (d.milOn == true) out += Finding(Severity.BAD, "Check-engine light is on")
 
         val recentKm = d.distanceSinceClearKm?.let { it < 200 } ?: false
@@ -278,9 +292,11 @@ object PrePurchaseAnalysis {
                 ).joinToString(", ") + ". Ask why: a fault may have been hidden before the sale.",
             )
         } else if (d.distanceSinceClearKm != null) {
-            out += Finding(Severity.OK, "Codes last cleared ${d.distanceSinceClearKm} km ago")
+            out += Finding(Severity.OK, "Codes last cleared ${if (d.distanceSinceClearKm >= 65535) "65 535 km or more" else "${d.distanceSinceClearKm} km"} ago")
         }
-        if (d.incompleteMonitors.isNotEmpty()) {
+        if (!d.readinessRead) {
+            out += Finding(Severity.WARN, "Readiness could not be read", "The engine ECU did not answer, so a recent code clear cannot be ruled out. Run the check again.")
+        } else if (d.incompleteMonitors.isNotEmpty()) {
             out += Finding(
                 if (recentKm || recentWarm) Severity.BAD else Severity.WARN,
                 "Readiness monitors not complete: ${d.incompleteMonitors.joinToString()}",

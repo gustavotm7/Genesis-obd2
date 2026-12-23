@@ -1,6 +1,5 @@
 package io.github.gustavotm7.obd.ui
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,11 +68,7 @@ fun WorkflowScreen(
     onPdf: ((List<Finding>) -> Unit)? = null,
 ) {
     val st by wf.state.collectAsStateWithLifecycle()
-    val hostView = LocalView.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        hostView.keepScreenOn = true
-        onDispose { hostView.keepScreenOn = false }
-    }
+    KeepScreenOn()
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClose).heightIn(min = 44.dp).padding(horizontal = 16.dp),
@@ -142,7 +137,7 @@ private fun Step(wf: Workflow, v: StepView) {
                     label = { Text(hint) },
                     singleLine = true,
                     textStyle = Mono,
-                    keyboardOptions = if (v.numeric) KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    keyboardOptions = if (v.numeric) KeyboardOptions(keyboardType = KeyboardType.Number)
                     else KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
@@ -191,12 +186,7 @@ private fun Results(title: String, findings: List<Finding>, onClose: () -> Unit,
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         BigOutlinedButton(if (onPdf != null) "Share text" else "Share", {
             val text = title + "\n" + findings.joinToString("\n") { "[${sevLabel(it.severity)}] ${it.title}" + if (it.detail.isNotEmpty()) "\n    ${it.detail}" else "" }
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, title)
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-            context.startActivity(Intent.createChooser(send, "Share result"))
+            shareText(context, title, text)
         }, Modifier.weight(1f))
         BigOutlinedButton("Run again", onRestart, Modifier.weight(1f))
     }

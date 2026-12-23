@@ -19,7 +19,9 @@ import io.github.gustavotm7.obd.R
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.wheels.WHEELS
+import io.github.gustavotm7.obd.wheels.WheelEvent
 import io.github.gustavotm7.obd.wheels.WheelState
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +29,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
  * Keeps the wheel monitor alive with the screen off: a foreground service with a live
@@ -86,7 +87,7 @@ class WheelService : Service() {
     }
 
     /** A heads-up notification for each fault onset, so it is seen with the screen off. */
-    private fun postFault(e: io.github.gustavotm7.obd.wheels.WheelEvent) {
+    private fun postFault(e: WheelEvent) {
         ensureChannel(this)
         val open = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

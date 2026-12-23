@@ -2,6 +2,7 @@ package io.github.gustavotm7.obd.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -28,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,15 +39,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.control.DiagnosticsController
 import io.github.gustavotm7.obd.diag.Dtc
 import io.github.gustavotm7.obd.diag.DtcDescriptions
 import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.NameSource
 import io.github.gustavotm7.obd.elm.SessionState
-import kotlinx.coroutines.launch
+import io.github.gustavotm7.obd.report.InspectionReport
 import java.text.SimpleDateFormat
+import io.github.gustavotm7.obd.vin.Brand
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** One code as listed: where it came from and how it was reported. */
 private class Row1(val dtc: Dtc, val system: String, val address: String, val kind: String?, val module: ModuleInfo?)
@@ -52,8 +58,8 @@ private class Row1(val dtc: Dtc, val system: String, val address: String, val ki
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
-    val scan by vm.scan.collectAsStateWithLifecycle()
-    val engine by vm.engine.collectAsStateWithLifecycle()
+    val scan by vm.diag.scan.collectAsStateWithLifecycle()
+    val engine by vm.diag.engine.collectAsStateWithLifecycle()
     val session by vm.session.state.collectAsStateWithLifecycle()
     val connected = session is SessionState.Ready
     val idle = connected && scan.busy == null
@@ -74,8 +80,8 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
                 if (connected) {
-                    BigButton(if (scan.scanned) "Rescan" else "Scan all systems", { vm.scanModules() }, Modifier.weight(1f), enabled = idle)
-                    BigOutlinedButton("Clear all", vm::askClearAll, Modifier.weight(1f), enabled = idle && total > 0)
+                    BigButton(if (scan.scanned) "Rescan" else "Scan all systems", { vm.diag.scan() }, Modifier.weight(1f), enabled = idle)
+                    BigOutlinedButton("Clear all", vm.diag::askClearAll, Modifier.weight(1f), enabled = idle && total > 0)
                 } else {
                     BigButton("Connect", onConnect)
                 }
@@ -89,7 +95,7 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(b, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f).padding(top = 4.dp))
-                        if (p != null) TextButton(onClick = vm::stopModuleScan, modifier = Modifier.heightIn(min = 40.dp)) { Text("Stop", color = Palette.bad) }
+                        if (p != null) TextButton(onClick = vm.diag::stopScan, modifier = Modifier.heightIn(min = 40.dp)) { Text("Stop", color = Palette.bad) }
                     }
                     if (p != null) Text(
                         "You can keep using the app; anything that talks to the car waits its turn between batches.",
@@ -111,17 +117,12 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f),
                 )
                 if (scan.scanned) {
-                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    val scope = rememberCoroutineScope()
                     TextButton(onClick = {
-                        scope.launch { sharePdf(context, vm.writePdf(vm.reportFromState())) }
+                        scope.launch { sharePdf(context, vm.reports.writePdf(vm.reports.health())) }
                     }, enabled = scan.busy == null, modifier = Modifier.heightIn(min = 40.dp)) { Text("PDF") }
                     TextButton(onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Vehicle health report")
-                            putExtra(Intent.EXTRA_TEXT, io.github.gustavotm7.obd.report.InspectionReport.text(vm.reportFromState()))
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share report"))
+                        shareText(context, "Vehicle health report", InspectionReport.text(vm.reports.health()))
                     }, enabled = scan.busy == null, modifier = Modifier.heightIn(min = 40.dp)) { Text("Text") }
                 }
             }
@@ -131,16 +132,19 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
 
         // Engine (OBD-II)
         engine.codes?.let { c ->
-            item { SystemHeader("Engine (OBD-II)", "7E0/7E8", "OBD", engineRows.size, onRead = vm::readEngineCodes, onClear = vm::askClearEngine, enabled = idle) }
+            item { SystemHeader("Engine (OBD-II)", "7E0/7E8", "OBD", engineRows.size, onRead = vm.diag::readEngine, onClear = vm.diag::askClearEngine, enabled = idle) }
             items(engineRows) { r -> CodeRow(r) { detail = r } }
-            if (engineRows.isEmpty()) item { NoCodes() }
+            when {
+                !c.storedRead -> item { Text("Could not be read: this is not the same as no codes. Check the ignition and read again.", color = Palette.warn, style = MaterialTheme.typography.bodySmall) }
+                engineRows.isEmpty() -> item { NoCodes() }
+            }
             c.notes.forEach { n -> item { Text(n, style = MaterialTheme.typography.labelSmall, color = Palette.muted) } }
             // Other OBD-II ECUs (transmission, hybrid …): read and cleared together with the engine (mode 03/04).
             for (o in c.others) {
                 val rows = o.stored.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Stored", null) } +
                     o.pending.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Pending", null) } +
                     o.permanent.map { Row1(it, "${o.name} (OBD-II)", o.ecu, "Permanent", null) }
-                item { SystemHeader("${o.name} (OBD-II)", o.ecu, "OBD", rows.size, onRead = vm::readEngineCodes, onClear = vm::askClearEngine, enabled = idle) }
+                item { SystemHeader("${o.name} (OBD-II)", o.ecu, "OBD", rows.size, onRead = vm.diag::readEngine, onClear = vm.diag::askClearEngine, enabled = idle) }
                 items(rows) { r -> CodeRow(r) { detail = r } }
                 if (rows.isEmpty()) item { NoCodes() }
             }
@@ -154,7 +158,7 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 SystemHeader(
                     m.name + if (m.nameSource == NameSource.LIKELY) " ?" else "",
                     "${m.req}/${m.resp}", m.protocol, rows.size,
-                    onRead = { vm.rereadModule(m) }, onClear = { vm.askClearModule(m) }, enabled = idle && m.codes?.ok == true,
+                    onRead = { vm.diag.rereadModule(m) }, onClear = { vm.diag.askClearModule(m) }, enabled = idle,
                 )
             }
             items(rows) { r -> CodeRow(r) { detail = r } }
@@ -180,29 +184,29 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
         val systems = (if (engineRows.isNotEmpty()) listOf("Engine (mode 04: also resets readiness and freeze frame)") else emptyList()) +
             scan.modules.filter { (it.codes?.codes?.size ?: 0) > 0 }.map { "${it.name} (${it.req})" }
         AlertDialog(
-            onDismissRequest = vm::cancelClearAll,
+            onDismissRequest = vm.diag::cancelClearAll,
             title = { Text("Clear $total code(s)?") },
             text = { Text("Erases stored codes in:\n" + systems.joinToString("\n") { "• $it" }) },
-            confirmButton = { TextButton(onClick = vm::clearAll) { Text("Clear all", color = Palette.bad) } },
-            dismissButton = { TextButton(onClick = vm::cancelClearAll) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = vm.diag::clearAll) { Text("Clear all", color = Palette.bad) } },
+            dismissButton = { TextButton(onClick = vm.diag::cancelClearAll) { Text("Cancel") } },
         )
     }
     scan.confirmClear?.let { m ->
         AlertDialog(
-            onDismissRequest = vm::cancelClearModule,
+            onDismissRequest = vm.diag::cancelClearModule,
             title = { Text("Clear ${m.name} (${m.req})?") },
             text = { Text("KWP 14 FF 00, UDS 14 FF FF FF if refused. Erases this module's stored codes.") },
-            confirmButton = { TextButton(onClick = vm::clearModule) { Text("Clear", color = Palette.bad) } },
-            dismissButton = { TextButton(onClick = vm::cancelClearModule) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = vm.diag::clearModule) { Text("Clear", color = Palette.bad) } },
+            dismissButton = { TextButton(onClick = vm.diag::cancelClearModule) { Text("Cancel") } },
         )
     }
     if (engine.confirmClear) {
         AlertDialog(
-            onDismissRequest = vm::cancelClearEngine,
+            onDismissRequest = vm.diag::cancelClearEngine,
             title = { Text("Clear engine codes (mode 04)?") },
             text = { Text("Also erases freeze frame data and resets readiness monitors.") },
-            confirmButton = { TextButton(onClick = vm::clearEngine) { Text("Clear", color = Palette.bad) } },
-            dismissButton = { TextButton(onClick = vm::cancelClearEngine) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = vm.diag::clearEngine) { Text("Clear", color = Palette.bad) } },
+            dismissButton = { TextButton(onClick = vm.diag::cancelClearEngine) { Text("Cancel") } },
         )
     }
 }
@@ -255,7 +259,7 @@ private fun CodeRow(r: Row1, onClick: () -> Unit) {
 @Composable
 private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
     val context = LocalContext.current
-    val engine by vm.engine.collectAsStateWithLifecycle()
+    val engine by vm.diag.engine.collectAsStateWithLifecycle()
     val d = r.dtc
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(d.code, style = Mono.copy(fontSize = 30.sp), fontWeight = FontWeight.Bold)
@@ -273,7 +277,7 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
         r.module?.partNumber?.let { KV("Module part", it) }
 
         // Freeze frame belongs to the engine's stored code.
-        val frames = (engine.freezes.ifEmpty { listOfNotNull(engine.freeze) }).filter { it.cause == d.code && it.values.isNotEmpty() }
+        val frames = engine.freezes.filter { it.cause == d.code && it.values.isNotEmpty() }
         if (r.module == null) frames.forEach { ff ->
             Spacer(Modifier.height(6.dp))
             SectionTitle(if (ff.frame == 0) "Freeze frame" else "Freeze frame ${ff.frame}")
@@ -283,7 +287,8 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BigOutlinedButton("Search web", {
-                val q = Uri.encode("${d.code} ${vm.profile.displayName}")
+                val car = if (vm.profile.generic) vm.diag.codeListBrand().takeIf { it != Brand.OTHER }?.label.orEmpty() else vm.profile.displayName
+                val q = Uri.encode("${d.code} $car".trim())
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")))
             }, Modifier.weight(1f))
             BigOutlinedButton("Close", onClose, Modifier.weight(1f))
@@ -296,7 +301,7 @@ private fun CodeDetail(vm: MainViewModel, r: Row1, onClose: () -> Unit) {
  * full search that finds every module once per car.
  */
 @Composable
-private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: Boolean) {
+private fun ModulesCard(vm: MainViewModel, scan: DiagnosticsController.Scan, idle: Boolean) {
     var open by remember { mutableStateOf(false) }
     val car = scan.car
     val summary = scan.summary
@@ -320,10 +325,10 @@ private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: 
         if (open) {
             car?.modules?.forEach { m ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { vm.setModuleSelected(m.address, !m.selected) }.heightIn(min = 48.dp),
+                    Modifier.fillMaxWidth().clickable { vm.diag.setModuleSelected(m.address, !m.selected) }.heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    androidx.compose.material3.Checkbox(m.selected, { vm.setModuleSelected(m.address, it) })
+                    Checkbox(m.selected, { vm.diag.setModuleSelected(m.address, it) })
                     Column(Modifier.weight(1f)) {
                         Text(m.name, color = Palette.ink)
                         Text("${m.address.req}/${m.address.resp}" + (m.protocol?.let { " · $it" } ?: ""), style = Mono.copy(fontSize = 12.sp), color = Palette.muted)
@@ -333,9 +338,9 @@ private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: 
             Spacer(Modifier.height(6.dp))
             BigOutlinedButton(
                 if (car?.fullScanDone == true) "Search again for every module" else "Find every module (about 1 min)",
-                { vm.scanModules(full = true) }, enabled = idle,
+                { vm.diag.scan(full = true) }, enabled = idle,
             )
-            TextButton(onClick = { vm.scanModules(full = true, include29 = true) }, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
+            TextButton(onClick = { vm.diag.scan(full = true, include29 = true) }, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text("Include 29-bit addresses (about 2 min)")
             }
             Text(
@@ -343,7 +348,7 @@ private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: 
                     "scans read only the ticked modules. It only sends “tester present”, which changes nothing.",
                 style = MaterialTheme.typography.labelSmall, color = Palette.muted,
             )
-            if (car != null) TextButton(onClick = vm::forgetModules, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
+            if (car != null) TextButton(onClick = vm.diag::forgetModules, enabled = idle, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text("Forget this car's module list", color = Palette.muted)
             }
         }
@@ -354,15 +359,15 @@ private fun ModulesCard(vm: MainViewModel, scan: MainViewModel.ScanState, idle: 
 @Composable
 private fun CodeListImport(vm: MainViewModel) {
     val context = LocalContext.current
-    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-                ?.let(vm::importCodeList)
+                ?.let(vm.diag::importCodeList)
         }
     }
     Column(Modifier.padding(top = 8.dp)) {
         TextButton(onClick = { pick.launch(arrayOf("text/*", "*/*")) }, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text("Import code descriptions for ${vm.codeListBrand().label} (CSV)")
+            Text("Import code descriptions for ${vm.diag.codeListBrand().label} (CSV)")
         }
         Text(
             "Brand codes (P1xxx, B1xxx, C1xxx, U1xxx) mean different things per maker. A list from a service manual or forum, " +

@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,12 +72,12 @@ fun Pill(text: String, color: Color = Palette.muted) {
 
 /** A compact stat tile: label, big value, optional sub line. */
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier, color: Color = Palette.ink, sub: String? = null) {
+fun StatTile(label: String, value: String, modifier: Modifier, color: Color = Palette.ink, sub: String? = null, onClick: (() -> Unit)? = null) {
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).background(Palette.card).heightIn(min = 76.dp).padding(12.dp),
+        modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Palette.card).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 76.dp).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Palette.muted)
+        Text(if (onClick != null) "$label  ›" else label, style = MaterialTheme.typography.labelMedium, color = Palette.muted)
         Text(value, color = color, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
     }

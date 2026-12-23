@@ -2,7 +2,9 @@
 
 # OBD Bench — Android app
 
-Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
+Native Android app (Kotlin, Jetpack Compose) for ELM327-type adapters (tested with a Veepeak
+OBDCheck BLE, an ELM327 v1.5 clone). The plan for the first public version is in
+[`docs/mvp_plan.md`](../docs/mvp_plan.md).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
 
 ## MVP: how it works
@@ -18,7 +20,8 @@ Built for people who know cars: dense screens, raw data visible, few taps.
 | Live data | 1 (open Live: polling starts; leaving stops it) |
 | Graph a value | 1 per value (tap its row, up to 4 traces) |
 | Change the PID list | 2 (PIDs → preset or ticks → Done) |
-| Share a full health report | 1 (Share report on Codes) |
+| Share a full health report | 1 (PDF or Text on Codes) |
+| Report a problem | 2 (connection chip → Report a problem) |
 
 **Tabs**
 - **Overview:** check-engine light, code count per system, readiness, battery; Scan all systems,
@@ -31,8 +34,9 @@ Built for people who know cars: dense screens, raw data visible, few taps.
 - **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated
   boost and power ≈; value, min … max per row; up to 4 traces on one 60 s chart, each on its own
   scale like scope channels. Every value is logged.
-- **Tools:** wheel speed monitor, performance gauges, terminal, CAN explorer.
-- **Logs:** session CSVs: view, analyse, replay, share.
+- **Tools:** guided workflows (Check a car, Find a fault, Performance), instruments, and the
+  advanced tools (custom PIDs, terminal, CAN explorer, link speed).
+- **Logs:** session CSVs: view, share, delete; analyse and replay on cars with a wheel mapping.
 - **Connection** (the chip at the top right): adapters, demo and recorded drives, the two workflow
   switches (reconnect at launch, scan on connect), and the vehicle.
 
@@ -57,6 +61,32 @@ number.
 
 The first install asks you to allow installs from your browser or Files app.
 
+## Release build
+
+Besides the debug APK, CI can make a **release build**: optimised with R8 (about 3 MB instead of
+about 20 MB, faster to start) and signed with your own release key. That is the build to give to
+other people, and its bundle (`OBDBench.aab`) is what the Play Store takes.
+
+- It appears on the [android-release](../../../releases/tag/android-release) release after each
+  push to main, once the key is set up. Without the key, CI skips it and says so.
+- It **cannot be installed over the debug build** (different signing key): uninstall the debug app
+  first. Settings and logs of the debug app are not carried over.
+- **Keep the key safe.** Every future update must be signed with the same key; if it is lost, the
+  app can only be published again under a new name.
+
+**Setting up the key (once):** create a keystore, then add four repository secrets (GitHub →
+repository → Settings → Secrets and variables → Actions → New repository secret):
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE_B64` | the keystore file, base64-encoded (`base64 -w0 release.keystore`) |
+| `RELEASE_STORE_PASSWORD` | the keystore password |
+| `RELEASE_KEY_ALIAS` | the key alias (e.g. `obdbench`) |
+| `RELEASE_KEY_PASSWORD` | the key password |
+
+On a computer with Java: `keytool -genkeypair -keystore release.keystore -alias obdbench -keyalg RSA
+-keysize 4096 -validity 10000`. Store the file and the passwords in a password manager as well.
+
 ## Building locally (optional)
 
 JDK 21, Android SDK with platform 37.2, then from `android/`: `./gradlew testDebugUnitTest assembleDebug`.
@@ -76,7 +106,14 @@ app/src/main/java/io/github/gustavotm7/obd/
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
   diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), ModuleClient (any module, KWP/UDS),
-              ModuleScanner (all-module scan), HealthReport, AbsDiagnostics
+              ModuleScanner (all-module scan), ModuleStore, DtcDescriptions, AbsDiagnostics
+  control/    One controller per area: what the buttons do and what the screens show. Lives as long
+              as the app process. AppControllers creates them and resets them on a new connection;
+              Poller makes sure only one loop reads the car
+  workflows/  Guided procedures and their analysis
+  report/     Inspection report (sections, PDF)
+  support/    Crash record, problem report, removal of private data
+  track/      Tracks, lap timer
   safety/     CommandGuard (allow / confirm / block)
   log/        SessionLogger (CSV created at app start), LogReader (app and web-tool CSVs)
   vehicles/   VehicleProfile, GenesisBK2 (4B1 mapping, 92/94 pulses per rev, 7D1/7D9),
@@ -84,11 +121,57 @@ app/src/main/java/io/github/gustavotm7/obd/
   service/    WheelService (foreground service, screen-off monitoring)
   gps/        GpsSpeed (calibration)
   bt/         BLE scanner, paired devices, permissions
-  obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN)
-  ui/         Connect, Wheels, Diag, Tools (Terminal + CAN explorer), Log screens
+  obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN),
+              LiveReader (any mix of values in one read)
+  ui/         The screens (Compose). MainViewModel only hands them the controllers
 ```
 
 ## Changelog
+
+### First version for other people (MVP)
+
+**Answers you can trust**
+- A system that could not be read is never shown as "no codes": Overview, Codes, the pre-purchase
+  verdict and the PDF say which ones did not answer. The same for readiness.
+- Connecting to another car forgets everything read from the last one.
+- UDS codes marked only "not tested yet" are not faults and are left out. "Response pending" is
+  waited for. Hyundai code texts appear on Hyundai/Kia only.
+- After clearing, the app says when codes come straight back.
+- The pre-purchase check reads every known module, also ones you unticked for routine scans.
+- Reports made with the demo or a replay say so.
+
+**Fixed**
+- Stop during a command no longer mixes up the replies after it. Cancel works while connecting.
+- Custom PIDs with 29-bit headers; the CAN explorer on "Any OBD-II car".
+
+**For new users**
+- A start card until the first adapter is connected, with a demo car to try.
+- "The car does not answer" with what to do, when the ignition is off.
+- Pre-purchase check on the Overview; the Codes tile opens the codes; Tools grouped by purpose.
+- **Report a problem** (connection chip): a text file to share, with the car's serial number,
+  GPS positions and half the Bluetooth address left out. After a crash the app offers it at the next start.
+- Delete one log or all earlier ones.
+
+**Inside:** one controller per area instead of one large class, one live-data loop instead of
+three, dead code removed.
+
+### Release build, track mode (first steps)
+
+- **Release build:** R8 shrinks the app to about **3 MB** (the debug APK is about 20 MB). CI signs
+  it with your release key when the key is set up as repository secrets, and publishes
+  `OBDBench.apk` and the Play Store bundle `OBDBench.aab` on the `android-release` release. See
+  "Release build" above for setting up the key. Without it, the step is skipped.
+- **Tools → Track (lap timer)**, steps T0–T1 of `docs/track_day_plan.md`:
+  - **GPS logging:** every fix (position, speed, heading, accuracy, monotonic time) goes into the
+    session CSV as `GPS` rows; the screen shows the real fix rate and accuracy.
+  - **Tracks:** "Set start/finish here" and "Add sector line here" while driving across the line
+    (the line is set at right angles to the GPS heading, 30 m wide). Saved on the phone.
+  - **Lap timer:** crossings are timed where the path between two fixes meets the line, not at
+    the next fix; only crossings in the driving direction count; a lap needs the minimum lap time
+    and 200 m of driving, so car-park shuffling is ignored. Sector splits, best lap, theoretical
+    best (best sectors), spread.
+  - **Live laps** on the selected track, and **laps of any recorded log** (time a drive again
+    later, or on a track defined afterwards).
 
 ### Pre-purchase report
 

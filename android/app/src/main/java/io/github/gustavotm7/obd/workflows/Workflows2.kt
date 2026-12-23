@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.diag.AbsDiagnostics
+import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.ModuleScanner
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.obd.Power
@@ -10,8 +11,8 @@ import io.github.gustavotm7.obd.wheels.FR
 import io.github.gustavotm7.obd.wheels.RL
 import io.github.gustavotm7.obd.wheels.RR
 import io.github.gustavotm7.obd.wheels.WheelMonitor
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private fun f0(v: Double?) = v?.let { "%.0f".format(Locale.US, it) } ?: "–"
 private fun f1(v: Double?) = v?.let { "%.1f".format(Locale.US, it) } ?: "–"
@@ -129,7 +130,7 @@ class AfterRepairWorkflow(
     private val profile: VehicleProfile,
     private val onAbsCleared: () -> Unit,
 ) : Workflow("After-repair check", 3) {
-    private suspend fun scanAll(index: Int, title: String): Pair<Map<String, Set<String>>, List<io.github.gustavotm7.obd.diag.ModuleInfo>> {
+    private suspend fun scanAll(index: Int, title: String): Pair<Map<String, Set<String>>, List<ModuleInfo>> {
         show(StepView(index, steps, title, "Scanning all systems…", progress = 0f))
         val modules = scanner.scan(profile.busIds, onProgress = { p -> show(StepView(index, steps, title, p.text(), progress = p.fraction)) })
         val e = obd.codes()

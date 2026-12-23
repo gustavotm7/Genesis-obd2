@@ -42,7 +42,7 @@ object Nhtsa {
 
     fun parseDecode(json: String): Decoded {
         val r = (Json.parse(json).obj()?.get("Results") as? List<*>)?.firstOrNull().obj()
-            ?: throw java.io.IOException("Unexpected reply from vPIC")
+            ?: throw IOException("Unexpected reply from vPIC")
         fun v(k: String) = r.text(k).takeIf { it.isNotEmpty() && it != "null" && it != "Not Applicable" }
         val fields = FIELDS.mapNotNull { (k, label) -> v(k)?.let { label to it } }
         // ErrorCode "0" means clean; other codes (e.g. "1" check digit) come with readable text.

@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.transport
 
+import io.github.gustavotm7.obd.log.RecordedFrame
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,14 +34,19 @@ class DemoTransport(
     /** Drive [DemoDrive]'s 2-minute lap instead of a constant [speedKmh]. */
     private val scripted: Boolean = false,
     /** Play these recorded 4B1 frames instead, at their recorded timing (looping). */
-    private val replay: List<io.github.gustavotm7.obd.log.RecordedFrame>? = null,
+    private val replay: List<RecordedFrame>? = null,
     private val replayName: String = "log",
     private val replaySpeed: Double = 1.0,
     /** Start with fault codes stored (engine P0301 + pending P0171, ESC C1513), for trying the workflows. */
     private val faults: Boolean = false,
     /** Which simulated car: the Genesis, or other layouts for trying "any car" without one. */
     private val car: DemoCar = DemoCar.GENESIS,
+    /** Requests the car never answers (e.g. "03"), to check that a failed read is never shown as "no codes". */
+    private val unanswered: Set<String> = emptySet(),
+    /** UDS modules answer "response pending" (7F xx 78) first, and the result only within a long timeout. */
+    private val slowModules: Boolean = false,
 ) : Transport {
+    override val simulated = true
     override val label = if (replay != null) "Replay $replayName" else if (car == DemoCar.GENESIS) "Demo adapter" else "Demo adapter (${car.label})"
     override val details = if (replay != null) {
         "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""
@@ -111,7 +118,7 @@ class DemoTransport(
     }
 
     override suspend fun write(bytes: ByteArray) {
-        if (_state.value != LinkState.CONNECTED) throw java.io.IOException("Demo adapter is not connected")
+        if (_state.value != LinkState.CONNECTED) throw IOException("Demo adapter is not connected")
         synchronized(lock) {
             for (b in bytes) onChar((b.toInt() and 0xFF).toChar())
         }
@@ -176,6 +183,7 @@ class DemoTransport(
             protocol == "3" && !searched -> { searched = true; "BUS INIT: ...OK${eol()}" }
             else -> ""
         }
+        if (cmd in unanswered) return searching + reply("NO DATA")
         val bytes = cmd.chunked(2).map { it.toInt(16) }
         if (protocol == "3") {
             // K-line (ISO 9141-2): one PID per request, no headers/PCI, codes 3 per line.
@@ -190,7 +198,12 @@ class DemoTransport(
         }
         val replies = ecuReplies(bytes)
         if (replies.isEmpty()) return searching + reply("NO DATA")
-        return searching + reply(*replies.flatMap { (rxId, payload) -> formatIsoTp(rxId, payload) }.toTypedArray())
+        val pending = slowModules && replies.none { (id, _) -> id == "7E8" || id == "7E9" } && bytes[0] in listOf(0x14, 0x19)
+        val lines = replies.flatMap { (rxId, payload) ->
+            val wait = if (pending) formatIsoTp(rxId, listOf(0x7F, bytes[0], 0x78)) else emptyList()
+            wait + if (pending && st < 0x80) emptyList() else formatIsoTp(rxId, payload)
+        }
+        return searching + reply(*lines.toTypedArray())
     }
 
     private fun handleAt(a: String): String? {
@@ -250,7 +263,10 @@ class DemoTransport(
             DemoCar.VW_11BIT -> listOf(
                 Ecu("7E0", "7E8", true) { engineReply(it) },
                 Ecu("7E1", "7E9", true) { tcmReply(it) },
-                Ecu("713", "77D", false) { udsModule(it, "5Q0907379", name = "ABS", dtcs = listOf(0x50, 0x12, 0x00, 0x2F)) },
+                Ecu("713", "77D", false) {
+                    // C1012 failed; C1013 only says "not tested since the last clear" (status 50).
+                    udsModule(it, "5Q0907379", name = "ABS", dtcs = listOf(0x50, 0x12, 0x00, 0x2F, 0x50, 0x13, 0x00, 0x50))
+                },
                 Ecu("710", "77A", false) { udsModule(it, "5Q0907530", name = "Gateway") },
             )
             // Honda-style 29-bit car: everything on 18DAxxF1 / 18DAF1xx.

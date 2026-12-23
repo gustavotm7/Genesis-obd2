@@ -1,0 +1,49 @@
+package io.github.gustavotm7.obd.control
+
+import android.app.Application
+import io.github.gustavotm7.obd.AppGraph
+import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.obd.LiveReader
+import kotlinx.coroutines.launch
+
+/**
+ * One controller per area of the app. They live as long as the process, so codes that were read,
+ * a running scan and a workflow survive leaving the app and coming back.
+ */
+class AppControllers(private val g: AppGraph, app: Application) {
+    private val poller = Poller(g.scope, g.session)
+    private val reader = LiveReader(g.obd, g.profile.displacementL)
+
+    val connection = ConnectionController(g, app)
+    val explorer = ExplorerController(g)
+    val diag = DiagnosticsController(g, busIds = { explorer.state.value.seen.map { it.id }.toSet() })
+    val live = LiveController(g, poller, reader)
+    val gauges = GaugesController(g, poller, reader)
+    val capture = CaptureController(g, poller, reader) { live.state.value.selected }
+    val linkTest = LinkTestController(g, poller)
+    val monitors = MonitorsController(g, poller)
+    val customPids = CustomPidController(g, poller)
+    val vinLookup = VinLookupController(g)
+    val workflows = WorkflowController(g, poller)
+    val terminal = TerminalController(g, g.scope)
+    val logAnalysis = LogAnalysisController(g, connection)
+    val reports = ReportController(g, app, diag, vinLookup)
+
+    init {
+        // On every new connection: forget the last car, then scan all systems if that is enabled.
+        // Replays and the demo too, so the workflow can be tried without a car.
+        g.scope.launch {
+            var seen = 0L
+            g.session.state.collect { st ->
+                if (st !is SessionState.Ready || g.session.connectionId == seen) return@collect
+                seen = g.session.connectionId
+                diag.newConnection()
+                explorer.newConnection()
+                monitors.newConnection()
+                live.newConnection()
+                gauges.newConnection()
+                if (diag.autoScan.on.value) diag.scan()
+            }
+        }
+    }
+}

@@ -1,8 +1,13 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.ModuleScanner
+import io.github.gustavotm7.obd.obd.EngineCodes
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.obd.Readiness
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -11,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class Readout(val label: String, val value: String, val severity: Severity? = null)
 
@@ -69,7 +74,7 @@ abstract class Workflow(val title: String, val steps: Int) {
         job = scope.launch {
             try {
                 _state.value = WorkflowState(findings = run())
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.value = WorkflowState(error = e.message ?: e.javaClass.simpleName)
@@ -194,7 +199,7 @@ class FuelTrimWorkflow(private val obd: ObdService) : Workflow("Fuel trims (lean
             val waitStep = StepView(1, steps, "Warming up", "Waiting for coolant ≥ 80 °C.", ro(s), primary = null, secondary = "Measure anyway")
             show(waitStep)
             var skip = false
-            val d = kotlinx.coroutines.withTimeoutOrNull(1500) { prompt(waitStep) }
+            val d = withTimeoutOrNull(1500) { prompt(waitStep) }
             if (d == UserAction.Secondary) skip = true
             if (skip) break
             s = sample()
@@ -264,11 +269,11 @@ class PrePurchaseWorkflow(
     /** Everything read, for the PDF report; set when the check finishes. */
     @Volatile var data: PrePurchaseData? = null
         private set
-    @Volatile var modulesRead: List<io.github.gustavotm7.obd.diag.ModuleInfo> = emptyList()
+    @Volatile var modulesRead: List<ModuleInfo> = emptyList()
         private set
-    @Volatile var engineCodes: io.github.gustavotm7.obd.obd.EngineCodes? = null
+    @Volatile var engineCodes: EngineCodes? = null
         private set
-    @Volatile var readinessRead: io.github.gustavotm7.obd.obd.Readiness? = null
+    @Volatile var readinessRead: Readiness? = null
         private set
 
     override suspend fun run(): List<Finding> {
@@ -290,7 +295,7 @@ class PrePurchaseWorkflow(
         val dashKm = input.filter { it.isDigit() }.toIntOrNull()
         fun busy(text: String, p: Float?) = show(StepView(3, steps, "Checking", text, progress = p))
         busy("Scanning all systems…", 0f)
-        val modules = scanner.scan(profile.busIds, onProgress = { p -> busy(p.text(), p.fraction) })
+        val modules = scanner.scan(profile.busIds, everyKnownModule = true, onProgress = { p -> busy(p.text(), p.fraction) })
         busy("Reading the engine…", null)
         val codes = obd.codes()
         val readiness = obd.readiness()
@@ -303,9 +308,15 @@ class PrePurchaseWorkflow(
         val monitors = runCatching { obd.monitorReport() }.getOrNull()
 
         val bySystem = LinkedHashMap<String, List<String>>()
-        bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
+        val unread = mutableListOf<String>()
+        if (!codes.storedRead) unread += "Engine"
+        if (codes.storedRead || codes.stored.isNotEmpty() || codes.pending.isNotEmpty()) bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
         codes.others.forEach { o -> bySystem["${o.name} (OBD-II)"] = o.all.map { it.code } }
-        modules.forEach { m -> bySystem["${m.name} (${m.req})"] = m.codes?.codes?.map { it.code } ?: emptyList() }
+        for (m in modules) {
+            val name = "${m.name} (${m.req})"
+            // 7E0/7E1 also answer OBD-II, where their codes were already read.
+            if (m.codes?.ok == true) bySystem[name] = m.codes.codes.map { it.code } else if (!m.obdEcu) unread += name
+        }
         return PrePurchaseAnalysis.evaluate(
             PrePurchaseData(
                 vinEcu = vin,
@@ -323,6 +334,8 @@ class PrePurchaseWorkflow(
                 dashKm = dashKm,
                 ecuOdometerKm = info?.odometerKm,
                 info = info,
+                unread = unread,
+                readinessRead = readiness != null,
             ).also { d ->
                 data = d
                 modulesRead = modules

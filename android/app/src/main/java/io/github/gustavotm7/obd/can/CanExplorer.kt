@@ -27,6 +27,8 @@ class CanExplorer(
     private val session: ElmSession,
     private val logger: SessionLogger,
     private val profile: VehicleProfile,
+    /** Commands that put the adapter back to normal (the detected protocol for "any car"). */
+    private val restoreCommands: () -> List<String> = { profile.initCommands },
 ) {
     private val monitor = CanMonitor(session, logger)
 
@@ -37,7 +39,7 @@ class CanExplorer(
             session.exclusive {
                 if (setupGen != session.generation) {
                     // Clear any ATCRA filter (only ATD does that on this clone), then headers on, CAF off.
-                    for (c in profile.initCommands + listOf("ATH1", "ATCAF0")) exec(c)
+                    for (c in restoreCommands() + listOf("ATH1", "ATCAF0")) exec(c)
                     setupGen = session.generation
                 }
                 val lines = LineBuffer { line ->
@@ -56,7 +58,7 @@ class CanExplorer(
             onProgress(n + 1)
         }
         // Leave the adapter in its normal state.
-        session.exclusive { for (c in profile.initCommands) exec(c) }
+        session.exclusive { for (c in restoreCommands()) exec(c) }
         monitor.invalidate()
         val result = seen.entries.sortedBy { it.key }.map { (id, data) ->
             SeenId(id, data.size, data.last(), data.last().split(" ").size)
@@ -72,7 +74,7 @@ class CanExplorer(
             monitor.window(id, perIdMs) { f, _ -> if (f.id == id) out.getOrPut(id) { mutableListOf() } += f.data }
             onProgress(n + 1)
         }
-        session.exclusive { for (c in profile.initCommands) exec(c) }
+        session.exclusive { for (c in restoreCommands()) exec(c) }
         monitor.invalidate()
         logger.log(Source.SYS, name = "can_capture", rawHex = label, value = out.values.sumOf { it.size }.toString(), unit = "frames")
         return Capture(label, out)
@@ -85,7 +87,7 @@ class CanExplorer(
 
     /** Restores the adapter after watching. */
     suspend fun restore() {
-        session.exclusive { for (c in profile.initCommands) exec(c) }
+        session.exclusive { for (c in restoreCommands()) exec(c) }
         monitor.invalidate()
     }
 }

@@ -1,6 +1,5 @@
 package io.github.gustavotm7.obd.ui
 
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -40,7 +39,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.CustomPid
@@ -80,14 +78,14 @@ private fun f1(v: Double) = "%.1f".format(Locale.US, v)
 
 @Composable
 fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
-    val st by vm.pro.link.collectAsStateWithLifecycle()
-    val tuning by vm.pro.tuning.collectAsStateWithLifecycle()
+    val st by vm.linkTest.state.collectAsStateWithLifecycle()
+    val tuning by vm.linkTest.tuning.collectAsStateWithLifecycle()
     ToolColumn {
         SectionCard {
             KV("Response digit", tuning.digit.label, mono = false,
                 valueColor = when (tuning.digit) { DigitMode.MESSAGES, DigitMode.FRAMES -> Palette.ok; DigitMode.OFF -> Palette.muted; else -> Palette.ink })
             KV("Timeout (ATST)", tuning.st?.let { "%02X · %d ms".format(it, it * 4) } ?: "%02X · %d ms (default)".format(ObdService.DEFAULT_ST, ObdService.DEFAULT_ST * 4))
-            KV("ECUs on 0100", vm.pro.ecuCount?.toString() ?: "not read yet")
+            KV("ECUs on 0100", vm.linkTest.ecuCount?.toString() ?: "not read yet")
         }
         Text(
             "With one ECU answering, each request says how many replies to expect, so the adapter stops waiting " +
@@ -97,7 +95,7 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
             style = MaterialTheme.typography.bodySmall, color = Palette.muted,
         )
         if (connectedOrPrompt(vm, onConnect)) {
-            BigButton(if (st.running) "Testing…" else "Run speed test", vm.pro::runLinkTest, enabled = !st.running)
+            BigButton(if (st.running) "Testing…" else "Run speed test", vm.linkTest::run, enabled = !st.running)
         }
         st.error?.let { Text(it, color = Palette.bad) }
         if (st.trials.isNotEmpty()) {
@@ -120,7 +118,7 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
             }
             if (!st.running) Text("Kept: ${tuning.digit.label}, ATST ${tuning.st?.let { "%02X".format(it) } ?: "default"}. Saved for this vehicle.", color = Palette.ok)
         }
-        BigOutlinedButton("Reset to defaults", vm.pro::resetLink, enabled = !st.running)
+        BigOutlinedButton("Reset to defaults", vm.linkTest::reset, enabled = !st.running)
     }
 }
 
@@ -128,7 +126,7 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
 
 @Composable
 fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
-    val st by vm.pro.monitors.collectAsStateWithLifecycle()
+    val st by vm.monitors.state.collectAsStateWithLifecycle()
     ToolColumn {
         Text(
             "The engine ECU's own test results with its pass limits (Mode 06), O2 sensor tests on older protocols " +
@@ -136,7 +134,7 @@ fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             style = MaterialTheme.typography.bodySmall, color = Palette.muted,
         )
         if (connectedOrPrompt(vm, onConnect)) {
-            BigButton(st.busy ?: if (st.report == null) "Read monitor tests" else "Read again", vm.pro::readMonitors, enabled = st.busy == null)
+            BigButton(st.busy ?: if (st.report == null) "Read monitor tests" else "Read again", vm.monitors::read, enabled = st.busy == null)
         }
         st.error?.let { Text(it, color = Palette.bad) }
         val r = st.report ?: return@ToolColumn
@@ -249,14 +247,14 @@ private fun TestRow(t: MonitorTests.Test) {
 
 @Composable
 fun CustomPidsScreen(vm: MainViewModel) {
-    val st by vm.pro.custom.collectAsStateWithLifecycle()
+    val st by vm.customPids.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<CustomPid?>(null) }
     var adding by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val text = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-            if (text != null) vm.pro.importCustom(text)
+            if (text != null) vm.customPids.import(text)
         }
     }
     ToolColumn {
@@ -288,7 +286,7 @@ fun CustomPidsScreen(vm: MainViewModel) {
                             )
                             st.tested[p.id]?.let { Text(it, style = Mono.copy(fontSize = 13.sp), color = Palette.accent) }
                         }
-                        TextButton(onClick = { vm.pro.testCustom(p) }, enabled = st.testing == null) {
+                        TextButton(onClick = { vm.customPids.test(p) }, enabled = st.testing == null) {
                             Text(if (st.testing == p.id) "…" else "Test")
                         }
                     }
@@ -341,13 +339,13 @@ private fun CustomPidDialog(vm: MainViewModel, pid: CustomPid?, onDone: () -> Un
         },
         confirmButton = {
             TextButton(onClick = {
-                problem = vm.pro.saveCustom(pid?.id, name, short, unit, header, request, formula)
+                problem = vm.customPids.save(pid?.id, name, short, unit, header, request, formula)
                 if (problem == null) onDone()
             }) { Text("Save") }
         },
         dismissButton = {
             Row {
-                if (pid != null) TextButton(onClick = { vm.pro.deleteCustom(pid); onDone() }) { Text("Delete", color = Palette.bad) }
+                if (pid != null) TextButton(onClick = { vm.customPids.delete(pid); onDone() }) { Text("Delete", color = Palette.bad) }
                 TextButton(onClick = onDone) { Text("Cancel") }
             }
         },
@@ -358,14 +356,10 @@ private fun CustomPidDialog(vm: MainViewModel, pid: CustomPid?, onDone: () -> Un
 
 @Composable
 fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
-    val st by vm.pro.capture.collectAsStateWithLifecycle()
+    val st by vm.capture.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var choosing by remember { mutableStateOf(false) }
-    val hostView = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(st.armed) {
-        hostView.keepScreenOn = st.armed
-        onDispose { hostView.keepScreenOn = false }
-    }
+    KeepScreenOn(st.armed)
     ToolColumn {
         Text(
             "Polls your Live data selection and saves a CSV of the seconds before and after the condition — for faults " +
@@ -382,25 +376,25 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 if (!st.armed) Text("Change", color = Palette.accent)
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(st.above, { vm.pro.setCapture { it.copy(above = true) } }, SegmentedButtonDefaults.itemShape(0, 2), enabled = !st.armed) { Text("goes above") }
-                SegmentedButton(!st.above, { vm.pro.setCapture { it.copy(above = false) } }, SegmentedButtonDefaults.itemShape(1, 2), enabled = !st.armed) { Text("goes below") }
+                SegmentedButton(st.above, { vm.capture.set { it.copy(above = true) } }, SegmentedButtonDefaults.itemShape(0, 2), enabled = !st.armed) { Text("goes above") }
+                SegmentedButton(!st.above, { vm.capture.set { it.copy(above = false) } }, SegmentedButtonDefaults.itemShape(1, 2), enabled = !st.armed) { Text("goes below") }
             }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
-                st.threshold, { v -> vm.pro.setCapture { it.copy(threshold = v) } },
+                st.threshold, { v -> vm.capture.set { it.copy(threshold = v) } },
                 label = { Text("Threshold (${Virtual.unit(st.channel)})") }, singleLine = true, enabled = !st.armed,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(st.preS.toString(), { v -> v.toIntOrNull()?.let { n -> vm.pro.setCapture { it.copy(preS = n.coerceIn(1, 60)) } } },
+                OutlinedTextField(st.preS.toString(), { v -> v.toIntOrNull()?.let { n -> vm.capture.set { it.copy(preS = n.coerceIn(1, 60)) } } },
                     label = { Text("Seconds before") }, singleLine = true, enabled = !st.armed, modifier = Modifier.weight(1f))
-                OutlinedTextField(st.postS.toString(), { v -> v.toIntOrNull()?.let { n -> vm.pro.setCapture { it.copy(postS = n.coerceIn(1, 120)) } } },
+                OutlinedTextField(st.postS.toString(), { v -> v.toIntOrNull()?.let { n -> vm.capture.set { it.copy(postS = n.coerceIn(1, 120)) } } },
                     label = { Text("Seconds after") }, singleLine = true, enabled = !st.armed, modifier = Modifier.weight(1f))
             }
         }
         if (connectedOrPrompt(vm, onConnect)) {
-            if (st.armed) BigButton("Disarm", vm.pro::disarm, color = Palette.bad) else BigButton("Arm", vm.pro::arm)
+            if (st.armed) BigButton("Disarm", vm.capture::disarm, color = Palette.bad) else BigButton("Arm", vm.capture::arm)
         }
         st.error?.let { Text(it, color = Palette.bad) }
         if (st.armed) {
@@ -424,12 +418,7 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                             Text("${fmt.format(Date(c.wall))} · ${Virtual.short(c.channel)} peak %.2f".format(Locale.US, c.peak), color = Palette.ink)
                             Text(c.file.name, style = Mono.copy(fontSize = 11.sp), color = Palette.muted)
                         }
-                        TextButton(onClick = {
-                            val uri = FileProvider.getUriForFile(context, context.packageName + ".files", c.file)
-                            val send = Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, uri)
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            context.startActivity(Intent.createChooser(send, c.file.name))
-                        }) { Text("Share") }
+                        TextButton(onClick = { shareCsv(context, c.file) }) { Text("Share") }
                     }
                 }
             }
@@ -446,11 +435,11 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
             title = { Text("Trigger on") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    vm.livePickable.forEach { id ->
+                    vm.live.pickable.forEach { id ->
                         Text(
                             "${Virtual.name(id)} (${Virtual.unit(id).ifEmpty { "—" }})",
                             Modifier.fillMaxWidth().clickable {
-                                vm.pro.setCapture { it.copy(channel = id) }
+                                vm.capture.set { it.copy(channel = id) }
                                 choosing = false
                             }.heightIn(min = 44.dp).padding(vertical = 10.dp),
                             color = if (id == st.channel) Palette.accent else Palette.ink,

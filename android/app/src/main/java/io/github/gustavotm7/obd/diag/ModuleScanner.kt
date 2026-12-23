@@ -1,12 +1,17 @@
 package io.github.gustavotm7.obd.diag
 
+import io.github.gustavotm7.obd.can.LineBuffer
+import io.github.gustavotm7.obd.elm.ElmParser
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** How sure the app is about a module's name. */
 enum class NameSource { CONFIRMED, STANDARD, LIKELY, UNKNOWN }
@@ -21,6 +26,11 @@ data class ModuleInfo(
     val codes: DiagResult?,
 ) {
     val partNumber: String? get() = ident.firstOrNull { it.label == "Part number" }?.text
+
+    val address: Address get() = Address(req, resp)
+
+    /** Engine and transmission: they answer OBD-II too, so their codes do not depend on this read. */
+    val obdEcu: Boolean get() = req in setOf("7E0", "7E1", "18DA10F1", "18DA18F1")
 }
 
 /** Where a scan is, for the progress line. */
@@ -89,16 +99,19 @@ class ModuleScanner(
     /**
      * Scans and returns the modules found, as [onModule] reports them one by one.
      * [full] probes every address (and records the list for the car); [include29] adds the
-     * 29-bit range (null = only on a 29-bit car).
+     * 29-bit range (null = only on a 29-bit car). [everyKnownModule] also reads the modules the user
+     * unticked for routine scans, for an inspection that must not leave anything out.
      */
     suspend fun scan(
         broadcastIds: Set<String> = emptySet(),
         readCodes: Boolean = true,
         full: Boolean = false,
         include29: Boolean? = null,
+        everyKnownModule: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {},
         onModule: (ModuleInfo) -> Unit = {},
     ): List<ModuleInfo> {
+        lastSummary = null
         // The VIN read comes first: on "any car" it is also what detects the protocol.
         val vin = runCatching { vinSource() }.getOrNull()
         val (can, is29) = bus()
@@ -111,7 +124,7 @@ class ModuleScanner(
             return emptyList()
         }
         val saved = store?.load(vin)
-        val chosen = saved?.modules?.filter { it.selected }
+        val chosen = saved?.modules?.filter { it.selected || everyKnownModule }
         val notes = mutableListOf<String>()
         val with29 = include29 ?: is29
         val busy = broadcastIds.toMutableSet()
@@ -137,7 +150,7 @@ class ModuleScanner(
 
         val found = mutableListOf<ModuleInfo>()
         targets.forEachIndexed { i, a ->
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            currentCoroutineContext().ensureActive()
             onProgress(ScanProgress(ScanProgress.Phase.READING, i + 1, targets.size, found.size))
             val (protocol, ident, codes) = runCatching { client.inspect(a.req, a.resp, readCodes) }
                 .getOrElse { Triple(null, emptyList(), DiagResult(false, message = it.message ?: "no reply")) }
@@ -161,7 +174,7 @@ class ModuleScanner(
         val found = mutableListOf<Address>()
         var done = 0
         for (batch in plan.chunked(BATCH)) {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            currentCoroutineContext().ensureActive()
             session.exclusive {
                 try {
                     // Headers off, auto formatting on, a 100 ms answer window (UDS/KWP modules answer within 50 ms).
@@ -190,7 +203,7 @@ class ModuleScanner(
                         onProgress(done, plan.size, found.size)
                     }
                 } finally {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { for (c in restore()) exec(c) }
+                    withContext(NonCancellable) { for (c in restore()) exec(c) }
                 }
             }
         }
@@ -208,8 +221,8 @@ class ModuleScanner(
                 var monitoring = false
                 try {
                     for (c in restore() + listOf("ATH1", "ATCAF0")) exec(c)
-                    val lines = io.github.gustavotm7.obd.can.LineBuffer { line ->
-                        io.github.gustavotm7.obd.elm.ElmParser.parseFrame(line)?.let { seen += it.id.uppercase() }
+                    val lines = LineBuffer { line ->
+                        ElmParser.parseFrame(line)?.let { seen += it.id.uppercase() }
                     }
                     monitoring = true
                     writeRaw("ATMA\r")
@@ -223,7 +236,7 @@ class ModuleScanner(
                     monitoring = false
                     lines.flush()
                 } finally {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    withContext(NonCancellable) {
                         if (monitoring) {
                             // Stopped mid-window: end the monitor before anything else is sent.
                             writeRaw("X")

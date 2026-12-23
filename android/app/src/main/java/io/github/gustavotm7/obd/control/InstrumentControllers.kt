@@ -2,7 +2,6 @@ package io.github.gustavotm7.obd.control
 
 import io.github.gustavotm7.obd.AppGraph
 import io.github.gustavotm7.obd.log.Source
-import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.obd.LinkTuning
 import io.github.gustavotm7.obd.obd.LiveReader
 import io.github.gustavotm7.obd.obd.MonitorTests
@@ -24,7 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val NOT_CONNECTED = "Connect to the adapter first"
+internal const val NOT_CONNECTED = "Connect to the adapter first"
 
 /** Finds the fastest settings this adapter and car handle reliably. */
 class LinkTestController(private val g: AppGraph, private val poller: Poller) {
@@ -68,59 +67,6 @@ class MonitorsController(private val g: AppGraph, private val poller: Poller) {
     }
 
     fun newConnection() = _state.update { State(busy = it.busy) }
-}
-
-/** The user's own PIDs with formulas. */
-class CustomPidController(private val g: AppGraph, private val poller: Poller) {
-    data class State(
-        val pids: List<CustomPid> = emptyList(),
-        val testing: Int? = null,
-        val tested: Map<Int, String> = emptyMap(),
-        val message: String? = null,
-    )
-
-    private val _state = MutableStateFlow(State(pids = g.customPids))
-    val state: StateFlow<State> = _state.asStateFlow()
-
-    private fun nextId() = maxOf(CustomPid.FIRST_ID, (g.customPids.maxOfOrNull { it.id } ?: 0) + 1)
-
-    private fun store(pids: List<CustomPid>, message: String) {
-        g.customPids = pids
-        _state.update { it.copy(pids = pids, message = message) }
-    }
-
-    /** Adds or replaces (same [id]) a PID. Returns the problem, or null when saved. */
-    fun save(id: Int?, name: String, short: String, unit: String, header: String, request: String, formula: String): String? {
-        val req = request.uppercase().filterNot { it.isWhitespace() }.removePrefix("0X")
-        val hdr = header.trim().uppercase()
-        if (name.isBlank()) return "Give it a name"
-        CustomPid.validate(hdr, req, formula)?.let { return it }
-        if (hdr.isNotEmpty() && !g.obd.isCan) return "Headers are for CAN cars; leave it empty on this car"
-        val p = CustomPid(id ?: nextId(), name.trim(), short.trim().ifEmpty { name.trim().take(10) }, unit.trim(), hdr, req, formula.trim())
-        store(g.customPids.filter { it.id != p.id } + p, "Saved ${p.name}")
-        return null
-    }
-
-    fun delete(p: CustomPid) = store(g.customPids.filter { it.id != p.id }, "Deleted ${p.name}")
-
-    fun import(text: String) {
-        val (ok, rejected) = CustomPid.importTorqueCsv(text, nextId())
-        val skipped = if (rejected.isEmpty()) "" else ", skipped ${rejected.size}: " + rejected.take(5).joinToString("; ") + if (rejected.size > 5) " …" else ""
-        store(g.customPids + ok, "Imported ${ok.size}$skipped")
-    }
-
-    fun test(p: CustomPid) {
-        if (!poller.connected) return _state.update { it.copy(message = NOT_CONNECTED) }
-        _state.update { it.copy(testing = p.id) }
-        g.scope.launch {
-            val result = try {
-                g.obd.readCustom(listOf(p))[p.id]?.let { "%.3f %s".format(Locale.US, it, p.unit).trim() } ?: "no usable reply"
-            } catch (e: Exception) {
-                e.text
-            }
-            _state.update { it.copy(testing = null, tested = it.tested + (p.id to result)) }
-        }
-    }
 }
 
 /** Records the live values around a condition, with the seconds before it. */

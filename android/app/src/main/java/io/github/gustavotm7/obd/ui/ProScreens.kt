@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.elm.SessionState
-import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.obd.DigitMode
 import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.obd.ObdService
@@ -51,7 +50,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-private fun ToolColumn(content: @Composable () -> Unit) {
+internal fun ToolColumn(content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -63,7 +62,7 @@ private fun ToolColumn(content: @Composable () -> Unit) {
 
 /** True when connected; otherwise shows a Connect button and returns false. */
 @Composable
-private fun connectedOrPrompt(vm: MainViewModel, onConnect: () -> Unit): Boolean {
+internal fun connectedOrPrompt(vm: MainViewModel, onConnect: () -> Unit): Boolean {
     val session by vm.session.state.collectAsStateWithLifecycle()
     if (session !is SessionState.Ready) {
         BigButton("Connect", onConnect)
@@ -241,115 +240,6 @@ private fun TestRow(t: MonitorTests.Test) {
             }
         }
     }
-}
-
-// ------------------------------------------------------------------ custom PIDs
-
-@Composable
-fun CustomPidsScreen(vm: MainViewModel) {
-    val st by vm.customPids.state.collectAsStateWithLifecycle()
-    var editing by remember { mutableStateOf<CustomPid?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val text = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-            if (text != null) vm.customPids.import(text)
-        }
-    }
-    ToolColumn {
-        Text(
-            "Enhanced values from any module: a read-only request (services 01, 21, 22, 1A) and a formula over the reply " +
-                "bytes A, B, C … Custom PIDs show up in Live data and Triggered capture.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton("Add PID", { adding = true }, Modifier.weight(1f))
-            BigOutlinedButton("Import CSV", { pick.launch(arrayOf("text/*", "*/*")) }, Modifier.weight(1f))
-        }
-        st.message?.let { Text(it, color = Palette.muted, style = MaterialTheme.typography.bodySmall) }
-        if (st.pids.isEmpty()) {
-            Text("No custom PIDs for ${vm.profile.displayName} yet.", color = Palette.muted)
-        } else {
-            SectionCard {
-                st.pids.forEachIndexed { i, p ->
-                    if (i > 0) HorizontalDivider(color = Palette.line)
-                    Row(
-                        Modifier.fillMaxWidth().clickable { editing = p }.heightIn(min = 56.dp).padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, color = Palette.ink)
-                            Text(
-                                "${p.header.ifEmpty { "default" }} · ${p.request} · ${p.formula}" + if (p.unit.isNotEmpty()) " ${p.unit}" else "",
-                                style = Mono.copy(fontSize = 12.sp), color = Palette.muted,
-                            )
-                            st.tested[p.id]?.let { Text(it, style = Mono.copy(fontSize = 13.sp), color = Palette.accent) }
-                        }
-                        TextButton(onClick = { vm.customPids.test(p) }, enabled = st.testing == null) {
-                            Text(if (st.testing == p.id) "…" else "Test")
-                        }
-                    }
-                }
-            }
-        }
-        Text(
-            "CSV import uses Torque's layout: Name, ShortName, ModeAndPID, Equation, Min, Max, Units, Header. " +
-                "Lines with requests that write or are not allowed are skipped.",
-            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-        )
-    }
-    if (adding || editing != null) {
-        CustomPidDialog(vm, editing, onDone = { adding = false; editing = null })
-    }
-}
-
-@Composable
-private fun CustomPidDialog(vm: MainViewModel, pid: CustomPid?, onDone: () -> Unit) {
-    var name by remember { mutableStateOf(pid?.name ?: "") }
-    var short by remember { mutableStateOf(pid?.short ?: "") }
-    var unit by remember { mutableStateOf(pid?.unit ?: "") }
-    var header by remember { mutableStateOf(pid?.header ?: if (vm.profile.can) "7E0" else "") }
-    var request by remember { mutableStateOf(pid?.request ?: "") }
-    var formula by remember { mutableStateOf(pid?.formula ?: "A") }
-    var problem by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDone,
-        containerColor = Palette.card,
-        title = { Text(if (pid == null) "Add PID" else "Edit PID") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(short, { short = it }, label = { Text("Short") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(unit, { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(header, { header = it.uppercase() }, label = { Text("Header") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(request, { request = it.uppercase() }, label = { Text("Request") }, singleLine = true, modifier = Modifier.weight(1.4f))
-                }
-                OutlinedTextField(formula, { formula = it }, label = { Text("Formula") }, singleLine = true, textStyle = Mono)
-                Text(
-                    "Header: 7E0 engine, 7D1 ESC (BK2), empty = default. Formula: A, B … are the bytes after the reply's echo, " +
-                        "e.g. (A*256+B)/4, signed(A), {A:3} for bit 3.",
-                    style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-                )
-                problem?.let { Text(it, color = Palette.bad) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                problem = vm.customPids.save(pid?.id, name, short, unit, header, request, formula)
-                if (problem == null) onDone()
-            }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                if (pid != null) TextButton(onClick = { vm.customPids.delete(pid); onDone() }) { Text("Delete", color = Palette.bad) }
-                TextButton(onClick = onDone) { Text("Cancel") }
-            }
-        },
-    )
 }
 
 // ------------------------------------------------------------------ triggered capture

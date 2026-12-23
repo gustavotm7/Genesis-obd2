@@ -223,6 +223,9 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) vm.connection.replay(uri)
             }
+            val pickRecord = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) vm.connection.openRecord(uri)
+            }
             SectionCard {
                 Label("Without a car")
                 Spacer(Modifier.height(8.dp))
@@ -233,6 +236,8 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                     Spacer(Modifier.height(8.dp))
                     BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
                 }
+                Spacer(Modifier.height(8.dp))
+                BigOutlinedButton("Open a car record", { pickRecord.launch(arrayOf("text/*", "*/*")) })
                 // Recorded drives are wheel-counter logs, for cars that have those mapped.
                 if (vm.profile.wheels == null) return@SectionCard
                 Spacer(Modifier.height(8.dp))

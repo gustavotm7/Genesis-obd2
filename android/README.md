@@ -102,7 +102,7 @@ app/src/main/java/io/github/gustavotm7/obd/
               DemoTransport (scripted lap, or replay of a recorded log)
   elm/        ElmParser, ElmSession (single queue, '>' detection, timeouts, stop-then-init, probe)
   can/        CanMonitor (ATMA windows, one-ID filter, stop with one character),
-              CanExplorer (discovery bursts, A/B capture), ByteDiff (ranking)
+              CanExplorer (discovery bursts, A/B capture), ByteDiff (ranking), ScaleHint
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
   diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), ModuleClient (any module, KWP/UDS),
@@ -112,7 +112,8 @@ app/src/main/java/io/github/gustavotm7/obd/
               Poller makes sure only one loop reads the car
   workflows/  Guided procedures and their analysis
   report/     Inspection report (sections, PDF)
-  support/    Crash record, problem report, removal of private data
+  support/    Crash record, problem report, removal of private data, CarRecord (a car's replies as a file)
+  procedures/ Recorder and player for active procedures; simulated car only, not in the release build
   track/      Tracks, lap timer
   safety/     CommandGuard (allow / confirm / block)
   log/        SessionLogger (CSV created at app start), LogReader (app and web-tool CSVs)
@@ -122,11 +123,30 @@ app/src/main/java/io/github/gustavotm7/obd/
   gps/        GpsSpeed (calibration)
   bt/         BLE scanner, paired devices, permissions
   obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN),
-              LiveReader (any mix of values in one read)
+              LiveReader (any mix of values in one read), CustomPid (formulas, trust), Obdb (import)
   ui/         The screens (Compose). MainViewModel only hands them the controllers
 ```
 
 ## Changelog
+
+### Closing the gaps, first part
+
+See [the plan](../docs/closing_gaps_plan.md). Tested on simulated cars only so far.
+
+- **Tools → Adapter check, car record:** tests what the adapter can do, and writes everything the car
+  answered in this session as a text file to share, without the last 6 characters of the VIN. **Connect →
+  Open a car record** opens such a file as a simulated car. Files in `testdata/cars` are replayed by the
+  tests; [docs/coverage.md](../docs/coverage.md) lists the cars.
+- **Custom PIDs** also import [OBDb](https://github.com/OBDb) signal sets (the user picks the file; the data is
+  CC BY-SA 4.0 and not bundled). The app asks the car first and offers only the values it answers.
+- Every custom PID says how far it can be trusted: *confirmed on this car*, *on another car*, *reported by
+  others* or *a guess*. Live data marks the ones not confirmed on the connected car.
+- **Tools → Value finder:** reads a module's data blocks (services 21 and 22), compares two states of the
+  car, suggests a scale from standard values, and saves a byte as a custom PID. It works only with the car
+  standing still.
+- **Procedures (debug build only):** listens to another scan tool on the same bus and saves what it did as a
+  readable script. Playing works **on the demo car only**. The terminal still refuses those commands.
+- The VIN in the docs, tests and demo is now a made-up one.
 
 ### First version for other people (MVP)
 

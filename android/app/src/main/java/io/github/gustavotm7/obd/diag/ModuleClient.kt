@@ -4,6 +4,8 @@ import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.safety.CommandGuard
+import io.github.gustavotm7.obd.safety.GuardDecision
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import java.io.IOException
 import kotlinx.coroutines.NonCancellable
@@ -69,6 +71,17 @@ class ModuleClient(
             msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
         }
         return msg to r.text.ifEmpty { r.error?.text ?: "" }
+    }
+
+    /**
+     * Sends read-only [requests] (services 21 and 22) one after the other. [onReply] gets the reply
+     * to each, or null when there was none; it returns false to stop.
+     */
+    suspend fun readBlocks(req: String, resp: String, requests: List<String>, onReply: (String, List<Int>?) -> Boolean) {
+        require(requests.all { it.take(2) in setOf("21", "22") && CommandGuard.check(it) is GuardDecision.Allowed }) { "Only reads (21, 22) are allowed" }
+        withModule(req, resp) {
+            for (r in requests) if (!onReply(r, message(r).first)) break
+        }
     }
 
     /**

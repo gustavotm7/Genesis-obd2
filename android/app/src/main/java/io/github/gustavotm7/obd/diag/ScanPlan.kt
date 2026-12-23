@@ -11,6 +11,9 @@ data class Address(val req: String, val resp: String) {
         /** The usual pairing: the reply comes from request + 8. */
         fun plus8(req: Int) = Address("%03X".format(req), "%03X".format(req + 8))
 
+        /** The module that listens on [req] (3 or 8 hex digits). */
+        fun of(req: String): Address = if (req.length == 8) ext29(req.substring(4, 6).toInt(16)) else plus8(req.toInt(16))
+
         /** ISO 15765-4 29-bit physical addressing: 18DA[target]F1 → 18DAF1[target]. */
         fun ext29(target: Int) = Address("18DA%02XF1".format(target), "18DAF1%02X".format(target))
     }

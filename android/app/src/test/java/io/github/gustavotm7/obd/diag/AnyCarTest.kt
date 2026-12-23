@@ -42,13 +42,13 @@ class AnyCarTest {
     }
 
     @Test fun brands() {
-        assertEquals(Brand.HYUNDAI_KIA, Makes.brand("KMHHT6KD4EU115970"))
+        assertEquals(Brand.HYUNDAI_KIA, Makes.brand("KMHHT6KD4EU100000"))
         assertEquals(Brand.VW_GROUP, Makes.brand("WVWZZZAUZHW000001"))
         assertEquals(Brand.HONDA, Makes.brand("SHHFK7H50KU000001"))
         assertEquals(Brand.TOYOTA, Makes.brand("JTDKB20U093000001"))
         assertEquals(Brand.OTHER, Makes.brand("XYZ"))
         assertEquals(Brand.OTHER, Makes.brand(null))
-        assertEquals(Vehicles.GenesisBK2, Vehicles.forVin("KMHHT6KD4EU115970"))
+        assertEquals(Vehicles.GenesisBK2, Vehicles.forVin("KMHHT6KD4EU100000"))
         assertNull(Vehicles.forVin("WVWZZZAUZHW000001"))
     }
 

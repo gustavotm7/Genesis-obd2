@@ -3,6 +3,9 @@
 Written 2026-12-23. Follows `mvp_plan.md` (the first public version) and sets the order for what is
 left of `pro_features_plan.md` (phases 6 to 9, which hold the technical detail).
 
+**Status, 2026-12-23:** steps 1, 2 and 5 are built, and so is the recorder and player part of step 8. All of
+it is tested on simulated cars only. Next is step 3, car session 1.
+
 ## The goal
 
 Not "everything a dealer tool does". The goal is: **on the cars we support, a home mechanic only needs
@@ -43,9 +46,11 @@ The code can already talk to many cars. What is missing is evidence, and a way t
 
 Two sources, one rule: **a value from anywhere is a candidate until it is confirmed on a car.**
 
-1. **Import public data.** [OBDb](https://github.com/OBDb) publishes maker-specific values per model and
-   has a repository for the **Hyundai Genesis Coupe**. Its content has not been checked yet; that is
-   the first step. The Honda Civic file was checked:
+1. **Import public data.** [OBDb](https://github.com/OBDb) publishes maker-specific values per model. Its
+   **Hyundai Genesis Coupe file is empty.** The file for the whole Hyundai make has 1,592 values in 150
+   requests, with no model years, and all of it is still marked as to be confirmed. It includes wheel
+   speeds, steering angle and brake switch, but nothing says that a BK2 answers any of them. The app
+   therefore asks the car first and shows only what answers. The Honda Civic file:
    - All 266 requests are short service-22 reads, which the app already allows and the adapter can send.
    - It is thin for older cars. For a 2008 Civic it offers 286 values, and all but 26 are marked as
      still to be confirmed. For 2018 it is 116 of 265.
@@ -78,7 +83,8 @@ comes from recording a real tool doing that job on that car.
    an OBDLink (STN) adapter is the fallback.
 3. **Recorder, then player (app).** A recording becomes a readable script: exact bytes, expected
    replies, preconditions, stop steps, time limit. It runs against a simulated ESC first, including
-   lost link and missing reply.
+   lost link and missing reply. **Built.** The player refuses every real car, and there is no setting to
+   change that: playing on a car is a separate decision, made with a real recording on the table.
 4. **Enable one function at a time**, least risk first:
    1. a harmless recorded read, to prove the player;
    2. cooling fan test, if the tool offers it;
@@ -97,16 +103,16 @@ comes from recording a real tool doing that job on that car.
 
 | Step | What | Who | Go on when |
 |---|---|---|---|
-| 1 | Car record, adapter check, simulated cars from records | Claude | Tests pass; the Genesis is the first record |
-| 2 | OBDb import with confidence labels; check the Genesis Coupe data | Claude | Values appear in Live, marked "reported by others" |
+| 1 ✓ | Car record, adapter check, simulated cars from records | Claude | Built; the first real record comes from step 3 |
+| 2 ✓ | OBDb import with confidence labels; check the Genesis Coupe data | Claude | Built; values show in Live, marked "not confirmed" |
 | 3 | **Car session 1:** 10-minute check, car record, confirm the imported values | You, about one visit to the car | We know which values are right |
 | 4 | Beta round B: 3 to 5 people send car records | You and testers | 5 cars on record |
-| 5 | Data-block learning tool | Claude | Works on the demo car |
+| 5 ✓ | Data-block learning tool (Tools → Value finder) | Claude | Built; works on the demo car |
 | 6 | **Car session 2:** steering, brake and boost values | You | Gap 2 target met |
 | 7 | **Tool session:** compare coverage, record functions through the splitter | You, with a borrowed or shop tool | At least one clean recording |
-| 8 | Player and first function on the simulated ESC, then the car | Both | Gap 3 target met |
+| 8 | Player on the simulated ESC (✓ built), then the first function on the car | Both | Gap 3 target met |
 
-Steps 1 and 2 need no car and can start now. Step 7 does two jobs at once (gap 1 comparison and gap 3
+Step 7 does two jobs at once (gap 1 comparison and gap 3
 recordings), so it is worth waiting for a tool that is known to work on a BK2.
 
 **If something fails:** each gap stands alone. If no tool can be recorded, gap 3 stops and the app is

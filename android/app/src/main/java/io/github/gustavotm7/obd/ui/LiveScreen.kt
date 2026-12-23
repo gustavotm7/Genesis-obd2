@@ -114,7 +114,7 @@ fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 val traceIndex = st.graphed.indexOf(id)
                 LiveRow(
                     short = Virtual.short(id),
-                    name = Virtual.name(id),
+                    name = Virtual.name(id) + vm.customPids.warning(id),
                     unit = Virtual.unit(id),
                     value = st.values[id],
                     min = st.min[id], max = st.max[id],

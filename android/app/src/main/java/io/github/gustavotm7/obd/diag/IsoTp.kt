@@ -18,6 +18,11 @@ object IsoTp {
         "^(?:(?:[0-9A-F]{3}|[0-9A-F]{8})\\s+)?(?:03\\s+)?7F\\s+[0-9A-F]{2}\\s+78(?:\\s+[0-9A-F]{2})*$", RegexOption.IGNORE_CASE,
     )
 
+    private val ID29 = Regex("^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ", RegexOption.IGNORE_CASE)
+
+    /** With 29-bit headers the adapter prints "18 DA F1 10 …": joins the ID into one token. */
+    fun joinId29(line: String): String = ID29.replace(line.trim(), "$1$2$3$4 ")
+
     /** True for a reply that is only "response pending": the module needs more time. */
     fun isPending(msg: List<Int>?): Boolean = msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78
 

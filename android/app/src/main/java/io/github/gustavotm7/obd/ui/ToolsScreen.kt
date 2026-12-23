@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.can.DiffRank
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.vehicles.SignalMapping
@@ -53,10 +54,24 @@ enum class ToolId(val title: String, val subtitle: String, val advanced: Boolean
     CAPTURE("Triggered capture", "Save the seconds around a condition, for intermittent faults"),
     WHEELS("Wheel speed monitor", "4B1 counters, fault onsets, drive report, calibration"),
     TRACK("Track (lap timer)", "GPS rate check, start/finish and sectors, laps live and from logs"),
+    CAR_RECORD("Adapter check, car record", "What this adapter can do; what this car answers, to share"),
     CUSTOM_PIDS("Custom PIDs", "Enhanced PIDs with formulas, Torque CSV import", advanced = true),
+    FINDER("Value finder", "Read a module's data blocks, compare two states, save the byte", advanced = true),
     TERMINAL("Terminal", "Guarded raw ELM / OBD / KWP / UDS commands", advanced = true),
     EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings", advanced = true),
     LINK("Link speed", "Response digit, timeout and BLE priority: test and tune", advanced = true),
+    PROCEDURES("Procedures (test build)", "Record another scan tool; play back on the demo car only", advanced = true);
+
+    companion object {
+        /** The procedure recorder is an experiment: it is not in the public (release) build. */
+        fun shown(wheels: Boolean): List<ToolId> = entries.filter {
+            when (it) {
+                WHEELS -> wheels
+                PROCEDURES -> BuildConfig.DEBUG
+                else -> true
+            }
+        }
+    }
 }
 
 @Composable
@@ -106,7 +121,7 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 SectionTitle(group.title)
                 list.forEach { w -> HubRow(w.title, w.subtitle) { if (connected) vm.workflows.start(w) else onConnect() } }
             }
-            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.groupBy { it.advanced }.forEach { (advanced, list) ->
+            ToolId.shown(vm.wheels.supported).groupBy { it.advanced }.forEach { (advanced, list) ->
                 SectionTitle(if (advanced) "Advanced" else "Instruments")
                 list.forEach { t -> HubRow(t.title, t.subtitle) { vm.openTool(t) } }
             }
@@ -129,10 +144,13 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             ToolId.TERMINAL -> TerminalScreen(vm)
             ToolId.EXPLORER -> ExplorerScreen(vm)
             ToolId.MONITORS -> MonitorTestsScreen(vm, onConnect)
-            ToolId.CUSTOM_PIDS -> CustomPidsScreen(vm)
+            ToolId.CUSTOM_PIDS -> CustomPidsScreen(vm, onConnect)
+            ToolId.CAR_RECORD -> CarRecordScreen(vm, onConnect)
+            ToolId.FINDER -> ValueFinderScreen(vm, onConnect)
             ToolId.CAPTURE -> CaptureScreen(vm, onConnect)
             ToolId.LINK -> LinkSpeedScreen(vm, onConnect)
             ToolId.TRACK -> TrackScreen(vm)
+            ToolId.PROCEDURES -> ProceduresScreen(vm, onConnect)
         }
     }
 }
@@ -250,13 +268,14 @@ private fun ExplorerScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun RankRow(r: DiffRank, onMap: () -> Unit) {
+internal fun RankRow(r: DiffRank, note: String? = null, onMap: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onMap).padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(r.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("%.1f".format(Locale.US, r.score), color = Palette.muted, style = MaterialTheme.typography.labelMedium)
         }
         Text(r.summary(), style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.accent) }
     }
 }
 

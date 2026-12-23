@@ -41,12 +41,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val linkTest = c.linkTest
     val monitors = c.monitors
     val customPids = c.customPids
+    val finder = c.finder
+    val procedures = c.procedures
     val vinLookup = c.vinLookup
     val workflows = c.workflows
     val terminal = c.terminal
     val explorer = c.explorer
     val logAnalysis = c.logAnalysis
     val reports = c.reports
+    val records = c.records
 
     private val support = (app as ObdApp).support
     private val _crash = MutableStateFlow(support.crash != null)

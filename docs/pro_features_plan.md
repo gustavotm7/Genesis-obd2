@@ -55,7 +55,7 @@ that acts on the car only runs as a **procedure**:
 1. **One procedure per function**, stored as a reviewed script: module, session, exact request
    bytes, expected replies, timing, and how to stop it. No free-form `2F`/`31`/`3B` from the
    terminal, ever.
-2. **Bound to the car:** a procedure learned on your Genesis (VIN `KMHHT6KD4EU115970`, ESC
+2. **Bound to the car:** a procedure learned on your Genesis (VIN `KMHHT6KD4EU100000`, ESC
    identification from `1A`) only runs when the VIN and the module identification match.
 3. **Preconditions checked live before and during:**
    - standstill: 4B1 wheel speeds 0 and `010D` = 0;

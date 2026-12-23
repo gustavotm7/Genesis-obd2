@@ -69,7 +69,7 @@ class ModuleScanTest {
         assertEquals("94011-2M000", byReq.getValue("7C6").partNumber)
         assertEquals("UDS", byReq.getValue("7C6").codes!!.protocol) // and to UDS codes
         assertTrue(found.all { it.codes!!.ok && it.codes.codes.isEmpty() })
-        assertEquals("KMHHT6KD4EU115970", byReq.getValue("7E0").ident.first { it.label == "VIN" }.text)
+        assertEquals("KMHHT6KD4EU100000", byReq.getValue("7E0").ident.first { it.label == "VIN" }.text)
 
         // Clearing one module uses the UDS fallback where KWP is refused.
         assertTrue(scanner.clearCodes(byReq.getValue("7C6")).ok)

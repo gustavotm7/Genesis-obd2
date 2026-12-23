@@ -135,4 +135,73 @@ class ControllersTest {
         c.terminal.submit(listOf("04"))
         until("asked first") { c.terminal.pending.value != null }
     }
+
+    /** Someone else's file, tried on this car, saved, and confirmed on it. */
+    @Test fun obdbFileToConfirmedValue() = runBlocking {
+        c.diag.autoScan.set(false)
+        g.customPids = emptyList()
+        g.session.connect(DemoTransport(speedKmh = 20.0, responseDelayMs = 1, startMonitoring = false), g.profile)
+        c.customPids.import("""{"commands":[
+            {"hdr":"7D1","rax":"7D9","cmd":{"21":"01"},"signals":[
+              {"id":"S","name":"Speed","fmt":{"bix":32,"len":8,"max":255,"unit":"kilometersPerHour"}},
+              {"id":"W","name":"Wrong","fmt":{"bix":24,"len":8,"max":20}}]},
+            {"hdr":"7D1","rax":"7D9","cmd":{"21":"77"},"signals":[{"id":"N","name":"Not there","fmt":{"len":8}}]}]}""")
+        c.customPids.tryCandidates()
+        until("the file was tried") { c.customPids.state.value.candidates?.tried == true && c.customPids.state.value.busy == null }
+        val r = c.customPids.state.value.candidates!!
+        assertEquals(listOf("Speed" to 20.0), r.found.map { it.signal.pid.name to it.value })
+        assertEquals(1, r.answered)
+        assertEquals(1, r.implausible)
+        c.customPids.tick(0)
+        c.customPids.saveTicked()
+        val p = g.customPids.single()
+        assertEquals("reported by others", p.trustLabel(c.customPids.car))
+        assertNotNull("the VIN is not known yet", c.customPids.save(p, confirmed = true))
+
+        c.diag.scan()
+        until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
+        assertEquals(" · not confirmed", c.customPids.warning(p.id))
+        assertNull(c.customPids.save(p, confirmed = true))
+        assertEquals("", c.customPids.warning(p.id))
+        assertNull(c.customPids.save(g.customPids.single().copy(formula = "D"), confirmed = false)) // another formula: a new guess
+        assertEquals("a guess", g.customPids.single().trustLabel(c.customPids.car))
+        c.customPids.delete(g.customPids.single())
+    }
+
+    @Test fun findsTheBrakeSwitch() = runBlocking {
+        val demo = DemoTransport(speedKmh = 0.0, responseDelayMs = 1, startMonitoring = false)
+        c.diag.autoScan.set(false)
+        g.session.connect(demo, g.profile)
+        delay(300) // the controllers forget the last car first, which would cancel a scan
+        c.diag.scan()
+        scanned(DemoCar.GENESIS)
+        c.finder.choose(c.diag.scan.value.modules.first { it.req == "7D1" })
+        fun done() = c.finder.state.value.busy == null
+        c.finder.sweep()
+        until("blocks read") { done() && c.finder.state.value.swept }
+        assertEquals(setOf("2101", "2102"), c.finder.state.value.blocks.keys)
+        c.finder.capture(first = true)
+        until("A") { done() && c.finder.state.value.a != null }
+        demo.demoBrake = true
+        c.finder.capture(first = false)
+        until("B") { done() && c.finder.state.value.b != null }
+        val p = c.finder.pid(c.finder.state.value.rows.first())
+        assertEquals(listOf("7D1", "2101", "F"), listOf(p.header, p.request, p.formula))
+        // Standing still, no live value changed, so nothing is suggested for the scale.
+        assertTrue(c.finder.state.value.rows.all { it.hint == null })
+    }
+
+    @Test fun carRecordIsWritten() = runBlocking {
+        c.diag.autoScan.set(false)
+        connect(DemoCar.VW_11BIT)
+        delay(300)
+        assertNull("nothing scanned yet", c.records.write())
+        c.diag.scan()
+        scanned(DemoCar.VW_11BIT)
+        val text = c.records.write()!!.readText()
+        val r = io.github.gustavotm7.obd.support.CarRecord.decode(text)
+        assertTrue(text, r.name.contains("demo") && r.modules.size == c.diag.scan.value.modules.size && r.replies.size > 20)
+        assertTrue(r.facts.any { it.key.startsWith("adapter check") })
+        assertTrue(text, !text.contains(DemoCar.VW_11BIT.vin.takeLast(6)))
+    }
 }

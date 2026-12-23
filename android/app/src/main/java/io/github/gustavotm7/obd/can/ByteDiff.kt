@@ -74,8 +74,11 @@ object ByteDiff {
             val fa = a.getValue(id)
             val fb = b.getValue(id)
             val width = minOf(fa.maxOfOrNull { it.size } ?: 0, fb.maxOfOrNull { it.size } ?: 0)
+            // A pair with a byte that never moves is that other byte alone, times 256.
+            val moves = BooleanArray(width) { i -> (field(fa, i, 1) + field(fb, i, 1)).distinct().size > 1 }
             for (length in 1..2) {
                 for (start in 0..width - length) {
+                    if (length == 2 && !(moves[start] && moves[start + 1])) continue
                     val modulo = if (length == 1) 256 else 65536
                     val sa = stats(field(fa, start, length), modulo) ?: continue
                     val sb = stats(field(fb, start, length), modulo) ?: continue

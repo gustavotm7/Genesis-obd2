@@ -55,8 +55,8 @@ class ObdTest {
     }
 
     @Test fun vinHelpers() {
-        assertEquals(2014, ObdService.modelYear("KMHHT6KD4EU115970"))
-        assertEquals("Hyundai (Korea)", ObdService.maker("KMHHT6KD4EU115970"))
+        assertEquals(2014, ObdService.modelYear("KMHHT6KD4EU100000"))
+        assertEquals("Hyundai (Korea)", ObdService.maker("KMHHT6KD4EU100000"))
     }
 
     private fun connected(): Triple<ElmSession, SessionLogger, CoroutineScope> = runBlocking {
@@ -70,7 +70,7 @@ class ObdTest {
     @Test fun engineOnTheDemoEcu() = runBlocking {
         val (s, log, _) = connected()
         val obd = ObdService(s, log, Vehicles.GenesisBK2)
-        assertEquals("KMHHT6KD4EU115970", obd.vin())
+        assertEquals("KMHHT6KD4EU100000", obd.vin())
         val sup = obd.supportedPids()
         assertTrue(sup.containsAll(listOf(0x0C, 0x0D, 0x24, 0x33, 0x42, 0x5C)))
         val live = obd.readLive(Pids.LIVE.filter { it in sup })
@@ -93,7 +93,7 @@ class ObdTest {
         mon.start()
         delay(1500)
         val obd = ObdService(s, log, Vehicles.GenesisBK2)
-        assertEquals("KMHHT6KD4EU115970", obd.vin()) // needs CAF1 and no ATCRA4B1 filter
+        assertEquals("KMHHT6KD4EU100000", obd.vin()) // needs CAF1 and no ATCRA4B1 filter
         delay(1500)
         assertTrue("monitor still receiving: ${mon.state.value.status}", mon.state.value.framesPerS > 20)
         mon.stop()

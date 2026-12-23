@@ -9,6 +9,7 @@ import io.github.gustavotm7.obd.bt.CompanionPairing
 import io.github.gustavotm7.obd.bt.FoundDevice
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.log.LogReader
+import io.github.gustavotm7.obd.support.CarRecord
 import io.github.gustavotm7.obd.log.RecordedFrame
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.transport.BleTransport
@@ -104,6 +105,9 @@ class ConnectionController(private val g: AppGraph, private val app: Application
 
     fun connectDemo(car: DemoCar = DemoCar.GENESIS) = open(DemoTransport(scripted = true, faults = true, car = car))
 
+    /** A demo car standing still with the engine running, for what must not run while moving. */
+    fun connectParkedDemo() = open(DemoTransport(speedKmh = 0.0))
+
     fun disconnect() {
         g.scope.launch { g.session.disconnect() }
     }
@@ -114,6 +118,22 @@ class ConnectionController(private val g: AppGraph, private val app: Application
     }
 
     // ---------------------------------------------------------------- replays
+
+    /** Opens a car record (see [CarRecord]) as a simulated car. */
+    fun openRecord(uri: Uri) {
+        stopScan()
+        g.scope.launch {
+            val record = runCatching { CarRecord.decode(readText(uri)) }.getOrElse {
+                _replayError.value = it.message
+                return@launch
+            }
+            _replayError.value = null
+            g.session.connect(DemoTransport(record = record), g.profile)
+        }
+    }
+
+    private fun readText(uri: Uri): String =
+        runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty()
 
     /** Replays a log the user picked. */
     fun replay(uri: Uri) = replay { readLog(uri) }
@@ -158,8 +178,7 @@ class ConnectionController(private val g: AppGraph, private val app: Application
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull() ?: uri.lastPathSegment ?: "log"
-        val text = runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
-        return name to frames(text.orEmpty())
+        return name to frames(readText(uri))
     }
 
     // ---------------------------------------------------------------- last adapter

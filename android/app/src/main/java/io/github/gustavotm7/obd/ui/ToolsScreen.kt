@@ -150,7 +150,7 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             ToolId.CAPTURE -> CaptureScreen(vm, onConnect)
             ToolId.LINK -> LinkSpeedScreen(vm, onConnect)
             ToolId.TRACK -> TrackScreen(vm)
-            ToolId.PROCEDURES -> ProceduresScreen(vm, onConnect)
+            ToolId.PROCEDURES -> if (BuildConfig.DEBUG) ProceduresScreen(vm, onConnect)
         }
     }
 }

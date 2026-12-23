@@ -42,7 +42,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val monitors = c.monitors
     val customPids = c.customPids
     val finder = c.finder
-    val procedures = c.procedures
+    val procedures get() = c.procedures
     val vinLookup = c.vinLookup
     val workflows = c.workflows
     val terminal = c.terminal

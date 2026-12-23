@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
+import io.github.gustavotm7.obd.vin.Brand
+
 /**
  * Descriptions of common generic (SAE J2012) codes, and what a code's structure says when the
  * code itself is not listed. Only generic codes are here: manufacturer codes (P1xxx, most B/C/U
@@ -134,13 +136,28 @@ object DtcDescriptions {
     }
 
     /**
-     * Code lists the user imported for the car's make (brand codes such as P1xxx, B1xxx, C1xxx),
-     * set when the VIN is known. They come before the generic list.
+     * Maker codes confirmed on a real car. They hold for that maker only: C1207 is something else
+     * on another make. C1206 vs C1207 matters: open/short means the wiring or sensor circuit is
+     * broken; range/performance means the circuit is fine but the signal is implausible.
      */
-    @Volatile var custom: Map<String, String> = emptyMap()
+    private val BY_BRAND: Map<Brand, Map<String, String>> = mapOf(
+        Brand.HYUNDAI_KIA to mapOf(
+            "C1206" to "RL wheel speed sensor: open or short circuit (wiring or sensor circuit broken)",
+            "C1207" to "RL wheel speed sensor: range/performance (circuit intact, signal implausible)",
+            "C1513" to "Brake light switch",
+        ),
+    )
 
-    /** Known description, or null: imported brand list, then vehicle-specific ([Dtc.DESCRIPTIONS]), then generic. */
-    fun describe(code: String): String? = custom[code] ?: Dtc.DESCRIPTIONS[code] ?: GENERIC[code]
+    /** Maker codes for the connected car: the list the user imported, then the confirmed ones. */
+    @Volatile private var maker: Map<String, String> = emptyMap()
+
+    /** Sets whose maker codes apply (from the VIN or the vehicle profile), plus the user's own list for it. */
+    fun useFor(brand: Brand, imported: Map<String, String>) {
+        maker = BY_BRAND[brand].orEmpty() + imported
+    }
+
+    /** Known description, or null. Maker codes are described only for the maker they belong to. */
+    fun describe(code: String): String? = maker[code] ?: GENERIC[code]
 
     /**
      * Common failure types (the third byte of a UDS code, e.g. C1012-2F), as widely used from SAE

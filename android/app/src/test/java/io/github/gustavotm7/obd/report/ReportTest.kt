@@ -10,6 +10,7 @@ import io.github.gustavotm7.obd.obd.EcuCodes
 import io.github.gustavotm7.obd.obd.EngineCodes
 import io.github.gustavotm7.obd.obd.Readiness
 import io.github.gustavotm7.obd.obd.VehicleInfo
+import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.workflows.Finding
 import io.github.gustavotm7.obd.workflows.Severity
 import org.junit.After
@@ -19,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReportTest {
-    @After fun reset() { DtcDescriptions.custom = emptyMap() }
+    @After fun reset() = DtcDescriptions.useFor(Brand.OTHER, emptyMap())
 
     private fun input() = ReportInput(
         title = "Pre-purchase inspection", createdMs = 1_766_000_000_000, profileName = "Any OBD-II car (auto-detect)",
@@ -66,6 +67,16 @@ class ReportTest {
         assertEquals("Check-engine light is on", (first.lines[1] as Line.Item).title)
     }
 
+    @Test fun unreadIsNeverReportedAsClean() {
+        val none = EngineCodes(emptyList(), emptyList(), emptyList(), emptyList(), storedRead = false)
+        val airbag = ModuleInfo("7D2", "7DA", "Airbag (SRS)", NameSource.LIKELY, null, emptyList(), DiagResult(false, message = "no reply"))
+        val s = InspectionReport.sections(ReportInput("Vehicle health report", 0, "x", engine = none, modules = listOf(airbag)))
+        val items = s.flatMap { it.lines }.filterIsInstance<Line.Item>()
+        assertTrue(items.none { it.severity == Severity.OK })
+        assertTrue(items.any { it.title == "No fault codes found, but 2 system(s) could not be read" })
+        assertTrue(items.any { it.title.startsWith("Airbag (SRS) (7D2): codes could not be read") })
+    }
+
     @Test fun textVersion() {
         val t = InspectionReport.text(input())
         assertTrue(t.startsWith("Pre-purchase inspection — OBD Bench"))
@@ -88,8 +99,8 @@ class ReportTest {
         assertEquals(setOf("C1207", "C1513", "P1326"), m.keys)
         assertEquals("Brake light switch", m["C1513"])
         assertEquals(2, skipped)
-        assertNull(Dtc("C1207", 0, Dtc.Protocol.KWP).let { DtcDescriptions.custom["C1207"] })
-        DtcDescriptions.custom = m
+        DtcDescriptions.useFor(Brand.HYUNDAI_KIA, m)
+        assertEquals("RL wheel speed sensor range/performance", Dtc("C1207", 0, Dtc.Protocol.KWP).description) // the user's list wins
         assertEquals("Knock sensor detection system", Dtc("P1326", 0, Dtc.Protocol.OBD).description)
         assertEquals("signal erratic", DtcDescriptions.failureType(0x2F))
         assertNull(DtcDescriptions.failureType(0xEE))

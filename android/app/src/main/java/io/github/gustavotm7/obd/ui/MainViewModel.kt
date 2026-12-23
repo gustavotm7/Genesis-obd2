@@ -758,7 +758,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun useCodeListFor(vin: String?) {
         val brand = io.github.gustavotm7.obd.diag.ScanPlan.brandFor(io.github.gustavotm7.obd.vin.Makes.brand(vin), profile)
-        io.github.gustavotm7.obd.diag.DtcDescriptions.custom = g.codeList(brand)
+        io.github.gustavotm7.obd.diag.DtcDescriptions.useFor(brand, g.codeList(brand))
     }
 
     /** Adds a CSV code list (code, description) for the car's make; later imports add to it. */
@@ -767,7 +767,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val (read, skipped) = io.github.gustavotm7.obd.diag.DtcDescriptions.parseList(text)
         val merged = g.codeList(brand) + read
         g.saveCodeList(brand, merged)
-        io.github.gustavotm7.obd.diag.DtcDescriptions.custom = merged
+        io.github.gustavotm7.obd.diag.DtcDescriptions.useFor(brand, merged)
         _scan.update {
             it.copy(
                 message = "${read.size} code description(s) added for ${brand.label} (${merged.size} in total)" +

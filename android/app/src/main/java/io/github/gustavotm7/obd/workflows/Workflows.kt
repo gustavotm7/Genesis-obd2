@@ -290,7 +290,7 @@ class PrePurchaseWorkflow(
         val dashKm = input.filter { it.isDigit() }.toIntOrNull()
         fun busy(text: String, p: Float?) = show(StepView(3, steps, "Checking", text, progress = p))
         busy("Scanning all systems…", 0f)
-        val modules = scanner.scan(profile.busIds, onProgress = { p -> busy(p.text(), p.fraction) })
+        val modules = scanner.scan(profile.busIds, everyKnownModule = true, onProgress = { p -> busy(p.text(), p.fraction) })
         busy("Reading the engine…", null)
         val codes = obd.codes()
         val readiness = obd.readiness()
@@ -303,9 +303,15 @@ class PrePurchaseWorkflow(
         val monitors = runCatching { obd.monitorReport() }.getOrNull()
 
         val bySystem = LinkedHashMap<String, List<String>>()
-        bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
+        val unread = mutableListOf<String>()
+        if (!codes.storedRead) unread += "Engine"
+        if (codes.storedRead || codes.stored.isNotEmpty() || codes.pending.isNotEmpty()) bySystem["Engine"] = (codes.stored + codes.pending + codes.permanent).map { it.code }.distinct()
         codes.others.forEach { o -> bySystem["${o.name} (OBD-II)"] = o.all.map { it.code } }
-        modules.forEach { m -> bySystem["${m.name} (${m.req})"] = m.codes?.codes?.map { it.code } ?: emptyList() }
+        for (m in modules) {
+            val name = "${m.name} (${m.req})"
+            // 7E0/7E1 also answer OBD-II, where their codes were already read.
+            if (m.codes?.ok == true) bySystem[name] = m.codes.codes.map { it.code } else if (!m.obdEcu) unread += name
+        }
         return PrePurchaseAnalysis.evaluate(
             PrePurchaseData(
                 vinEcu = vin,
@@ -323,6 +329,8 @@ class PrePurchaseWorkflow(
                 dashKm = dashKm,
                 ecuOdometerKm = info?.odometerKm,
                 info = info,
+                unread = unread,
+                readinessRead = readiness != null,
             ).also { d ->
                 data = d
                 modulesRead = modules

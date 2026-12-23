@@ -49,7 +49,7 @@ class AppGraph(context: Context) {
         initialTuning = io.github.gustavotm7.obd.obd.LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
         saveTuning = { prefs.edit().putString("tuning_${profile.id}", it.encode()).apply() },
     )
-    val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile)
+    val explorer = io.github.gustavotm7.obd.can.CanExplorer(session, logger, profile) { obd.restoreCommands() }
     /** Modules found per car (by VIN) and which ones to read in routine scans. */
     val moduleStore = io.github.gustavotm7.obd.diag.ModuleStore(
         get = { prefs.getString(it, null) },
@@ -86,6 +86,9 @@ class AppGraph(context: Context) {
         }
 
     init {
+        // A car-specific profile knows its maker before the VIN is read.
+        val brand = io.github.gustavotm7.obd.diag.ScanPlan.brandFor(io.github.gustavotm7.obd.vin.Brand.OTHER, profile)
+        io.github.gustavotm7.obd.diag.DtcDescriptions.useFor(brand, codeList(brand))
         io.github.gustavotm7.obd.obd.CustomPids.all =
             io.github.gustavotm7.obd.obd.CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
         logger.log(

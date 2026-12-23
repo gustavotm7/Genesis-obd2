@@ -2,6 +2,7 @@ package io.github.gustavotm7.obd.obd
 
 import io.github.gustavotm7.obd.diag.Dtc
 import io.github.gustavotm7.obd.diag.IsoTp
+import io.github.gustavotm7.obd.elm.ElmError
 import io.github.gustavotm7.obd.elm.ElmResponse
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
@@ -17,6 +18,8 @@ data class EngineCodes(
     val notes: List<String>,
     /** Other OBD-II ECUs that answered (transmission, hybrid …), each with its own codes. */
     val others: List<EcuCodes> = emptyList(),
+    /** False when stored codes could not be read: then an empty list does not mean "no codes". */
+    val storedRead: Boolean = true,
 ) {
     /** Every code from every OBD-II ECU, engine first. */
     val all: List<Dtc> get() = (stored + pending + permanent + others.flatMap { it.all }).distinctBy { it.code }
@@ -115,6 +118,16 @@ class ObdService(
         setupGeneration = -1 // re-run the init so ATST goes back to the default
     }
 
+    /** Back to asking every OBD-II ECU at once. */
+    private val functionalHeader: String get() = if (is29) "ATSHDB33F1" else "ATSH7DF"
+
+    /** Where replies to a request header come from: 7E0 → 7E8, 18DA10F1 → 18DAF110; "" is the engine. */
+    private fun replyIdFor(header: String): String = when (header.length) {
+        3 -> "%03X".format(header.toInt(16) + 8)
+        8 -> header.take(4) + header.takeLast(2) + header.substring(4, 6)
+        else -> ecu
+    }
+
     /** The engine ECU's reply ID: 7E8 on 11-bit CAN, 18DAF110 on 29-bit. */
     private val ecu: String get() = if (is29) "18DAF110" else "7E8"
 
@@ -144,6 +157,9 @@ class ObdService(
             supported = null
             ecuCount = null
             multiPidWorks = null
+            protocolNumber = null
+            isCan = profile.can
+            is29 = false
             if (_tuning.value.digit != DigitMode.UNTESTED) _tuning.value = _tuning.value.copy(digit = DigitMode.UNTESTED)
         }
         if (setupGeneration != session.generation || setupConn != conn) {
@@ -340,12 +356,12 @@ class ObdService(
         try {
             // Default-header PIDs first, then one ATSH per module.
             for ((header, group) in pids.groupBy { it.header.uppercase() }.toSortedMap()) {
-                val from = if (header.length == 3) "%03X".format(header.toInt(16) + 8) else ecu
+                val from = replyIdFor(header)
                 if (header.isNotEmpty()) {
-                    exec("ATSH$header")
+                    requestHeader(header).forEach { exec(it) }
                     headerChanged = true
                 } else if (headerChanged) {
-                    exec("ATSH7DF")
+                    exec(functionalHeader)
                     headerChanged = false
                 }
                 for (p in group) {
@@ -356,7 +372,7 @@ class ObdService(
                 }
             }
         } finally {
-            if (headerChanged) exec("ATSH7DF")
+            if (headerChanged) exec(functionalHeader)
         }
         out
     }
@@ -451,29 +467,37 @@ class ObdService(
 
     suspend fun codes(): EngineCodes = withAdapter {
         val notes = mutableListOf<String>()
-        val stored = readModeAll(this, "03", 0x43, notes)
+        // Stored codes decide the verdict, so a missed reply gets a second try.
+        val stored = readModeAll(this, "03", 0x43, notes) ?: readModeAll(this, "03", 0x43, notes)
         val pending = readModeAll(this, "07", 0x47, notes)
         val permanent = readModeAll(this, "0A", 0x4A, notes)
-        val ids = (stored.keys + pending.keys + permanent.keys).distinct()
+        val ids = (stored.orEmpty().keys + pending.orEmpty().keys + permanent.orEmpty().keys).distinct()
         // The engine is the primary ECU; without headers (K-line) everything is filed under it.
         val primary = if (ecu in ids) ecu else ids.firstOrNull { it.isEmpty() } ?: ids.firstOrNull() ?: ecu
         EngineCodes(
-            stored[primary].orEmpty(), pending[primary].orEmpty(), permanent[primary].orEmpty(), notes,
+            stored?.get(primary).orEmpty(), pending?.get(primary).orEmpty(), permanent?.get(primary).orEmpty(), notes.distinct(),
             others = ids.filter { it != primary }.sorted().map { id ->
-                EcuCodes(id, ecuName(id), stored[id].orEmpty(), pending[id].orEmpty(), permanent[id].orEmpty())
+                EcuCodes(id, ecuName(id), stored?.get(id).orEmpty(), pending?.get(id).orEmpty(), permanent?.get(id).orEmpty())
             },
+            // The engine itself must have answered: another ECU's reply says nothing about it.
+            storedRead = stored != null && (ecu in stored || "" in stored),
         )
     }.also { c ->
-        log("codes", "stored ${c.stored.map { it.code }} pending ${c.pending.map { it.code }} permanent ${c.permanent.map { it.code }}" +
+        log("codes", (if (c.storedRead) "" else "NOT READ ") + "stored ${c.stored.map { it.code }} pending ${c.pending.map { it.code }} permanent ${c.permanent.map { it.code }}" +
             c.others.joinToString("") { " · ${it.ecu}: ${it.all.map { d -> d.code }}" })
     }
 
-    /** One mode's codes from every ECU that answered, by reply ID ("" when headers are off). */
-    private suspend fun readModeAll(link: ElmSession.AdapterLink, mode: String, positive: Int, notes: MutableList<String>): Map<String, List<Dtc>> {
+    /**
+     * One mode's codes from every ECU that answered, by reply ID ("" when headers are off), or null
+     * when nothing usable came back. On CAN an ECU without codes still answers "43 00", so silence is
+     * a failed read; on the older protocols silence is a valid way to say "no codes".
+     */
+    private suspend fun readModeAll(link: ElmSession.AdapterLink, mode: String, positive: Int, notes: MutableList<String>): Map<String, List<Dtc>>? {
         val r = link.exec(mode)
+        if (r.error == ElmError.NO_DATA) return if (isCan) null else mapOf("" to emptyList())
         if (r.error != null) {
-            if (r.error != io.github.gustavotm7.obd.elm.ElmError.NO_DATA) notes += "Mode $mode: ${r.error.text}"
-            return emptyMap()
+            notes += "Mode $mode: ${r.error.text}"
+            return null
         }
         if (!isCan) {
             // K-line: each line is its own message, "43 A1 B1 A2 B2 A3 B3", no count byte.
@@ -487,14 +511,18 @@ class ObdService(
         val withId = lines.groupBy { l -> l.substringBefore(' ').uppercase().takeIf { it.length == 3 || it.length == 8 } ?: "" }
         val out = LinkedHashMap<String, List<Dtc>>()
         for ((id, ls) in withId) {
-            val m = IsoTp.reassemble(ls) ?: continue
+            val m = IsoTp.reassemble(ls)
+            if (m == null) {
+                notes += "Mode $mode from ${id.ifEmpty { "ECU" }}: incomplete reply"
+                continue
+            }
             when (m.firstOrNull()) {
                 positive -> out[id] = parseCodes(m.drop(1))
                 0x7F -> Unit // this ECU does not support the mode
                 else -> notes += "Mode $mode from ${id.ifEmpty { "ECU" }}: unexpected reply ${m.joinToString(" ") { "%02X".format(it) }}"
             }
         }
-        return out
+        return out.ifEmpty { null }
     }
 
     /** Odometer (PID A6, newer cars), OBD standard (1C) and fuel type (51), where supported. */
@@ -577,6 +605,10 @@ class ObdService(
         fun fmt(v: Double) = "%.1f".format(Locale.US, v)
 
         private val HDR29 = Regex("^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ", RegexOption.IGNORE_CASE)
+
+        /** Sets a request header: 29-bit IDs need the priority byte (ATCP) and the rest (ATSH) apart. */
+        fun requestHeader(header: String): List<String> =
+            if (header.length == 8) listOf("ATCP${header.take(2)}", "ATSH${header.drop(2)}") else listOf("ATSH$header")
 
         /** ELM327 protocol numbers (ATDPN). */
         val PROTOCOLS = mapOf(

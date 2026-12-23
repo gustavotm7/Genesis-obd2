@@ -16,6 +16,8 @@ import org.junit.Test
 import java.nio.file.Files
 
 class ModuleScanTest {
+    @org.junit.Before fun hyundaiCodes() = DtcDescriptions.useFor(io.github.gustavotm7.obd.vin.Brand.HYUNDAI_KIA, emptyMap())
+
     private val log = SessionLogger(Files.createTempDirectory("m").toFile(), "GenesisBK2")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

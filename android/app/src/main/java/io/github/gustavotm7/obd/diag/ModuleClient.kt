@@ -55,9 +55,16 @@ class ModuleClient(
     }
 
     private suspend fun ElmSession.AdapterLink.message(cmd: String, timeoutMs: Long = 3000): Pair<List<Int>?, String> {
-        val r = exec(cmd, timeoutMs)
-        val text = r.text.ifEmpty { r.error?.text ?: "" }
-        return (if (r.error != null) null else IsoTp.reassemble(r.lines)) to text
+        var r = exec(cmd, timeoutMs)
+        var msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+        if (IsoTp.isPending(msg)) {
+            // The module asked for more time than the adapter waits: ask again with the longest
+            // timeout (about 1 s). Repeating a read or a code clear does no harm.
+            exec("ATSTFF")
+            r = exec(cmd, timeoutMs)
+            msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+        }
+        return msg to r.text.ifEmpty { r.error?.text ?: "" }
     }
 
     /**
@@ -152,8 +159,7 @@ class ModuleClient(
          * (18DAxxF1 / 18DAF1xx) with the priority byte set separately (ATCP), as the ELM327 needs.
          */
         fun addressing(req: String, resp: String): List<String> =
-            if (req.length == 8) listOf("ATCP${req.take(2)}", "ATSH${req.drop(2)}", "ATCRA$resp")
-            else listOf("ATSH$req", "ATCRA$resp")
+            io.github.gustavotm7.obd.obd.ObdService.requestHeader(req) + "ATCRA$resp"
 
         /** KWP2000 readEcuIdentification options (Hyundai answers a subset). */
         val KWP_IDS = listOf(

@@ -133,7 +133,10 @@ fun CodesScreen(vm: MainViewModel, onConnect: () -> Unit) {
         engine.codes?.let { c ->
             item { SystemHeader("Engine (OBD-II)", "7E0/7E8", "OBD", engineRows.size, onRead = vm::readEngineCodes, onClear = vm::askClearEngine, enabled = idle) }
             items(engineRows) { r -> CodeRow(r) { detail = r } }
-            if (engineRows.isEmpty()) item { NoCodes() }
+            when {
+                !c.storedRead -> item { Text("Could not be read: this is not the same as no codes. Check the ignition and read again.", color = Palette.warn, style = MaterialTheme.typography.bodySmall) }
+                engineRows.isEmpty() -> item { NoCodes() }
+            }
             c.notes.forEach { n -> item { Text(n, style = MaterialTheme.typography.labelSmall, color = Palette.muted) } }
             // Other OBD-II ECUs (transmission, hybrid …): read and cleared together with the engine (mode 03/04).
             for (o in c.others) {

@@ -17,6 +17,8 @@ import java.nio.file.Files
 
 /** The main workflow on a car with faults: scan everything, inspect, clear, verify. */
 class WorkflowTest {
+    @org.junit.Before fun hyundaiCodes() = DtcDescriptions.useFor(io.github.gustavotm7.obd.vin.Brand.HYUNDAI_KIA, emptyMap())
+
     @Test fun scanInspectClearVerify() = runBlocking {
         val log = SessionLogger(Files.createTempDirectory("w").toFile(), "GenesisBK2")
         val s = ElmSession(CoroutineScope(SupervisorJob() + Dispatchers.Default), log)

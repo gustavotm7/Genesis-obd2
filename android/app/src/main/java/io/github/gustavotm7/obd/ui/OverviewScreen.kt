@@ -47,6 +47,7 @@ fun OverviewScreen(
     val engineCodes = engine.codes?.all?.size ?: 0
     val systemsWithCodes = scan.modules.count { (it.codes?.codes?.size ?: 0) > 0 } + if (engineCodes > 0) 1 else 0
     val readiness = engine.readiness
+    val unread = (if (engine.codes?.storedRead == false) 1 else 0) + scan.modules.count { it.codes?.ok != true && !it.obdEcu }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -75,7 +76,11 @@ fun OverviewScreen(
             StatTile(
                 "Codes", if (scan.scanned || engine.codes != null) "${moduleCodes + engineCodes}" else "—", Modifier.weight(1f),
                 color = if (moduleCodes + engineCodes > 0) Palette.bad else Palette.ink,
-                sub = if (scan.scanned) "$systemsWithCodes of ${scan.modules.size + 1} systems" else null,
+                sub = when {
+                    unread > 0 && scan.busy == null -> "$unread system(s) not read"
+                    scan.scanned -> "$systemsWithCodes of ${scan.modules.size + 1} systems"
+                    else -> null
+                },
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

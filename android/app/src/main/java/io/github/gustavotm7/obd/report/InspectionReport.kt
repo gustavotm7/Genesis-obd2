@@ -65,9 +65,11 @@ object InspectionReport {
         val engineCount = r.engine?.all?.size ?: 0
         val moduleCount = r.modules.sumOf { it.codes?.codes?.size ?: 0 }
         val total = engineCount + moduleCount
+        val unread = (if (r.engine?.storedRead == false) 1 else 0) + r.modules.count { it.codes?.ok != true && !it.obdEcu }
         val systems = (if (engineCount > 0) 1 else 0) + r.modules.count { (it.codes?.codes?.size ?: 0) > 0 }
         val line = when {
             r.engine == null && r.modules.isEmpty() -> Line.Para("Nothing read yet.", Severity.INFO)
+            total == 0 && unread > 0 -> Line.Item(Severity.WARN, "No fault codes found, but $unread system(s) could not be read", "They are listed under Fault codes.")
             total == 0 -> Line.Item(Severity.OK, "No fault codes", "Engine and ${r.modules.size} module(s) read.")
             else -> Line.Item(Severity.BAD, "$total fault code(s) in $systems system(s)", "Engine and ${r.modules.size} module(s) read.")
         }
@@ -124,7 +126,8 @@ object InspectionReport {
         val clean = mutableListOf<String>()
         r.engine?.let { e ->
             val rows = e.stored.map { codeLine(it, "Stored") } + e.pending.map { codeLine(it, "Pending") } + e.permanent.map { codeLine(it, "Permanent") }
-            if (rows.isEmpty()) clean += "Engine" else { lines += Line.Para("Engine (OBD-II)", small = false); lines += rows }
+            if (!e.storedRead) lines += Line.Item(Severity.WARN, "Engine: codes could not be read", "An empty list here does not mean there are none.")
+            if (rows.isEmpty()) { if (e.storedRead) clean += "Engine" } else { lines += Line.Para("Engine (OBD-II)", small = false); lines += rows }
             e.others.forEach { o ->
                 val orows = o.stored.map { codeLine(it, "Stored") } + o.pending.map { codeLine(it, "Pending") } + o.permanent.map { codeLine(it, "Permanent") }
                 if (orows.isEmpty()) clean += o.name else { lines += Line.Para("${o.name} (OBD-II, ${o.ecu})"); lines += orows }
@@ -133,7 +136,8 @@ object InspectionReport {
         r.modules.forEach { m ->
             val c = m.codes
             when {
-                c == null || !c.ok -> lines += Line.Para("${m.name} (${m.req}): not read — ${c?.message ?: "no reply"}", Severity.INFO, small = true)
+                (c == null || !c.ok) && m.obdEcu -> Unit // its codes were read over OBD-II, above
+                c == null || !c.ok -> lines += Line.Item(Severity.WARN, "${m.name} (${m.req}): codes could not be read", c?.message ?: "no reply")
                 c.codes.isEmpty() -> clean += m.name
                 else -> {
                     lines += Line.Para("${m.name} (${m.req}/${m.resp}${m.protocol?.let { ", $it" } ?: ""})")

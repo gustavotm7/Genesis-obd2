@@ -38,17 +38,6 @@ data class Dtc(
         }
 
     companion object {
-        /**
-         * Only codes confirmed for this car are described; anything else shows as its code.
-         * C1206 vs C1207 matters: open/short means the wiring or sensor circuit is broken;
-         * range/performance means the circuit is fine but the signal is implausible.
-         */
-        val DESCRIPTIONS = mapOf(
-            "C1206" to "RL wheel speed sensor: open or short circuit (wiring or sensor circuit broken)",
-            "C1207" to "RL wheel speed sensor: range/performance (circuit intact, signal implausible)",
-            "C1513" to "Brake light switch",
-        )
-
         /** Two DTC bytes: the top two bits pick P/C/B/U, so 52 07 is C1207 and 55 13 is C1513. */
         fun code(hi: Int, lo: Int): String {
             val letter = "PCBU"[(hi shr 6) and 3]
@@ -88,10 +77,17 @@ data class Dtc(
             }
         }
 
+        /**
+         * UDS status bits that mean a test has failed at some point: failed now, failed this cycle,
+         * pending, confirmed, failed since clear, lamp. The other two (10, 40) only say "not tested
+         * yet", and some modules list every code they know with just those set.
+         */
+        private const val UDS_FAILED = 0x01 or 0x02 or 0x04 or 0x08 or 0x20 or 0x80
+
         /** UDS 59 02 reply: 59, 02, availability mask, then (b1, b2, b3, status) per code. */
         fun parseUds(msg: List<Int>): List<Dtc>? {
             if (msg.size < 3 || msg[0] != 0x59 || msg[1] != 0x02) return null
-            return msg.drop(3).chunked(4).filter { it.size == 4 }.map {
+            return msg.drop(3).chunked(4).filter { it.size == 4 && it[3] and UDS_FAILED != 0 }.map {
                 Dtc(code(it[0], it[1]), it[3], Protocol.UDS, failureType = it[2])
             }
         }

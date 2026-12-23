@@ -15,6 +15,8 @@ import org.junit.Test
 import java.nio.file.Files
 
 class DiagTest {
+    @org.junit.Before fun hyundaiCodes() = DtcDescriptions.useFor(io.github.gustavotm7.obd.vin.Brand.HYUNDAI_KIA, emptyMap())
+
     @Test fun dtcCodes() {
         assertEquals("C1207", Dtc.code(0x52, 0x07))
         assertEquals("C1513", Dtc.code(0x55, 0x13))

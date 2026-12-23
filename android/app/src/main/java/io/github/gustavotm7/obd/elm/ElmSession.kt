@@ -5,18 +5,22 @@ import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.transport.LinkState
 import io.github.gustavotm7.obd.transport.Transport
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
 
 /** What the adapter told us during the capability probe. */
 data class AdapterInfo(
@@ -67,6 +71,10 @@ class ElmSession(
 
     @Volatile
     private var transport: Transport? = null
+
+    /** The transport being opened, so that it can be cancelled before the link is up. */
+    @Volatile
+    private var opening: Transport? = null
     private var watchJob: Job? = null
 
     /**
@@ -87,6 +95,7 @@ class ElmSession(
 
     suspend fun connect(t: Transport, profile: VehicleProfile) {
         disconnect()
+        opening = t
         _state.value = SessionState.Connecting(t.label)
         logger.log(Source.SYS, name = "connect", rawHex = t.label)
         try {
@@ -95,9 +104,17 @@ class ElmSession(
             val msg = e.message ?: e.javaClass.simpleName
             logger.log(Source.SYS, name = "connect_failed", rawHex = msg)
             runCatching { t.close() }
-            _state.value = SessionState.Failed(msg)
+            if (opening === t) {
+                opening = null
+                _state.value = SessionState.Failed(msg)
+            }
             return
         }
+        if (opening !== t) { // cancelled, or another connection was started meanwhile
+            runCatching { t.close() }
+            return
+        }
+        opening = null
         transport = t
         connectionId++
         logger.log(Source.SYS, name = "link_up", rawHex = t.details)
@@ -125,6 +142,12 @@ class ElmSession(
 
     /** Closes the link without waiting for a running command; that command fails at once. */
     suspend fun disconnect() {
+        opening?.let { t ->
+            opening = null
+            runCatching { t.close() }
+            logger.log(Source.SYS, name = "connect_cancelled", rawHex = t.label)
+            _state.value = SessionState.Disconnected
+        }
         val t = transport ?: return
         transport = null
         watchJob?.cancel()
@@ -249,7 +272,17 @@ class ElmSession(
 
     // ---------------------------------------------------------------- wire level (lock held)
 
+    /**
+     * Sends one command and reads its reply. Not cancellable: if a Stop button cut this short, the
+     * reply would still arrive and be taken for the answer to the next command. The timeout, or a
+     * lost link, always ends it. A cancelled job stops here, before its next command.
+     */
     private suspend fun exec(t: Transport, cmd: String, timeoutMs: Long = defaultTimeout(cmd)): ElmResponse {
+        currentCoroutineContext().ensureActive()
+        return withContext(NonCancellable) { execNow(t, cmd, timeoutMs) }
+    }
+
+    private suspend fun execNow(t: Transport, cmd: String, timeoutMs: Long): ElmResponse {
         generation++
         discardPending(t)
         val start = clock()

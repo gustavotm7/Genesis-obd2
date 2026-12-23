@@ -41,8 +41,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.track.LapSummary
 import io.github.gustavotm7.obd.track.lapText
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** Track mode (first steps): GPS rate check, start/finish and sector lines, live laps, log analysis. */
 @Composable
@@ -51,11 +51,7 @@ fun TrackScreen(vm: MainViewModel) {
     val gps by t.gps.stats.collectAsStateWithLifecycle()
     val st by t.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val hostView = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(gps.running) {
-        hostView.keepScreenOn = gps.running
-        onDispose { hostView.keepScreenOn = false }
-    }
+    KeepScreenOn(gps.running)
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) t.startGps()
     }

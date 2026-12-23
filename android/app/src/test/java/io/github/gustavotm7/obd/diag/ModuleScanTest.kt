@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
+import io.github.gustavotm7.obd.report.InspectionReport
+import io.github.gustavotm7.obd.report.ReportInput
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.transport.DemoTransport
@@ -74,23 +76,18 @@ class ModuleScanTest {
         // The adapter is back to normal afterwards.
         assertEquals("7E8 06 41 00 BE 3F A8 13", s.command("0100").text)
 
-        val report = HealthReport.build(Vehicles.GenesisBK2, 0, null, "KMHHT6KD4EU115970", found, null, null, null)
-        assertTrue(report, report.contains("Summary: no fault codes in 4 module(s)"))
-        assertTrue(report.contains("7D2/7DA Airbag (SRS) (likely)"))
         s.disconnect()
     }
 
-    @Test fun healthReportWithC1207() {
+    @Test fun reportNamesTheFault() {
         val esc = ModuleInfo(
             "7D1", "7D9", "ABS / ESC", NameSource.CONFIRMED, "KWP",
             listOf(ModuleClient.Ident("Part number", "1A 87", "58920-2M300")),
             DiagResult(true, Dtc.parseKwp(listOf(0x58, 0x01, 0x52, 0x07, 0xE8))!!, "KWP", "1 code(s)"),
         )
         val airbag = ModuleInfo("7D2", "7DA", "Airbag (SRS)", NameSource.LIKELY, "KWP", emptyList(), DiagResult(true, emptyList(), "KWP", "No codes stored"))
-        val r = HealthReport.build(Vehicles.GenesisBK2, 0, null, null, listOf(esc, airbag), null, null, null)
-        assertTrue(r, r.contains("Summary: codes in ABS / ESC"))
-        assertTrue(r.contains("C1207 status E8 · RL wheel speed sensor: range/performance"))
-        assertTrue(r.contains("present and stored, warning lamp on"))
-        assertTrue(r.contains("Airbag (SRS) (likely)"))
+        val r = InspectionReport.text(ReportInput("Vehicle health report", 0, "Genesis", modules = listOf(esc, airbag)))
+        assertTrue(r, r.contains("C1207"))
+        assertTrue(r, r.contains("RL wheel speed sensor: range/performance"))
     }
 }

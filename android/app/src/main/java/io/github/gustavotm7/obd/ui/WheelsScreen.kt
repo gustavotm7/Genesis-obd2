@@ -1,7 +1,7 @@
 package io.github.gustavotm7.obd.ui
 
 import android.Manifest
-import android.content.Intent
+import android.graphics.Paint
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,12 +24,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,7 +46,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,11 +72,7 @@ fun WheelsScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
     var view by rememberSaveable { mutableStateOf(WheelView.LIVE) }
 
     // Keep the screen on while monitoring, for a passenger watching the numbers.
-    val hostView = LocalView.current
-    DisposableEffect(st.running) {
-        hostView.keepScreenOn = st.running
-        onDispose { hostView.keepScreenOn = false }
-    }
+    KeepScreenOn(st.running)
 
     if (!vm.wheels.supported) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -124,7 +120,7 @@ private fun LiveView(
     ) {
         Spacer(Modifier.height(4.dp))
         when {
-            st.running -> BigButton(if (st.stopping) "Stopping…" else "Stop", vm::stopWheels, enabled = !st.stopping, color = Palette.bad)
+            st.running -> BigButton(if (st.stopping) "Stopping…" else "Stop", vm.wheels::stop, enabled = !st.stopping, color = Palette.bad)
             connected -> BigButton("Start wheel monitor", ::start)
             else -> SectionCard {
                 Text("Not connected", style = MaterialTheme.typography.titleMedium)
@@ -242,7 +238,7 @@ private fun WheelTile(i: Int, st: WheelState, modifier: Modifier) {
 @Composable
 fun SpeedChart(history: List<HistPoint>, nowMs: Long, modifier: Modifier) {
     val density = LocalDensity.current
-    val labelPaint = android.graphics.Paint().apply {
+    val labelPaint = Paint().apply {
         color = Palette.muted.toArgb()
         textSize = with(density) { 11.sp.toPx() }
         isAntiAlias = true
@@ -305,14 +301,7 @@ private fun ReportView(st: WheelState, onBack: () -> Unit) {
                 "The full frames are in the session CSV.",
             color = Palette.muted, style = MaterialTheme.typography.labelMedium,
         )
-        BigButton("Share report", {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Wheel speed report")
-                putExtra(Intent.EXTRA_TEXT, r.verdict() + "\n\n" + r.toText())
-            }
-            context.startActivity(Intent.createChooser(send, "Share report"))
-        })
+        BigButton("Share report", { shareText(context, "Wheel speed report", r.verdict() + "\n\n" + r.toText()) })
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -333,8 +322,8 @@ private fun FaultBanner(vm: MainViewModel, message: String) {
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton("Read codes", vm::readAbs, Modifier.weight(1f))
-                BigButton("Clear codes", vm::askClearAbs, Modifier.weight(1f), color = Palette.bad)
+                BigButton("Read codes", vm.diag::readAbs, Modifier.weight(1f))
+                BigButton("Clear codes", vm.diag::askClearAbs, Modifier.weight(1f), color = Palette.bad)
             }
             Spacer(Modifier.height(8.dp))
             BigOutlinedButton("Dismiss", vm.wheels::dismissPrompt)
@@ -345,13 +334,11 @@ private fun FaultBanner(vm: MainViewModel, message: String) {
 /** Read and clear codes on the ABS/ESC module (7D1/7D9), KWP first, UDS fallback. */
 @Composable
 fun AbsCard(vm: MainViewModel) {
-    val result by vm.absResult.collectAsStateWithLifecycle()
-    val busy by vm.absBusy.collectAsStateWithLifecycle()
-    val confirm by vm.absConfirm.collectAsStateWithLifecycle()
+    val (result, busy, confirm) = vm.diag.abs.collectAsStateWithLifecycle().value
     val session by vm.session.state.collectAsStateWithLifecycle()
     val connected = session is SessionState.Ready
 
-    if (!vm.absSupported) {
+    if (!vm.diag.absSupported) {
         SectionCard {
             Label("ABS / ESC module")
             Text("No ABS module address for ${vm.profile.displayName} yet.", color = Palette.muted)
@@ -361,10 +348,10 @@ fun AbsCard(vm: MainViewModel) {
     SectionCard {
         Label("ABS / ESC module codes (${vm.profile.absRequestId})")
         when {
-            busy != null -> Text(busy!!, color = Palette.muted)
+            busy != null -> Text(busy, color = Palette.muted)
             result == null -> Text("Not read yet", color = Palette.muted)
             else -> {
-                val r = result!!
+                val r = result
                 Text(
                     r.message + (r.protocol?.let { " · $it" } ?: ""),
                     color = if (r.ok) Palette.ink else Palette.bad,
@@ -383,14 +370,14 @@ fun AbsCard(vm: MainViewModel) {
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigOutlinedButton("Read", vm::readAbs, Modifier.weight(1f), enabled = connected && busy == null)
-            BigOutlinedButton("Clear", vm::askClearAbs, Modifier.weight(1f), enabled = connected && busy == null)
+            BigOutlinedButton("Read", vm.diag::readAbs, Modifier.weight(1f), enabled = connected && busy == null)
+            BigOutlinedButton("Clear", vm.diag::askClearAbs, Modifier.weight(1f), enabled = connected && busy == null)
         }
     }
 
     if (confirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = vm::cancelClearAbs,
+        AlertDialog(
+            onDismissRequest = vm.diag::cancelClearAbs,
             title = { Text("Clear ABS codes?") },
             text = {
                 Text(
@@ -400,10 +387,10 @@ fun AbsCard(vm: MainViewModel) {
                 )
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = vm::clearAbs) { Text("Clear", color = Palette.bad) }
+                TextButton(onClick = vm.diag::clearAbs) { Text("Clear", color = Palette.bad) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = vm::cancelClearAbs) { Text("Cancel") }
+                TextButton(onClick = vm.diag::cancelClearAbs) { Text("Cancel") }
             },
         )
     }

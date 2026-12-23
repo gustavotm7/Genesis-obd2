@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.vin
 
 /**
+
  * VIN rules (ISO 3779 / 49 CFR 565): 17 characters, digits and capital letters except I, O and Q.
  * Position 9 is a check digit in North America (and on many other cars); elsewhere it can be any
  * allowed character, so a failed check is a warning, not a rejection.

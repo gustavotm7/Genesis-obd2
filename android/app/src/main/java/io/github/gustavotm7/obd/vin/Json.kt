@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.vin
 
 /**
+
  * A small JSON reader: objects become maps, arrays lists, numbers doubles. Enough for the NHTSA
  * replies, and it runs in plain JVM unit tests (Android's org.json is a stub there).
  */

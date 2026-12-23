@@ -9,10 +9,10 @@ import android.os.Looper
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.track.Fix
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 
 /**
  * Every GPS fix, as fast as the phone gives them, into the session CSV (source GPS) and to

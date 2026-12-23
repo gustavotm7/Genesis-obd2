@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.obd
 
 /** Calculated live values, shown alongside real PIDs. Ids above 0xFF can't clash with PIDs. */
+
 object Virtual {
     const val BOOST = 0x1000
     const val POWER = 0x1001

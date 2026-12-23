@@ -1,6 +1,9 @@
 package io.github.gustavotm7.obd.log
 
 /** One recorded wheel frame: time in ms (from the log), data bytes and their hex text. */
+
+import io.github.gustavotm7.obd.track.Fix
+
 class RecordedFrame(val tMs: Long, val data: IntArray, val raw: String)
 
 /**
@@ -103,7 +106,7 @@ object LogReader {
     }
 
     /** GPS fixes from a session CSV (rows with source GPS, name fix), in time order. */
-    fun readGps(text: String): List<io.github.gustavotm7.obd.track.Fix> {
+    fun readGps(text: String): List<Fix> {
         val lines = text.lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
         if (lines.isEmpty()) return emptyList()
         val header = splitCsv(lines.first())
@@ -115,7 +118,7 @@ object LogReader {
             if (f.size <= maxOf(iSrc, iName, iRaw, iVal) || f[iSrc] != "GPS" || f[iName] != "fix") return@mapNotNull null
             val p = f[iRaw].split(";")
             if (p.size < 5) return@mapNotNull null
-            io.github.gustavotm7.obd.track.Fix(
+            Fix(
                 p[4].toDoubleOrNull() ?: return@mapNotNull null,
                 p[0].toDoubleOrNull() ?: return@mapNotNull null,
                 p[1].toDoubleOrNull() ?: return@mapNotNull null,

@@ -1,6 +1,6 @@
 package io.github.gustavotm7.obd.ui
 
-
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -42,15 +43,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.R
 import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.vin.Brand
+import io.github.gustavotm7.obd.vin.Makes
 
 enum class Tab(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.Home),
@@ -67,7 +72,7 @@ fun AppScaffold(vm: MainViewModel) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
     val state by vm.session.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { vm.maybeAutoConnect() }
+    LaunchedEffect(Unit) { vm.connection.maybeAutoConnect() }
     // Close the connection sheet once connected.
     LaunchedEffect(state is SessionState.Ready) { if (state is SessionState.Ready) showConnection = false }
 
@@ -99,7 +104,7 @@ fun AppScaffold(vm: MainViewModel) {
                 Tab.OVERVIEW -> OverviewScreen(
                     vm,
                     onConnect = { showConnection = true },
-                    onScan = { tab = Tab.CODES; vm.scanModules() },
+                    onScan = { tab = Tab.CODES; vm.diag.scan() },
                     onCodes = { tab = Tab.CODES },
                     onLive = { tab = Tab.LIVE },
                     onWheels = { tab = Tab.TOOLS; vm.openTool(ToolId.WHEELS) },
@@ -133,8 +138,8 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
         is SessionState.Ready -> Palette.ok to listOf(state.info.voltage, state.info.transport.substringBefore(" (")).filter { it.isNotBlank() }.joinToString(" · ")
         is SessionState.Failed -> Palette.bad to "Not connected"
     }
-    val scan by vm.scan.collectAsStateWithLifecycle()
-    val engine by vm.engine.collectAsStateWithLifecycle()
+    val scan by vm.diag.scan.collectAsStateWithLifecycle()
+    val engine by vm.diag.engine.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().background(Palette.bg).statusBarsPadding()) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
@@ -149,7 +154,7 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
                 letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             )
             val title = if (vm.profile.generic) {
-                engine.vin?.let { io.github.gustavotm7.obd.vin.Makes.brand(it) }?.takeIf { it != io.github.gustavotm7.obd.vin.Brand.OTHER }?.label
+                engine.vin?.let { Makes.brand(it) }?.takeIf { it != Brand.OTHER }?.label
                     ?: "Any OBD-II car"
             } else {
                 vm.profile.displayName
@@ -175,9 +180,9 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
     val p = scan.progress
     if (scan.busy != null) {
         if (p != null && p.total > 0) {
-            androidx.compose.material3.LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
+            LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
         } else {
-            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
         }
     } else {
         Spacer(Modifier.height(2.dp))
@@ -190,11 +195,11 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
 fun AppMark(modifier: Modifier = Modifier) {
     Box(modifier.clip(RoundedCornerShape(7.dp))) {
         val crop = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(io.github.gustavotm7.obd.R.drawable.ic_launcher_background), null, crop,
+        Image(
+            painterResource(R.drawable.ic_launcher_background), null, crop,
         )
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(io.github.gustavotm7.obd.R.drawable.ic_launcher_foreground), null, crop,
+        Image(
+            painterResource(R.drawable.ic_launcher_foreground), null, crop,
         )
     }
 }

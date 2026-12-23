@@ -9,6 +9,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+/** "20261223_142501": the time as used in the names of files the app writes. */
+fun fileStamp(ms: Long): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(ms))
+
 /** Where a log row came from. */
 object Source {
     const val SYS = "SYS"   // app and connection events
@@ -82,7 +85,7 @@ class SessionLogger(dir: File, vehicleId: String, now: Date = Date()) {
         const val HEADER = "timestamp_ms,source,id,name,raw_hex,value,unit"
 
         fun fileName(vehicleId: String, now: Date): String {
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
+            val stamp = fileStamp(now.time)
             val safe = vehicleId.filter { it.isLetterOrDigit() }.ifEmpty { "Unknown" }
             return "OBD_${safe}_$stamp.csv"
         }

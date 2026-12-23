@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
 /**
+
  * The modules found on each car, by VIN, and which ones the user wants in routine scans. After
  * the first full scan, later scans read only the chosen modules (seconds instead of a minute).
  * Storage is a plain key/value pair (SharedPreferences in the app, a map in tests).

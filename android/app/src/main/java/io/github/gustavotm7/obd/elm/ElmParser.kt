@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.elm
 
 /** Error words an ELM327 prints instead of data. */
+
 enum class ElmError(val text: String) {
     NO_DATA("NO DATA"),
     UNKNOWN_COMMAND("?"),

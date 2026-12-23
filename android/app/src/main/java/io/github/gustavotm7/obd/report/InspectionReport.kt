@@ -8,6 +8,7 @@ import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.obd.Readiness
 import io.github.gustavotm7.obd.obd.VehicleInfo
+import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
 import io.github.gustavotm7.obd.vin.Nhtsa
 import io.github.gustavotm7.obd.workflows.Finding
@@ -82,7 +83,7 @@ object InspectionReport {
         val lines = mutableListOf<Line>()
         lines += Line.Kv("Profile", r.profileName)
         vin?.let { v ->
-            Makes.brand(v).takeIf { it != io.github.gustavotm7.obd.vin.Brand.OTHER }?.let { lines += Line.Kv("Make", it.label) }
+            Makes.brand(v).takeIf { it != Brand.OTHER }?.let { lines += Line.Kv("Make", it.label) }
             ObdService.modelYear(v)?.let { lines += Line.Kv("Model year", it.toString()) }
             lines += Line.Kv("VIN (engine ECU)", v)
         }

@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
 /** A stored trouble code, e.g. C1207 with KWP status E8. */
+
 data class Dtc(
     val code: String,
     val status: Int,

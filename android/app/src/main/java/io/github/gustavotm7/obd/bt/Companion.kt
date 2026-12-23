@@ -20,8 +20,8 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.transport.BleTransport
-import kotlinx.coroutines.launch
 import java.util.regex.Pattern
+import kotlinx.coroutines.launch
 
 /**
  * Pairs the adapter through Android's companion device picker. The picker needs no location

@@ -122,11 +122,5 @@ class BluetoothScanner(private val context: Context) {
         }
     }
 
-    fun refreshPaired() = synchronized(found) {
-        found.entries.removeAll { it.value.kind == FoundDevice.Kind.CLASSIC }
-        addPaired()
-        publish()
-    }
-
     fun remoteDevice(address: String): BluetoothDevice? = runCatching { adapter?.getRemoteDevice(address) }.getOrNull()
 }

@@ -29,6 +29,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,11 +43,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.control.LiveController
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.Virtual
 import java.util.Locale
@@ -67,20 +69,16 @@ fun fmtLive(v: Double?, unit: String): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
-    val st by vm.live.collectAsStateWithLifecycle()
+    val st by vm.live.state.collectAsStateWithLifecycle()
     val session by vm.session.state.collectAsStateWithLifecycle()
     val connected = session is SessionState.Ready
     var picking by remember { mutableStateOf(false) }
 
     // One tap: opening the tab starts polling, leaving it stops.
-    androidx.compose.runtime.LaunchedEffect(connected) { if (connected) vm.startLiveData() }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stopLiveData() } }
+    LaunchedEffect(connected) { if (connected) vm.live.start() }
+    DisposableEffect(Unit) { onDispose { vm.live.stop() } }
 
-    val hostView = LocalView.current
-    androidx.compose.runtime.DisposableEffect(st.running) {
-        hostView.keepScreenOn = st.running
-        onDispose { hostView.keepScreenOn = false }
-    }
+    KeepScreenOn(st.running)
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -90,8 +88,8 @@ fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
         ) {
             when {
                 !connected -> BigButton("Connect", onConnect, Modifier.weight(1f))
-                st.running -> BigButton("Stop", vm::stopLiveData, Modifier.weight(1f), color = Palette.bad)
-                else -> BigButton("Start", vm::startLiveData, Modifier.weight(1f))
+                st.running -> BigButton("Stop", vm.live::stop, Modifier.weight(1f), color = Palette.bad)
+                else -> BigButton("Start", vm.live::start, Modifier.weight(1f))
             }
             BigOutlinedButton("PIDs (${st.selected.size})", { picking = true }, Modifier.weight(1f))
         }
@@ -100,7 +98,7 @@ fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 if (st.running) "%.1f Hz · tap to graph".format(Locale.US, st.hz) else "Tap a row to graph",
                 style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = vm::resetLiveStats, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reset min/max") }
+            TextButton(onClick = vm.live::resetStats, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reset min/max") }
         }
         st.message?.let { Text(it, color = Palette.warn, modifier = Modifier.padding(horizontal = 16.dp)) }
 
@@ -122,7 +120,7 @@ fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     min = st.min[id], max = st.max[id],
                     trace = if (traceIndex >= 0) TRACE[traceIndex] else null,
                     unsupported = unsupported,
-                    onClick = { vm.toggleGraph(id) },
+                    onClick = { vm.live.toggleGraph(id) },
                 )
                 HorizontalDivider(color = Palette.line)
             }
@@ -165,7 +163,7 @@ private fun LiveRow(short: String, name: String, unit: String, value: Double?, m
 
 /** Up to four traces over the last 60 s, each scaled to its own range (like a scope's channels). */
 @Composable
-private fun MultiChart(st: MainViewModel.LiveState, modifier: Modifier) {
+private fun MultiChart(st: LiveController.State, modifier: Modifier) {
     val density = LocalDensity.current
     Column(modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,16 +206,16 @@ private fun PidPicker(vm: MainViewModel, selected: List<Int>, supported: Set<Int
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Live values", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.setLiveSelection(sel); onDone() }) { Text("Done") }
+            TextButton(onClick = { vm.live.select(sel); onDone() }) { Text("Done") }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(vm.livePresets) { (name, ids) ->
+            items(vm.live.presets) { (name, ids) ->
                 AssistChip(onClick = { sel = ids }, label = { Text(name) }, modifier = Modifier.heightIn(min = 44.dp))
             }
         }
         if (supported == null) Text("Start live data once to see which PIDs this ECU supports.", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
         LazyColumn(Modifier.heightIn(max = 520.dp)) {
-            items(vm.livePickable) { id ->
+            items(vm.live.pickable) { id ->
                 val ok = supported?.let { sup -> Virtual.needs(id).any { it in sup } } ?: true
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {

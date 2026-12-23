@@ -6,23 +6,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.vehicles.Vehicles
+import io.github.gustavotm7.obd.vin.Brand
+import io.github.gustavotm7.obd.vin.Makes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,8 +42,8 @@ fun OverviewScreen(
     onWheels: () -> Unit,
 ) {
     val session by vm.session.state.collectAsStateWithLifecycle()
-    val scan by vm.scan.collectAsStateWithLifecycle()
-    val engine by vm.engine.collectAsStateWithLifecycle()
+    val scan by vm.diag.scan.collectAsStateWithLifecycle()
+    val engine by vm.diag.engine.collectAsStateWithLifecycle()
     val wheels by vm.wheels.state.collectAsStateWithLifecycle()
     val info = (session as? SessionState.Ready)?.info
     val connected = info != null
@@ -105,7 +110,7 @@ fun OverviewScreen(
         }
         if (moduleCodes + engineCodes > 0) BigOutlinedButton("View ${moduleCodes + engineCodes} code(s)", onCodes)
 
-        val plate by vm.plateVin.collectAsStateWithLifecycle()
+        val plate by vm.diag.plateVin.collectAsStateWithLifecycle()
         var scanning by remember { mutableStateOf(false) }
         SectionTitle("Vehicle") {
             TextButton(onClick = { scanning = true }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Scan VIN plate") }
@@ -134,7 +139,7 @@ fun OverviewScreen(
                 )
             }
             engine.vin?.let { v ->
-                io.github.gustavotm7.obd.vin.Makes.brand(v).takeIf { it != io.github.gustavotm7.obd.vin.Brand.OTHER }?.let { KV("Make", it.label, mono = false) }
+                Makes.brand(v).takeIf { it != Brand.OTHER }?.let { KV("Make", it.label, mono = false) }
             }
             engine.info?.let { i ->
                 i.odometerKm?.let { KV("Odometer", "%,.0f km (ECU)".format(Locale.US, it)) }
@@ -144,13 +149,13 @@ fun OverviewScreen(
             ProfileHint(vm, engine.vin)
             (engine.vin ?: plate)?.let { v -> VinLookup(vm, v) }
             info?.let {
-                KV("Protocol", vm.detectedProtocol() ?: "${it.protocol} (${it.protocolNumber})")
+                KV("Protocol", vm.diag.detectedProtocol() ?: "${it.protocol} (${it.protocolNumber})")
                 KV("Adapter", it.version)
                 KV("Link", it.transport)
             }
         }
 
-        if (scanning) VinScannerDialog(onDismiss = { scanning = false }, onResult = { vm.setPlateVin(it); scanning = false })
+        if (scanning) VinScannerDialog(onDismiss = { scanning = false }, onResult = { vm.diag.setPlateVin(it); scanning = false })
 
         if (vm.wheels.supported) {
             SectionTitle("Wheel speed monitor")
@@ -174,14 +179,14 @@ fun OverviewScreen(
  */
 @androidx.compose.runtime.Composable
 private fun VinLookup(vm: MainViewModel, vin: String) {
-    val st by vm.pro.vinLookup.collectAsStateWithLifecycle()
+    val st by vm.vinLookup.state.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf(false) }
     var show by remember { mutableStateOf(false) }
     TextButton(onClick = { if (st.vin == vin && (st.decoded != null || st.busy)) show = true else confirm = true }, modifier = Modifier.heightIn(min = 44.dp)) {
         Text(if (st.vin == vin && st.decoded != null) "Online decode and recalls" else "Look up online (NHTSA)")
     }
     if (confirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirm = false },
             containerColor = Palette.card,
             title = { Text("Send the VIN to NHTSA?") },
@@ -192,12 +197,12 @@ private fun VinLookup(vm: MainViewModel, vin: String) {
                         "recall data covers US-market vehicles.",
                 )
             },
-            confirmButton = { TextButton(onClick = { confirm = false; show = true; vm.pro.lookupVin(vin) }) { Text("Send") } },
+            confirmButton = { TextButton(onClick = { confirm = false; show = true; vm.vinLookup.lookup(vin) }) { Text("Send") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
     }
     if (show) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { show = false },
             containerColor = Palette.card,
             title = { Text(vin, style = Mono) },
@@ -240,14 +245,9 @@ private fun VinLookup(vm: MainViewModel, vin: String) {
 @androidx.compose.runtime.Composable
 private fun ProfileHint(vm: MainViewModel, vin: String?) {
     vin ?: return
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val match = io.github.gustavotm7.obd.vehicles.Vehicles.forVin(vin)
-    val restart = {
-        val i = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        context.startActivity(i)
-        Runtime.getRuntime().exit(0)
-    }
+    val context = LocalContext.current
+    val match = Vehicles.forVin(vin)
+    val restart = { restartApp(context) }
     when {
         vm.profile.generic && match != null -> {
             Text("This is a ${match.displayName}: its profile adds the car's own tools.", color = Palette.accent, style = MaterialTheme.typography.bodySmall)
@@ -255,7 +255,7 @@ private fun ProfileHint(vm: MainViewModel, vin: String?) {
         }
         !vm.profile.generic && vm.profile.vinPrefixes.isNotEmpty() && match?.id != vm.profile.id -> {
             Text("The VIN does not match ${vm.profile.displayName}.", color = Palette.warn, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { vm.selectVehicle(io.github.gustavotm7.obd.vehicles.Vehicles.AnyCar.id, restart) }, modifier = Modifier.heightIn(min = 44.dp)) {
+            TextButton(onClick = { vm.selectVehicle(Vehicles.AnyCar.id, restart) }, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text("Switch to Any OBD-II car")
             }
         }

@@ -20,9 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.control.TermLine
 import io.github.gustavotm7.obd.elm.SessionState
 
 /** Quick buttons: a label and the commands it sends, in order. */
@@ -68,9 +69,9 @@ private val QUICK = listOf(
 
 @Composable
 fun TerminalScreen(vm: MainViewModel) {
-    val lines by vm.term.collectAsStateWithLifecycle()
-    val history by vm.history.collectAsStateWithLifecycle()
-    val pending by vm.pendingConfirm.collectAsStateWithLifecycle()
+    val lines by vm.terminal.lines.collectAsStateWithLifecycle()
+    val history by vm.terminal.history.collectAsStateWithLifecycle()
+    val pending by vm.terminal.pending.collectAsStateWithLifecycle()
     val state by vm.session.state.collectAsStateWithLifecycle()
     val busy by vm.session.busy.collectAsStateWithLifecycle()
     val connected = state is SessionState.Ready
@@ -84,7 +85,7 @@ fun TerminalScreen(vm: MainViewModel) {
     }
 
     fun send() {
-        vm.submit(input)
+        vm.terminal.submit(listOf(input))
         input = ""
     }
 
@@ -119,7 +120,7 @@ fun TerminalScreen(vm: MainViewModel) {
         ) {
             items(QUICK) { q ->
                 AssistChip(
-                    onClick = { vm.submitAll(q.commands) },
+                    onClick = { vm.terminal.submit(q.commands) },
                     label = { Text(q.label) },
                     enabled = connected,
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -162,7 +163,7 @@ fun TerminalScreen(vm: MainViewModel) {
             FilledIconButton(onClick = ::send, modifier = Modifier.padding(start = 6.dp).size(52.dp)) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
-            IconButton(onClick = vm::clearTerminal, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = vm.terminal::clear, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Delete, contentDescription = "Clear")
             }
         }
@@ -171,16 +172,16 @@ fun TerminalScreen(vm: MainViewModel) {
 
     pending?.let { p ->
         AlertDialog(
-            onDismissRequest = vm::cancelPending,
+            onDismissRequest = vm.terminal::cancel,
             title = { Text(p.title) },
             text = { Text("${p.warning}\n\nCommand: ${p.command}") },
             confirmButton = {
-                TextButton(onClick = vm::confirmPending, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = vm.terminal::confirm, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Send", color = Palette.bad)
                 }
             },
             dismissButton = {
-                TextButton(onClick = vm::cancelPending, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                TextButton(onClick = vm.terminal::cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
             },
         )
     }

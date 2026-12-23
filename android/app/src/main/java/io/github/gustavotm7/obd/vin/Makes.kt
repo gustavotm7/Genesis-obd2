@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.vin
 
 /** Car makers by World Manufacturer Identifier (VIN positions 1–3), for module naming and scan tables. */
+
 enum class Brand(val label: String) {
     HYUNDAI_KIA("Hyundai / Kia"),
     HONDA("Honda"),

@@ -76,7 +76,11 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // A test can write its output (e.g. the PDF report) where it is easy to look at.
-        unitTests.all { t -> System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) } }
+        unitTests.all { t ->
+            // Test classes in parallel, leaving half the cores free: several tests check timing.
+            t.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+            System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) }
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.track
 
+import java.util.Locale
 import kotlin.math.sqrt
 
 /** One timed lap. Times in seconds; [sectorS] has one entry per sector (null if a line was missed). */
@@ -155,5 +156,5 @@ fun lapText(s: Double?): String {
     if (s == null || s.isNaN()) return "–"
     val m = (s / 60).toInt()
     val rest = s - m * 60
-    return if (m > 0) "%d:%06.3f".format(java.util.Locale.US, m, rest) else "%.3f".format(java.util.Locale.US, rest)
+    return if (m > 0) "%d:%06.3f".format(Locale.US, m, rest) else "%.3f".format(Locale.US, rest)
 }

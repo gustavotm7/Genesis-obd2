@@ -5,8 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,16 +33,6 @@ fun copyToClipboard(context: Context, label: String, text: String) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
     }
-}
-
-/** Opens the share sheet for a PDF the app wrote. */
-fun sharePdf(context: Context, file: java.io.File) {
-    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/pdf")
-        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        .putExtra(android.content.Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
-        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(android.content.Intent.createChooser(send, "Share report"))
 }
 
 /** Full-width 48 dp+ primary button. */

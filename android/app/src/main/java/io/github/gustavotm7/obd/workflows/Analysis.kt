@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.obd.MonitorTests
+import io.github.gustavotm7.obd.obd.VehicleInfo
 import java.util.Locale
 import kotlin.math.abs
 
@@ -187,12 +189,12 @@ data class PrePurchaseData(
     val distanceWithMilKm: Int?,
     val batteryV: Double?,
     /** Mode 06 / 09 results, if read: failing monitor tests, ignition count, calibration. */
-    val monitors: io.github.gustavotm7.obd.obd.MonitorTests.Report? = null,
+    val monitors: MonitorTests.Report? = null,
     /** Odometer typed in from the dash, km. */
     val dashKm: Int? = null,
     /** Odometer reported by the engine ECU (PID A6, cars from about 2019), km. */
     val ecuOdometerKm: Double? = null,
-    val info: io.github.gustavotm7.obd.obd.VehicleInfo? = null,
+    val info: VehicleInfo? = null,
     /** Systems whose codes could not be read: never counted as clean. */
     val unread: List<String> = emptyList(),
     /** False when the readiness monitors could not be read. */

@@ -3,7 +3,11 @@ package io.github.gustavotm7.obd.diag
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
+import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import java.io.IOException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Talks to one diagnostic module on 11-bit CAN by its request/response IDs (e.g. 7D1/7D9), with
@@ -35,12 +39,12 @@ class ModuleClient(
                 addressing(req, resp) + listOfNotNull(timeoutHex?.let { "ATST$it" })
             for (c in setup) {
                 val r = exec(c)
-                if (!r.isOk) throw java.io.IOException("Setup failed: $c → ${r.text}")
+                if (!r.isOk) throw IOException("Setup failed: $c → ${r.text}")
             }
             block()
         } finally {
             // Back to the normal state (clears ATCRA, ATCP, ATST), even if the scan was stopped.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { for (c in restore()) exec(c) }
+            withContext(NonCancellable) { for (c in restore()) exec(c) }
         }
     }
 
@@ -159,7 +163,7 @@ class ModuleClient(
          * (18DAxxF1 / 18DAF1xx) with the priority byte set separately (ATCP), as the ELM327 needs.
          */
         fun addressing(req: String, resp: String): List<String> =
-            io.github.gustavotm7.obd.obd.ObdService.requestHeader(req) + "ATCRA$resp"
+            ObdService.requestHeader(req) + "ATCRA$resp"
 
         /** KWP2000 readEcuIdentification options (Hyundai answers a subset). */
         val KWP_IDS = listOf(

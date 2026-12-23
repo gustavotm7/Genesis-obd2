@@ -11,13 +11,14 @@ import io.github.gustavotm7.obd.track.LapSummary
 import io.github.gustavotm7.obd.track.LapTimer
 import io.github.gustavotm7.obd.track.Track
 import io.github.gustavotm7.obd.track.lapText
+import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 
 /**
  * Track mode, first steps (T0–T1 of docs/track_day_plan.md): GPS logging with the real fix rate,
@@ -58,11 +59,11 @@ class TrackController(private val g: AppGraph, val gps: GpsLogger) {
                         _state.update { it.copy(lapStartMs = e.tMs, message = "Timing started") }
                     }
                     is LapEvent.Sector -> {
-                        g.logger.log(Source.LAP, name = "sector", id = "S${e.index + 1}", value = "%.3f".format(java.util.Locale.US, e.splitS), unit = "s")
+                        g.logger.log(Source.LAP, name = "sector", id = "S${e.index + 1}", value = "%.3f".format(Locale.US, e.splitS), unit = "s")
                         _state.update { it.copy(lastSplit = "S${e.index + 1} ${lapText(e.splitS)}") }
                     }
                     is LapEvent.Completed -> {
-                        g.logger.log(Source.LAP, name = "lap", id = e.lap.number.toString(), value = "%.3f".format(java.util.Locale.US, e.lap.timeS), unit = "s")
+                        g.logger.log(Source.LAP, name = "lap", id = e.lap.number.toString(), value = "%.3f".format(Locale.US, e.lap.timeS), unit = "s")
                         _state.update { it.copy(laps = t.laps.toList(), lapStartMs = t.currentLapStartMs, lastSplit = null) }
                     }
                 }

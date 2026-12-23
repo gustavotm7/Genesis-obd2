@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.transport
 
+import io.github.gustavotm7.obd.log.RecordedFrame
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +34,7 @@ class DemoTransport(
     /** Drive [DemoDrive]'s 2-minute lap instead of a constant [speedKmh]. */
     private val scripted: Boolean = false,
     /** Play these recorded 4B1 frames instead, at their recorded timing (looping). */
-    private val replay: List<io.github.gustavotm7.obd.log.RecordedFrame>? = null,
+    private val replay: List<RecordedFrame>? = null,
     private val replayName: String = "log",
     private val replaySpeed: Double = 1.0,
     /** Start with fault codes stored (engine P0301 + pending P0171, ESC C1513), for trying the workflows. */
@@ -115,7 +117,7 @@ class DemoTransport(
     }
 
     override suspend fun write(bytes: ByteArray) {
-        if (_state.value != LinkState.CONNECTED) throw java.io.IOException("Demo adapter is not connected")
+        if (_state.value != LinkState.CONNECTED) throw IOException("Demo adapter is not connected")
         synchronized(lock) {
             for (b in bytes) onChar((b.toInt() and 0xFF).toChar())
         }

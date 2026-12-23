@@ -1,8 +1,13 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.ModuleScanner
+import io.github.gustavotm7.obd.obd.EngineCodes
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.obd.Readiness
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -11,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class Readout(val label: String, val value: String, val severity: Severity? = null)
 
@@ -69,7 +74,7 @@ abstract class Workflow(val title: String, val steps: Int) {
         job = scope.launch {
             try {
                 _state.value = WorkflowState(findings = run())
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.value = WorkflowState(error = e.message ?: e.javaClass.simpleName)
@@ -194,7 +199,7 @@ class FuelTrimWorkflow(private val obd: ObdService) : Workflow("Fuel trims (lean
             val waitStep = StepView(1, steps, "Warming up", "Waiting for coolant ≥ 80 °C.", ro(s), primary = null, secondary = "Measure anyway")
             show(waitStep)
             var skip = false
-            val d = kotlinx.coroutines.withTimeoutOrNull(1500) { prompt(waitStep) }
+            val d = withTimeoutOrNull(1500) { prompt(waitStep) }
             if (d == UserAction.Secondary) skip = true
             if (skip) break
             s = sample()
@@ -264,11 +269,11 @@ class PrePurchaseWorkflow(
     /** Everything read, for the PDF report; set when the check finishes. */
     @Volatile var data: PrePurchaseData? = null
         private set
-    @Volatile var modulesRead: List<io.github.gustavotm7.obd.diag.ModuleInfo> = emptyList()
+    @Volatile var modulesRead: List<ModuleInfo> = emptyList()
         private set
-    @Volatile var engineCodes: io.github.gustavotm7.obd.obd.EngineCodes? = null
+    @Volatile var engineCodes: EngineCodes? = null
         private set
-    @Volatile var readinessRead: io.github.gustavotm7.obd.obd.Readiness? = null
+    @Volatile var readinessRead: Readiness? = null
         private set
 
     override suspend fun run(): List<Finding> {

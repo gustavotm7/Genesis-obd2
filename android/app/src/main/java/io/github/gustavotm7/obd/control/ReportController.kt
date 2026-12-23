@@ -30,6 +30,7 @@ class ReportController(
         appVersion = BuildConfig.VERSION_NAME,
         protocol = diag.detectedProtocol() ?: adapter?.protocol,
         adapter = adapter?.let { "${it.version} · ${it.transport}" },
+        simulated = adapter?.simulated == true,
     )
 
     /** The report for what has been read so far (Codes screen). */

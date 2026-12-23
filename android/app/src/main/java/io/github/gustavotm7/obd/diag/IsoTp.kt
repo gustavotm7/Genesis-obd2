@@ -1,7 +1,6 @@
 package io.github.gustavotm7.obd.diag
 
 /**
-
  * Rebuilds one diagnostic message from the lines an ELM327 prints with CAN auto-formatting on
  * (ATCAF1) and headers off (ATH0):
  * - single frame: `58 01 52 07 E8` (no PCI byte);

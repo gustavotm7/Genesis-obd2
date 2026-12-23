@@ -47,16 +47,16 @@ import io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-enum class ToolId(val title: String, val subtitle: String) {
-    WHEELS("Wheel speed monitor", "4B1 counters, fault onsets, drive report, calibration"),
+enum class ToolId(val title: String, val subtitle: String, val advanced: Boolean = false) {
     PERFORMANCE("Performance gauges", "Boost, power ≈, timing, IAT, lambda, peaks"),
-    TERMINAL("Terminal", "Guarded raw ELM / OBD / KWP / UDS commands"),
-    EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings"),
     MONITORS("Monitor tests", "Mode 06 results vs limits, calibration ID / CVN, monitor counts"),
-    CUSTOM_PIDS("Custom PIDs", "Enhanced PIDs with formulas, Torque CSV import"),
     CAPTURE("Triggered capture", "Save the seconds around a condition, for intermittent faults"),
-    LINK("Link speed", "Response digit, timeout and BLE priority: test and tune"),
+    WHEELS("Wheel speed monitor", "4B1 counters, fault onsets, drive report, calibration"),
     TRACK("Track (lap timer)", "GPS rate check, start/finish and sectors, laps live and from logs"),
+    CUSTOM_PIDS("Custom PIDs", "Enhanced PIDs with formulas, Torque CSV import", advanced = true),
+    TERMINAL("Terminal", "Guarded raw ELM / OBD / KWP / UDS commands", advanced = true),
+    EXPLORER("CAN explorer", "Find IDs, A/B byte ranking, signal mappings", advanced = true),
+    LINK("Link speed", "Response digit, timeout and BLE priority: test and tune", advanced = true),
 }
 
 @Composable
@@ -101,14 +101,14 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SectionTitle("Workflows")
-            if (!connected) BigButton("Connect", onConnect)
-            vm.workflows.available.forEach { w ->
-                HubRow(w.title, w.subtitle) { if (connected) vm.workflows.start(w) else onConnect() }
+            if (!connected) BigButton("Connect", onConnect, Modifier.padding(top = 4.dp))
+            vm.workflows.available.groupBy { it.group }.forEach { (group, list) ->
+                SectionTitle(group.title)
+                list.forEach { w -> HubRow(w.title, w.subtitle) { if (connected) vm.workflows.start(w) else onConnect() } }
             }
-            SectionTitle("Instruments")
-            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.forEach { t ->
-                HubRow(t.title, t.subtitle) { vm.openTool(t) }
+            ToolId.entries.filter { it != ToolId.WHEELS || vm.wheels.supported }.groupBy { it.advanced }.forEach { (advanced, list) ->
+                SectionTitle(if (advanced) "Advanced" else "Instruments")
+                list.forEach { t -> HubRow(t.title, t.subtitle) { vm.openTool(t) } }
             }
             Spacer(Modifier.height(12.dp))
         }

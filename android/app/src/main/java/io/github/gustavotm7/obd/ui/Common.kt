@@ -7,6 +7,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
@@ -43,8 +45,9 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
         enabled = enabled,
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors = if (color != null) ButtonDefaults.buttonColors(containerColor = color) else ButtonDefaults.buttonColors(),
-    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
+    ) { Text(text, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -54,7 +57,8 @@ fun BigOutlinedButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
         enabled = enabled,
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(12.dp),
-    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    ) { Text(text, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center) }
 }
 
 @Composable

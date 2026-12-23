@@ -2,6 +2,7 @@ package io.github.gustavotm7.obd.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
@@ -40,6 +42,7 @@ fun OverviewScreen(
     onCodes: () -> Unit,
     onLive: () -> Unit,
     onWheels: () -> Unit,
+    onPrePurchase: () -> Unit,
 ) {
     val session by vm.session.state.collectAsStateWithLifecycle()
     val scan by vm.diag.scan.collectAsStateWithLifecycle()
@@ -51,6 +54,9 @@ fun OverviewScreen(
     val moduleCodes = scan.modules.sumOf { it.codes?.codes?.size ?: 0 }
     val engineCodes = engine.codes?.all?.size ?: 0
     val systemsWithCodes = scan.modules.count { (it.codes?.codes?.size ?: 0) > 0 } + if (engineCodes > 0) 1 else 0
+    val codeCount = moduleCodes + engineCodes
+    // "ISO 15765-4 CAN (11-bit, 500 kbps)" is too long for a tile; the name is enough.
+    val protocol = (vm.diag.detectedProtocol() ?: info?.protocol)?.removePrefix("AUTO, ")?.substringBefore(" (")?.takeIf { it.isNotBlank() && it != "AUTO" }
     val readiness = engine.readiness
     val unread = (if (engine.codes?.storedRead == false) 1 else 0) + scan.modules.count { it.codes?.ok != true && !it.obdEcu }
 
@@ -58,7 +64,13 @@ fun OverviewScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!connected) {
+        val crashed by vm.crashed.collectAsStateWithLifecycle()
+        if (crashed) CrashCard(vm)
+        val last by vm.connection.last.collectAsStateWithLifecycle()
+        val firstRun = session == SessionState.Disconnected && last == null && !scan.scanned
+        if (firstRun) {
+            FirstRunCard(onConnect, onDemo = { vm.connection.connectDemo(DemoCar.VW_11BIT) })
+        } else if (!connected) {
             SectionCard {
                 Text(
                     when (val s = session) {
@@ -72,43 +84,58 @@ fun OverviewScreen(
                 BigButton("Connect", onConnect)
             }
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(
-                "Check engine", readiness?.let { if (it.milOn) "ON" else "Off" } ?: "—", Modifier.weight(1f),
-                color = if (readiness?.milOn == true) Palette.bad else Palette.ink,
-            )
-            StatTile(
-                "Codes", if (scan.scanned || engine.codes != null) "${moduleCodes + engineCodes}" else "—", Modifier.weight(1f),
-                color = if (moduleCodes + engineCodes > 0) Palette.bad else Palette.ink,
-                sub = when {
-                    unread > 0 && scan.busy == null -> "$unread system(s) not read"
-                    scan.scanned -> "$systemsWithCodes of ${scan.modules.size + 1} systems"
-                    else -> null
-                },
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(
-                "Readiness", readiness?.let { "${it.monitors.count { m -> m.complete }}/${it.monitors.size}" } ?: "—", Modifier.weight(1f),
-                color = if ((readiness?.incomplete?.size ?: 0) > 0) Palette.warn else Palette.ink,
-                sub = readiness?.incomplete?.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "Incomplete: $it" },
-            )
-            StatTile("Battery", info?.voltage?.ifEmpty { "—" } ?: "—", Modifier.weight(1f), sub = info?.protocol?.takeIf { it.isNotBlank() })
+        if (info != null && info.simulated) Text("Demo data: not a real car", color = Palette.warn, style = MaterialTheme.typography.labelMedium)
+        // The adapter works but the car is silent: the one thing people hit first.
+        if (info != null && !info.vehicleResponds && engine.codes == null && scan.busy == null && !info.simulated) {
+            SectionCard {
+                Text("The car does not answer", style = MaterialTheme.typography.titleMedium, color = Palette.warn)
+                Text(
+                    "The adapter is connected (${info.voltage}). Switch the ignition on (engine can stay off), check the plug is fully in, then try again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(10.dp))
+                BigButton("Try again", vm.connection::connectLast)
+            }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton(if (scan.busy != null) "Scanning…" else "Scan all systems", onScan, Modifier.weight(1f), enabled = connected && scan.busy == null)
-            BigOutlinedButton("Live data", onLive, Modifier.weight(1f), enabled = connected)
+        if (!firstRun) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile(
+                    "Check engine", readiness?.let { if (it.milOn) "ON" else "Off" } ?: "—", Modifier.weight(1f),
+                    color = if (readiness?.milOn == true) Palette.bad else Palette.ink,
+                )
+                StatTile(
+                    "Codes", if (scan.scanned || engine.codes != null) "$codeCount" else "—", Modifier.weight(1f),
+                    color = if (codeCount > 0) Palette.bad else Palette.ink,
+                    sub = when {
+                        unread > 0 && scan.busy == null -> "$unread system(s) not read"
+                        scan.scanned -> "$systemsWithCodes of ${scan.modules.size + 1} systems"
+                        else -> null
+                    },
+                    onClick = onCodes,
+                )
+            }
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile(
+                    "Readiness", readiness?.let { "${it.monitors.count { m -> m.complete }}/${it.monitors.size}" } ?: "—", Modifier.weight(1f),
+                    color = if ((readiness?.incomplete?.size ?: 0) > 0) Palette.warn else Palette.ink,
+                    sub = readiness?.incomplete?.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "Incomplete: $it" },
+                )
+                StatTile("Battery", info?.voltage?.ifEmpty { "—" } ?: "—", Modifier.weight(1f), sub = protocol)
+            }
+            BigButton(if (scan.busy != null) "Scanning…" else "Scan all systems", onScan, enabled = connected && scan.busy == null)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BigOutlinedButton("Pre-purchase", onPrePurchase, Modifier.weight(1f), enabled = connected)
+                BigOutlinedButton("Live data", onLive, Modifier.weight(1f), enabled = connected)
+            }
+            scan.lastScanMs?.let {
+                Text(
+                    "Last scan ${SimpleDateFormat("HH:mm", Locale.US).format(Date(it))} · ${scan.modules.size} modules + engine",
+                    style = MaterialTheme.typography.labelMedium, color = Palette.muted,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
         }
-        scan.lastScanMs?.let {
-            Text(
-                "Last scan ${SimpleDateFormat("HH:mm", Locale.US).format(Date(it))} · ${scan.modules.size} modules + engine",
-                style = MaterialTheme.typography.labelMedium, color = Palette.muted,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-        }
-        if (moduleCodes + engineCodes > 0) BigOutlinedButton("View ${moduleCodes + engineCodes} code(s)", onCodes)
 
         val plate by vm.diag.plateVin.collectAsStateWithLifecycle()
         var scanning by remember { mutableStateOf(false) }

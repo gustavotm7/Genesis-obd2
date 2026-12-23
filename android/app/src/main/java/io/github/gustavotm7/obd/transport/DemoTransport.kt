@@ -46,6 +46,7 @@ class DemoTransport(
     /** UDS modules answer "response pending" (7F xx 78) first, and the result only within a long timeout. */
     private val slowModules: Boolean = false,
 ) : Transport {
+    override val simulated = true
     override val label = if (replay != null) "Replay $replayName" else if (car == DemoCar.GENESIS) "Demo adapter" else "Demo adapter (${car.label})"
     override val details = if (replay != null) {
         "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""

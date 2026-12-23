@@ -1,7 +1,6 @@
 package io.github.gustavotm7.obd.vehicles
 
 /**
-
  * What the app needs to know about one car. Phase 0 uses only the id and the init sequence;
  * wheel mapping and module addresses are filled in by later phases.
  */

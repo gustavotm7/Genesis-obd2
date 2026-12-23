@@ -38,6 +38,8 @@ data class ReportInput(
     /** Pre-purchase verdict, worst first. Empty for a plain health report. */
     val findings: List<Finding> = emptyList(),
     val recalls: List<Nhtsa.Recall>? = null,
+    /** Read from the demo or a replay: the report says so first. */
+    val simulated: Boolean = false,
 )
 
 /** One block of a report section. */
@@ -58,6 +60,7 @@ object InspectionReport {
     private fun f0(v: Double) = "%,.0f".format(Locale.US, v)
 
     fun sections(r: ReportInput): List<Section> = listOfNotNull(
+        if (r.simulated) Section("Demo data", listOf(Line.Item(Severity.WARN, "Not a real car", "Made with the demo adapter or a replay."))) else null,
         summary(r), vehicle(r), codes(r), readiness(r), monitors(r), recalls(r),
     )
 

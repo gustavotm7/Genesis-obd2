@@ -2,7 +2,9 @@
 
 # OBD Bench — Android app
 
-Native Android app (Kotlin, Jetpack Compose) for the Veepeak OBDCheck BLE (ELM327 v1.5 clone).
+Native Android app (Kotlin, Jetpack Compose) for ELM327-type adapters (tested with a Veepeak
+OBDCheck BLE, an ELM327 v1.5 clone). The plan for the first public version is in
+[`docs/mvp_plan.md`](../docs/mvp_plan.md).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
 
 ## MVP: how it works
@@ -18,7 +20,8 @@ Built for people who know cars: dense screens, raw data visible, few taps.
 | Live data | 1 (open Live: polling starts; leaving stops it) |
 | Graph a value | 1 per value (tap its row, up to 4 traces) |
 | Change the PID list | 2 (PIDs → preset or ticks → Done) |
-| Share a full health report | 1 (Share report on Codes) |
+| Share a full health report | 1 (PDF or Text on Codes) |
+| Report a problem | 2 (connection chip → Report a problem) |
 
 **Tabs**
 - **Overview:** check-engine light, code count per system, readiness, battery; Scan all systems,
@@ -31,8 +34,9 @@ Built for people who know cars: dense screens, raw data visible, few taps.
 - **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated
   boost and power ≈; value, min … max per row; up to 4 traces on one 60 s chart, each on its own
   scale like scope channels. Every value is logged.
-- **Tools:** wheel speed monitor, performance gauges, terminal, CAN explorer.
-- **Logs:** session CSVs: view, analyse, replay, share.
+- **Tools:** guided workflows (Check a car, Find a fault, Performance), instruments, and the
+  advanced tools (custom PIDs, terminal, CAN explorer, link speed).
+- **Logs:** session CSVs: view, share, delete; analyse and replay on cars with a wheel mapping.
 - **Connection** (the chip at the top right): adapters, demo and recorded drives, the two workflow
   switches (reconnect at launch, scan on connect), and the vehicle.
 
@@ -102,7 +106,14 @@ app/src/main/java/io/github/gustavotm7/obd/
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
   diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), ModuleClient (any module, KWP/UDS),
-              ModuleScanner (all-module scan), HealthReport, AbsDiagnostics
+              ModuleScanner (all-module scan), ModuleStore, DtcDescriptions, AbsDiagnostics
+  control/    One controller per area: what the buttons do and what the screens show. Lives as long
+              as the app process. AppControllers creates them and resets them on a new connection;
+              Poller makes sure only one loop reads the car
+  workflows/  Guided procedures and their analysis
+  report/     Inspection report (sections, PDF)
+  support/    Crash record, problem report, removal of private data
+  track/      Tracks, lap timer
   safety/     CommandGuard (allow / confirm / block)
   log/        SessionLogger (CSV created at app start), LogReader (app and web-tool CSVs)
   vehicles/   VehicleProfile, GenesisBK2 (4B1 mapping, 92/94 pulses per rev, 7D1/7D9),
@@ -110,11 +121,39 @@ app/src/main/java/io/github/gustavotm7/obd/
   service/    WheelService (foreground service, screen-off monitoring)
   gps/        GpsSpeed (calibration)
   bt/         BLE scanner, paired devices, permissions
-  obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN)
-  ui/         Connect, Wheels, Diag, Tools (Terminal + CAN explorer), Log screens
+  obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN),
+              LiveReader (any mix of values in one read)
+  ui/         The screens (Compose). MainViewModel only hands them the controllers
 ```
 
 ## Changelog
+
+### First version for other people (MVP)
+
+**Answers you can trust**
+- A system that could not be read is never shown as "no codes": Overview, Codes, the pre-purchase
+  verdict and the PDF say which ones did not answer. The same for readiness.
+- Connecting to another car forgets everything read from the last one.
+- UDS codes marked only "not tested yet" are not faults and are left out. "Response pending" is
+  waited for. Hyundai code texts appear on Hyundai/Kia only.
+- After clearing, the app says when codes come straight back.
+- The pre-purchase check reads every known module, also ones you unticked for routine scans.
+- Reports made with the demo or a replay say so.
+
+**Fixed**
+- Stop during a command no longer mixes up the replies after it. Cancel works while connecting.
+- Custom PIDs with 29-bit headers; the CAN explorer on "Any OBD-II car".
+
+**For new users**
+- A start card until the first adapter is connected, with a demo car to try.
+- "The car does not answer" with what to do, when the ignition is off.
+- Pre-purchase check on the Overview; the Codes tile opens the codes; Tools grouped by purpose.
+- **Report a problem** (connection chip): a text file to share, with the car's serial number,
+  GPS positions and half the Bluetooth address left out. After a crash the app offers it at the next start.
+- Delete one log or all earlier ones.
+
+**Inside:** one controller per area instead of one large class, one live-data loop instead of
+three, dead code removed.
 
 ### Release build, track mode (first steps)
 

@@ -16,6 +16,9 @@ interface Transport {
     /** Short human label, e.g. "BLE VEEPEAK (AA:BB:..)". */
     val label: String
 
+    /** True for the demo and for replays: nothing read comes from a real car. */
+    val simulated: Boolean get() = false
+
     val state: StateFlow<LinkState>
 
     /** Raw bytes from the adapter, in arrival order. */

@@ -20,17 +20,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-enum class WorkflowId(val title: String, val subtitle: String) {
-    PRE_PURCHASE("Pre-purchase check", "All systems, VIN, readiness, codes cleared recently"),
-    BATTERY("Battery and charging", "Resting, cranking dip, charging at idle and under load"),
-    FUEL_TRIMS("Fuel trims (lean / rich)", "Idle vs 2 500 rpm: vacuum leak, fuel delivery or MAF"),
+enum class WorkflowGroup(val title: String) { CHECK("Check a car"), FAULT("Find a fault"), PERFORMANCE("Performance") }
+
+enum class WorkflowId(val title: String, val subtitle: String, val group: WorkflowGroup = WorkflowGroup.FAULT) {
+    PRE_PURCHASE("Pre-purchase check", "All systems, VIN, readiness, codes cleared recently", WorkflowGroup.CHECK),
+    AFTER_REPAIR("After-repair check", "Codes before, clear, test drive, compare", WorkflowGroup.CHECK),
+    READINESS("Emissions readiness drive", "Live incomplete monitors with drive hints", WorkflowGroup.CHECK),
     MISFIRE("Misfire (coil swap)", "Per-cylinder counts, guided coil swap"),
+    FUEL_TRIMS("Fuel trims (lean / rich)", "Idle vs 2 500 rpm: vacuum leak, fuel delivery or MAF"),
+    BATTERY("Battery and charging", "Resting, cranking dip, charging at idle and under load"),
     SENSORS("Sensor sanity (KOEO)", "Temperatures, MAP vs baro, throttle, MAF at rest"),
     WARM_UP("Thermostat / warm-up", "Coolant curve from cold: stuck-open thermostat (P0128)"),
-    TURBO_PULL("Turbo pull", "Boost, spool, taper, timing, λ under boost, heat soak"),
-    READINESS("Emissions readiness drive", "Live incomplete monitors with drive hints"),
-    AFTER_REPAIR("After-repair check", "Codes before, clear, test drive, compare"),
     WHEEL_SENSOR("Wheel speed sensor (C1207)", "Inspection, ABS codes, highway reproduction drive"),
+    TURBO_PULL("Turbo pull", "Boost, spool, taper, timing, λ under boost, heat soak", WorkflowGroup.PERFORMANCE),
 }
 
 /** Runs one guided workflow at a time and logs its result. */

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,11 +26,13 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
+import io.github.gustavotm7.obd.support.Support
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -53,10 +56,28 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
     var tail by remember { mutableStateOf<List<String>>(emptyList()) }
     var older by remember { mutableStateOf<List<File>>(emptyList()) }
 
+    var deleting by remember { mutableStateOf<List<File>>(emptyList()) }
+    if (deleting.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { deleting = emptyList() },
+            containerColor = Palette.card,
+            title = { Text(if (deleting.size == 1) "Delete this log?" else "Delete ${deleting.size} logs?") },
+            text = { Text(if (deleting.size == 1) deleting.first().name else "Every earlier session and capture on this phone. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting.forEach { it.delete() }
+                    older = older - deleting.toSet()
+                    deleting = emptyList()
+                }) { Text("Delete", color = Palette.bad) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = emptyList() }) { Text("Cancel") } },
+        )
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             rows = vm.logger.rowCount
-            tail = withContext(Dispatchers.IO) { runCatching { current.readLines().takeLast(25) }.getOrDefault(emptyList()) }
+            tail = withContext(Dispatchers.IO) { runCatching { Support.tail(current, 8_000).takeLast(25) }.getOrDefault(emptyList()) }
             older = withContext(Dispatchers.IO) {
                 vm.logDir.listFiles { f -> f.name.endsWith(".csv") && f != current }
                     ?.sortedByDescending { it.name }.orEmpty()
@@ -80,7 +101,7 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BigOutlinedButton("View", { onView(current) }, Modifier.weight(1f))
-                    BigOutlinedButton("Analyse", { vm.logAnalysis.analyse(current) }, Modifier.weight(1f))
+                    if (vm.logAnalysis.supported) BigOutlinedButton("Analyse", { vm.logAnalysis.analyse(current) }, Modifier.weight(1f))
                 }
             }
         }
@@ -99,12 +120,17 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                     older.forEachIndexed { i, f ->
                         if (i > 0) HorizontalDivider(color = Palette.line)
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Text(f.name, style = MaterialTheme.typography.bodyMedium)
-                            Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                                    Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+                                }
+                                TextButton(onClick = { deleting = listOf(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = Palette.bad) }
+                            }
                             Row {
                                 TextButton(onClick = { onView(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("View") }
                                 // Triggered captures are value tables, not session logs: nothing to analyse or replay.
-                                if (!f.name.startsWith("CAPTURE_")) {
+                                if (vm.logAnalysis.supported && !f.name.startsWith("CAPTURE_")) {
                                     TextButton(onClick = { vm.logAnalysis.analyse(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Analyse") }
                                     TextButton(onClick = { vm.connection.replay(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Replay") }
                                 }
@@ -112,6 +138,10 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                             }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Logs hold the VIN and, in track mode, GPS positions. They stay on this phone unless you share them.", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                    Spacer(Modifier.height(8.dp))
+                    BigOutlinedButton("Delete all earlier", { deleting = older })
                     Spacer(Modifier.height(8.dp))
                     BigOutlinedButton("Share all sessions", { vm.logger.flush(); shareFiles(context, listOf(current) + older, "text/csv") })
                 }

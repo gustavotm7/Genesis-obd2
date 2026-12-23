@@ -65,8 +65,7 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
     }
 
     fun start() {
-        if (_state.value.running) return
-        poller.start(onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
+        poller.start(this, onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
             _state.update { it.copy(running = true, message = null, supported = g.obd.supportedPids()) }
             val rate = RateMeter()
             while (true) show(reader.read(_state.value.selected), rate.tick())
@@ -89,9 +88,7 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
         }
     }
 
-    fun stop() {
-        if (_state.value.running) poller.stop()
-    }
+    fun stop() = poller.stop(this)
 
     fun newConnection() {
         resetStats()
@@ -122,8 +119,7 @@ class GaugesController(private val g: AppGraph, private val poller: Poller, priv
     private var lastPowerLog = 0L
 
     fun start() {
-        if (_state.value.running) return
-        poller.start(onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
+        poller.start(this, onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
             _state.update { it.copy(running = true, message = null) }
             val rate = RateMeter()
             while (true) {
@@ -147,9 +143,7 @@ class GaugesController(private val g: AppGraph, private val poller: Poller, priv
         }
     }
 
-    fun stop() {
-        if (_state.value.running) poller.stop()
-    }
+    fun stop() = poller.stop(this)
 
     fun newConnection() = _state.update { State(running = it.running) }
 

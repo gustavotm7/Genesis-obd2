@@ -11,4 +11,5 @@ the Genesis Coupe.
 - **App source and changelog:** [`android/`](android/README.md)
 - **Web wheel tool:** `index.html` at the root, served by GitHub Pages at
   [gustavotm7.github.io/obd-bench](https://gustavotm7.github.io/obd-bench/).
-- **Plans and research:** [`docs/`](docs/)
+- **Plan for the first public version:** [`docs/mvp_plan.md`](docs/mvp_plan.md)
+- **Other plans and research:** [`docs/`](docs/)

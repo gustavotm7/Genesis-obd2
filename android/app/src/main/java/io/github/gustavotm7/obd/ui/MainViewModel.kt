@@ -3,15 +3,20 @@ package io.github.gustavotm7.obd.ui
 import android.annotation.SuppressLint
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import io.github.gustavotm7.obd.ObdApp
+import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.gps.GpsLogger
 import io.github.gustavotm7.obd.gps.GpsSpeed
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.service.WheelService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * What the screens share: which tool is open, and access to the controllers. The work itself is in
@@ -42,6 +47,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val explorer = c.explorer
     val logAnalysis = c.logAnalysis
     val reports = c.reports
+
+    private val support = (app as ObdApp).support
+    private val _crash = MutableStateFlow(support.crash != null)
+
+    /** The app crashed last time and the user has not dealt with it yet. */
+    val crashed: StateFlow<Boolean> = _crash.asStateFlow()
+
+    fun forgetCrash() {
+        support.forgetCrash()
+        _crash.value = false
+    }
+
+    /** Writes a problem report to share. */
+    suspend fun problemReport(what: String): File = withContext(Dispatchers.IO) {
+        logger.flush()
+        support.writeReport(what, profile.id, diag.detectedProtocol(), (session.state.value as? SessionState.Ready)?.info, logger.file)
+    }
 
     /** GPS speed for the wheel calibration. */
     val gps = GpsSpeed(app)

@@ -18,6 +18,7 @@ import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.obd.CustomPids
 import io.github.gustavotm7.obd.obd.LinkTuning
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.support.Support
 import io.github.gustavotm7.obd.vehicles.SignalMapping
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.vin.Brand
@@ -116,9 +117,12 @@ class AppGraph(app: Application) {
 class ObdApp : Application() {
     lateinit var graph: AppGraph
         private set
+    lateinit var support: Support
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        support = Support(this).apply { install() } // first, so a crash while starting is kept too
         graph = AppGraph(this)
     }
 }

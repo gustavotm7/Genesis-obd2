@@ -39,7 +39,7 @@ class LinkTestController(private val g: AppGraph, private val poller: Poller) {
         if (_state.value.running) return
         if (!poller.connected) return _state.update { it.copy(error = NOT_CONNECTED) }
         _state.value = State(running = true)
-        poller.start(onEnd = { e -> _state.update { it.copy(running = false, error = e) } }) {
+        poller.start(this, onEnd = { e -> _state.update { it.copy(running = false, error = e) } }) {
             g.obd.speedTest(Pids.DASH) { t -> _state.update { it.copy(trials = it.trials + t) } }
         }
     }
@@ -61,7 +61,7 @@ class MonitorsController(private val g: AppGraph, private val poller: Poller) {
         if (_state.value.busy != null) return
         if (!poller.connected) return _state.update { it.copy(error = NOT_CONNECTED) }
         _state.update { it.copy(busy = "Reading…", error = null) }
-        poller.start(onEnd = { e -> _state.update { it.copy(busy = null, error = e) } }) {
+        poller.start(this, onEnd = { e -> _state.update { it.copy(busy = null, error = e) } }) {
             val r = g.obd.monitorReport { p -> _state.update { it.copy(busy = p) } }
             _state.update { it.copy(report = r) }
         }
@@ -160,7 +160,7 @@ class CaptureController(
         val trigger = TriggeredCapture(st.channel, st.above, threshold, st.preS * 1000L, st.postS * 1000L)
         g.logger.log(Source.CALC, name = "capture_armed", rawHex = "${Virtual.short(st.channel)} ${if (st.above) ">" else "<"} ${st.threshold}")
         _state.update { it.copy(armed = true, triggered = false, error = null) }
-        poller.start(onEnd = { e -> _state.update { it.copy(armed = false, triggered = false, error = e) } }) {
+        poller.start(this, onEnd = { e -> _state.update { it.copy(armed = false, triggered = false, error = e) } }) {
             val ids = (listOf(st.channel) + liveSelection()).distinct()
             val rate = RateMeter()
             while (true) {
@@ -180,9 +180,7 @@ class CaptureController(
         _state.update { it.copy(saved = listOf(Saved(f, cap.triggerWall, cap.channel, cap.triggerValue, cap.peak)) + it.saved) }
     }
 
-    fun disarm() {
-        if (_state.value.armed) poller.stop()
-    }
+    fun disarm() = poller.stop(this)
 }
 
 /** Online VIN decode and recalls (NHTSA, USA). Runs only after the user agreed to send the VIN. */

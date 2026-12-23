@@ -3,6 +3,7 @@ package io.github.gustavotm7.obd.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
@@ -50,3 +51,7 @@ fun restartApp(context: Context) {
     context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     Runtime.getRuntime().exit(0)
 }
+
+/** The system page for this app: permissions, storage. */
+fun openAppSettings(context: Context) =
+    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))

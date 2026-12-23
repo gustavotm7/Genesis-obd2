@@ -39,6 +39,8 @@ data class AdapterInfo(
     val drainedOnConnect: String,
     /** STN chip (OBDLink and others) identification from STI, or null on an ELM327 / clone. */
     val stn: String? = null,
+    /** The demo or a replay, not a real car. */
+    val simulated: Boolean = false,
 )
 
 sealed interface SessionState {
@@ -260,6 +262,7 @@ class ElmSession(
             initProblems = problems,
             drainedOnConnect = drained.trim(),
             stn = stn,
+            simulated = t.simulated,
         )
     }
 

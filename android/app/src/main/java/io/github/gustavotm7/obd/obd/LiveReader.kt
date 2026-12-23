@@ -1,7 +1,6 @@
 package io.github.gustavotm7.obd.obd
 
 /**
-
  * Reads any mix of live values in one go: standard PIDs, the user's custom PIDs, and the values
  * calculated from them (boost, power). Live data, the gauges and triggered capture all use this,
  * so they agree with each other.

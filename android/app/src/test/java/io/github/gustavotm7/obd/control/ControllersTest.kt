@@ -84,6 +84,26 @@ class ControllersTest {
         assertNull("stopping is not an error", c.gauges.state.value.message)
     }
 
+    /** Leaving the Live tab and coming straight back, or arming and disarming at once. */
+    @Test fun quickStopAndStart() = runBlocking {
+        c.diag.autoScan.set(false)
+        connect(DemoCar.GENESIS)
+        repeat(10) {
+            c.live.start()
+            c.live.stop()
+            c.live.start()
+        }
+        delay(500)
+        assertTrue(c.live.state.value.running)
+        c.capture.arm()
+        c.capture.disarm()
+        until("everything stopped") { !c.capture.state.value.armed && !c.live.state.value.running }
+        c.live.start()
+        c.live.stop()
+        delay(500)
+        assertEquals(false, c.live.state.value.running)
+    }
+
     @Test fun losingTheLinkEndsLiveDataWithAMessage() = runBlocking {
         c.diag.autoScan.set(false)
         connect(DemoCar.GENESIS)

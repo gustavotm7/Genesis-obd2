@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.R
+import io.github.gustavotm7.obd.control.WorkflowId
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
@@ -107,6 +108,7 @@ fun AppScaffold(vm: MainViewModel) {
                     onScan = { tab = Tab.CODES; vm.diag.scan() },
                     onCodes = { tab = Tab.CODES },
                     onLive = { tab = Tab.LIVE },
+                    onPrePurchase = { tab = Tab.TOOLS; vm.workflows.start(WorkflowId.PRE_PURCHASE) },
                     onWheels = { tab = Tab.TOOLS; vm.openTool(ToolId.WHEELS) },
                 )
                 Tab.CODES -> CodesScreen(vm, onConnect = { showConnection = true })

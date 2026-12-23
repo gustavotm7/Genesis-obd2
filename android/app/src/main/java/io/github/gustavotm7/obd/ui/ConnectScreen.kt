@@ -109,6 +109,7 @@ private fun ConnectedView(vm: MainViewModel, info: AdapterInfo, onDisconnect: ()
         item { BigOutlinedButton("Disconnect", onDisconnect) }
         item { WorkflowCard(vm) }
         item { VehicleCard(vm) }
+        item { HelpCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -161,6 +162,8 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                     )
                     Spacer(Modifier.height(12.dp))
                     BigButton("Allow Bluetooth", { permLauncher.launch(BtPermissions.required) })
+                    // Android stops asking after two refusals; then only the settings page helps.
+                    TextButton(onClick = { openAppSettings(context) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nothing happens? Open the app's settings") }
                 }
             }
             !enabled -> item {
@@ -195,8 +198,8 @@ private fun PickerView(vm: MainViewModel, error: String?) {
                 if (devices.isEmpty() && !scanning) {
                     item {
                         Text(
-                            "Plug the Veepeak into the OBD port, switch the ignition on, then scan. " +
-                                "It usually shows up as VEEPEAK or OBDBLE." +
+                            "Plug the adapter into the OBD port (under the dashboard), switch the ignition on, then scan. " +
+                                "Names like OBDBLE, VEEPEAK, vLinker or OBDII are listed first." +
                                 if (Build.VERSION.SDK_INT < 31) " On this Android version, Location must be on for scanning." else "",
                             color = Palette.muted,
                         )
@@ -223,13 +226,15 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             SectionCard {
                 Label("Without a car")
                 Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("Use demo adapter", { vm.connection.connectDemo() })
+                BigOutlinedButton(if (vm.profile.generic) "Demo: Genesis Coupe" else "Demo car", { vm.connection.connectDemo() })
                 if (vm.profile.generic) {
                     Spacer(Modifier.height(8.dp))
                     BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
                     Spacer(Modifier.height(8.dp))
                     BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
                 }
+                // Recorded drives are wheel-counter logs, for cars that have those mapped.
+                if (vm.profile.wheels == null) return@SectionCard
                 Spacer(Modifier.height(8.dp))
                 BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
                 Spacer(Modifier.height(16.dp))
@@ -247,6 +252,7 @@ private fun PickerView(vm: MainViewModel, error: String?) {
         }
         item { WorkflowCard(vm) }
         item { VehicleCard(vm) }
+        item { HelpCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }

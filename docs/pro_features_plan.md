@@ -1,6 +1,7 @@
 # Plan: professional scan-tool functions in the app
 
-*Written 2026-12-20, after Phases 0–4. Status: proposal, nothing here is built yet.*
+*Written 2026-12-20, after Phases 0–4. Phase 5 is built; the order for the rest is in
+[`closing_gaps_plan.md`](closing_gaps_plan.md).*
 
 ## 1. What "professional" tools do
 

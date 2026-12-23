@@ -40,7 +40,7 @@ class PdfReportTest {
             if (findings == null) {
                 val st = wf.state.value
                 st.step?.takeIf { it.primary != null }?.let { step ->
-                    wf.input = if (step.numeric) "30" else "KMHHT6KD4EU115970"
+                    wf.input = if (step.numeric) "30" else "KMHHT6KD4EU100000"
                     wf.act(UserAction.Primary)
                 }
                 findings = st.findings

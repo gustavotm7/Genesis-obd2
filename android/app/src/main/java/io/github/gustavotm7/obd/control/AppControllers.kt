@@ -2,6 +2,7 @@ package io.github.gustavotm7.obd.control
 
 import android.app.Application
 import io.github.gustavotm7.obd.AppGraph
+import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.LiveReader
 import kotlinx.coroutines.launch
@@ -22,12 +23,16 @@ class AppControllers(private val g: AppGraph, app: Application) {
     val capture = CaptureController(g, poller, reader) { live.state.value.selected }
     val linkTest = LinkTestController(g, poller)
     val monitors = MonitorsController(g, poller)
-    val customPids = CustomPidController(g, poller)
+    val customPids = CustomPidController(g, poller, diag)
+    /** Debug builds only: every use is behind BuildConfig.DEBUG, so the release build has none of this code. */
+    val procedures by lazy { ProcedureController(g, app, diag) }
+    val finder = ValueFinderController(g, poller, reader, diag)
     val vinLookup = VinLookupController(g)
     val workflows = WorkflowController(g, poller)
     val terminal = TerminalController(g, g.scope)
     val logAnalysis = LogAnalysisController(g, connection)
     val reports = ReportController(g, app, diag, vinLookup)
+    val records = RecordController(g, app, diag)
 
     init {
         // On every new connection: forget the last car, then scan all systems if that is enabled.
@@ -42,6 +47,10 @@ class AppControllers(private val g: AppGraph, app: Application) {
                 monitors.newConnection()
                 live.newConnection()
                 gauges.newConnection()
+                records.newConnection()
+                customPids.newConnection()
+                finder.newConnection()
+                if (BuildConfig.DEBUG) procedures.newConnection()
                 if (diag.autoScan.on.value) diag.scan()
             }
         }

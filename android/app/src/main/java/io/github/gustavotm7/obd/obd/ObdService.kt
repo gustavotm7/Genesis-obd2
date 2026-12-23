@@ -199,9 +199,8 @@ class ObdService(
         log("protocol", "ATSP$dpn ${PROTOCOLS[dpn] ?: ""}".trim() + if (is29) " (29-bit)" else "")
     }
 
-    /** With 29-bit headers the adapter prints "18 DA F1 10 …": join the ID into one token. */
     private fun norm(lines: List<String>): List<String> =
-        if (!is29) lines else lines.map { HDR29.replace(it.trim(), "$1$2$3$4 ") }
+        if (!is29) lines else lines.map(IsoTp::joinId29)
 
     /** The message from the engine ECU, reassembled, or null. */
     private fun message(r: ElmResponse, from: String = ecu): List<Int>? {
@@ -609,7 +608,6 @@ class ObdService(
 
         fun fmt(v: Double) = "%.1f".format(Locale.US, v)
 
-        private val HDR29 = Regex("^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ", RegexOption.IGNORE_CASE)
 
         /** Sets a request header: 29-bit IDs need the priority byte (ATCP) and the rest (ATSH) apart. */
         fun requestHeader(header: String): List<String> =

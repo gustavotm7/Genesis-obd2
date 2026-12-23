@@ -37,7 +37,7 @@ Out of scope: module programming, coding, actuator tests, and anything that writ
 
 ## 4. Car 1: 2014 Hyundai Genesis Coupe 2.0T (BK2), manual
 
-VIN `KMHHT6KD4EU115970`. ISO 15765-4 CAN, 11-bit, 500 kbps (`ATSP6`). The OBD port carries live broadcast traffic.
+VIN `KMHHT6KD4EU100000`. ISO 15765-4 CAN, 11-bit, 500 kbps (`ATSP6`). The OBD port carries live broadcast traffic.
 
 **IDs seen on the bus (confirmed):** `153 18F 1F1 220 260 2A0 2B0 2C0 316 329 350 382 430 4B1 4F0 545`. There is **no `386`**: the usual Hyundai WHL_SPD11 message does not exist on this car.
 

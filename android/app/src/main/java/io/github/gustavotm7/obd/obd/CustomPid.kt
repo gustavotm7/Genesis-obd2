@@ -3,6 +3,12 @@ package io.github.gustavotm7.obd.obd
 import io.github.gustavotm7.obd.safety.CommandGuard
 import io.github.gustavotm7.obd.safety.GuardDecision
 
+/** How far a custom PID can be trusted before it is confirmed on the car. */
+enum class Trust(val label: String) {
+    REPORTED("reported by others"),
+    GUESS("a guess"),
+}
+
 /**
  * A user-defined (enhanced) PID: a read-only request to one module, and a formula over the
  * reply's data bytes, the way Torque and Car Scanner define them.
@@ -20,7 +26,22 @@ data class CustomPid(
     val header: String,
     val request: String,
     val formula: String,
+    val trust: Trust = Trust.GUESS,
+    /** The car (its VIN) on which the user compared this value with a known one and found it right. */
+    val confirmedOn: String = "",
 ) {
+    fun confirmedOn(car: String?): Boolean = car != null && confirmedOn == car
+
+    /**
+     * For the lists: whether this value can be relied on for [car]. Only a value confirmed on that
+     * car may ever decide a result in a workflow or go in a report.
+     */
+    fun trustLabel(car: String?): String = when {
+        confirmedOn(car) -> "confirmed on this car"
+        confirmedOn.isNotEmpty() -> "confirmed on another car"
+        else -> trust.label
+    }
+
     val requestBytes: List<Int> get() = request.chunked(2).map { it.toInt(16) }
 
     /** The value from a full reply message (positive response byte first), or null. */
@@ -33,7 +54,7 @@ data class CustomPid(
         return runCatching { Formula.parse(formula).eval(data) }.getOrNull()?.takeIf { it.isFinite() }
     }
 
-    fun encode(): String = listOf(id.toString(), name, short, unit, header, request, formula).joinToString("\t") { it.replace("\t", " ").replace("\n", " ") }
+    fun encode(): String = listOf(id.toString(), name, short, unit, header, request, formula, trust.name, confirmedOn).joinToString("\t") { it.replace("\t", " ").replace("\n", " ") }
 
     companion object {
         /** IDs for custom PIDs start here, above the standard PIDs (≤ 0xFF) and calculated values (0x1000). */
@@ -42,7 +63,12 @@ data class CustomPid(
         fun decode(line: String): CustomPid? {
             val f = line.split("\t")
             if (f.size < 7) return null
-            return CustomPid(f[0].toIntOrNull() ?: return null, f[1], f[2], f[3], f[4], f[5], f[6])
+            return CustomPid(
+                f[0].toIntOrNull() ?: return null, f[1], f[2], f[3], f[4], f[5], f[6],
+                // Lists saved by older versions end here.
+                trust = Trust.entries.firstOrNull { it.name == f.getOrNull(7) } ?: Trust.GUESS,
+                confirmedOn = f.getOrNull(8).orEmpty(),
+            )
         }
 
         fun decodeAll(s: String): List<CustomPid> = s.lines().filter { it.isNotBlank() }.mapNotNull { decode(it) }
@@ -87,7 +113,7 @@ data class CustomPid(
                 val header = f.getOrNull(7)?.trim()?.removePrefix("0x")?.uppercase().orEmpty()
                 val problem = validate(header, req, formula)
                 if (problem != null) { rejected += "$name: $problem"; continue }
-                ok += CustomPid(next++, name, f[1].trim().ifEmpty { name.take(10) }, unit, header, req, formula)
+                ok += CustomPid(next++, name, f[1].trim().ifEmpty { name.take(10) }, unit, header, req, formula, Trust.REPORTED)
             }
             return ok to rejected
         }
@@ -118,7 +144,7 @@ data class CustomPid(
 }
 
 /**
- * Formula language: numbers, + − × ÷, parentheses, unary minus, byte variables A … Z, AA … AZ,
+ * Formula language: numbers, + − × ÷, parentheses, unary minus, byte variables A … Z, AA … ZZ,
  * `{A:n}` (bit n of A), `signed(x)` (8-bit two's complement), `signed16(x)`, `min(a,b)`,
  * `max(a,b)`, `abs(x)`, and `&`, `|`, `>>`, `<<` on whole numbers.
  */
@@ -168,11 +194,14 @@ sealed interface Formula {
     companion object {
         private val ARITY = mapOf("signed" to 1, "signed16" to 1, "min" to 2, "max" to 2, "abs" to 1)
 
-        fun name(index: Int): String = if (index < 26) ('A' + index).toString() else "A" + ('A' + (index - 26))
+        fun name(index: Int): String = if (index < 26) ('A' + index).toString() else "" + ('A' + (index / 26 - 1)) + ('A' + index % 26)
+
+        /** The last byte that has a name (ZZ). */
+        const val MAX_INDEX = 26 * 27 - 1
 
         private fun varIndex(v: String): Int? = when {
             v.length == 1 && v[0] in 'A'..'Z' -> v[0] - 'A'
-            v.length == 2 && v[0] == 'A' && v[1] in 'A'..'Z' -> 26 + (v[1] - 'A')
+            v.length == 2 && v.all { it in 'A'..'Z' } -> 26 * (v[0] - 'A' + 1) + (v[1] - 'A')
             else -> null
         }
 

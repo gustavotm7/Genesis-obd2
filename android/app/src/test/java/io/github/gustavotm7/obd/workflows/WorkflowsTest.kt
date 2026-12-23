@@ -51,13 +51,13 @@ class AnalysisTest {
     }
 
     @Test fun prePurchase() {
-        val base = PrePurchaseData("KMHHT6KD4EU115970", null, emptyList(), mapOf("Engine" to emptyList()), false, emptyList(), 8650, 255, 9000, 0, 12.6)
+        val base = PrePurchaseData("KMHHT6KD4EU100000", null, emptyList(), mapOf("Engine" to emptyList()), false, emptyList(), 8650, 255, 9000, 0, 12.6)
         assertTrue(PrePurchaseAnalysis.evaluate(base).none { it.severity == Severity.BAD || it.severity == Severity.WARN })
         val cleared = PrePurchaseAnalysis.evaluate(base.copy(distanceSinceClearKm = 42, warmupsSinceClear = 3, incompleteMonitors = listOf("Catalyst")))
         assertEquals("Codes were cleared recently", top(cleared).title)
         assertEquals(Severity.BAD, cleared.first { it.title.startsWith("Readiness") }.severity)
         assertTrue(PrePurchaseAnalysis.evaluate(base.copy(vinExpected = "KMHHT6KD4EU999999")).any { it.title == "VIN mismatch" })
-        assertTrue(PrePurchaseAnalysis.evaluate(base.copy(vinExpected = "kmhht6kd4eu115970")).any { it.title == "VIN matches the engine ECU" })
+        assertTrue(PrePurchaseAnalysis.evaluate(base.copy(vinExpected = "kmhht6kd4eu100000")).any { it.title == "VIN matches the engine ECU" })
         assertTrue(PrePurchaseAnalysis.evaluate(base.copy(moduleVins = listOf("ABS / ESC" to "KMHHT6KD4EU000001"))).any { it.title.contains("different VIN") })
     }
 }
@@ -93,7 +93,7 @@ class WorkflowRunTest {
     @Test fun prePurchaseOnTheDemoCar() = runBlocking {
         val (s, log) = connect()
         val wf = PrePurchaseWorkflow(ObdService(s, log, Vehicles.GenesisBK2), ModuleScanner(s, log, Vehicles.GenesisBK2), Vehicles.GenesisBK2)
-        val f = drive(wf) { st -> wf.input = if (st.numeric) "30" else "KMHHT6KD4EU115970"; UserAction.Primary }
+        val f = drive(wf) { st -> wf.input = if (st.numeric) "30" else "KMHHT6KD4EU100000"; UserAction.Primary }
         val titles = f.map { it.title }
         // The demo car counted 42 km since its code clear: more than the 30 km typed for the dash.
         assertTrue(titles.toString(), titles.any { it.startsWith("Impossible: 42 km since codes were cleared") })

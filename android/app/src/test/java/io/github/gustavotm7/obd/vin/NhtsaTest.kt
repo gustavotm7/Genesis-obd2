@@ -9,7 +9,7 @@ import org.junit.Test
 class NhtsaTest {
     @Test fun decode() {
         val json = """
-            {"Count":1,"Message":"Results returned successfully","SearchCriteria":"VIN:KMHHT6KD4EU115970",
+            {"Count":1,"Message":"Results returned successfully","SearchCriteria":"VIN:KMHHT6KD4EU100000",
              "Results":[{"Make":"HYUNDAI","Model":"Genesis Coupe","ModelYear":"2014","Trim":"2.0T R-Spec",
                "BodyClass":"Coupe","DisplacementL":"2.0","EngineCylinders":"4","Turbo":"Yes",
                "PlantCountry":"SOUTH KOREA","ErrorCode":"0","ErrorText":"0 - VIN decoded clean.","Series":"",
@@ -44,7 +44,7 @@ class NhtsaTest {
     }
 
     @Test fun urls() {
-        assertEquals("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/KMHHT6KD4EU115970?format=json", Nhtsa.decodeUrl("KMHHT6KD4EU115970"))
+        assertEquals("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/KMHHT6KD4EU100000?format=json", Nhtsa.decodeUrl("KMHHT6KD4EU100000"))
         assertEquals(
             "https://api.nhtsa.gov/recalls/recallsByVehicle?make=HYUNDAI&model=Genesis%20Coupe&modelYear=2014",
             Nhtsa.recallsUrl("HYUNDAI", "Genesis Coupe", 2014),

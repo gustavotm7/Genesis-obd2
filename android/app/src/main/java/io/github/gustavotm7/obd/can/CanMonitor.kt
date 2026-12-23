@@ -57,9 +57,10 @@ class CanMonitor(
 
     /**
      * Runs one window of [windowMs]. [onFrame] gets every frame with the monotonic arrival time in
-     * ms. Throws [IOException] if the adapter stops answering or the link drops.
+     * ms. [id] may end in X to hear a group of IDs (7DX), where the adapter can do that; [stop] ends
+     * a long window early. Throws [IOException] if the adapter stops answering or the link drops.
      */
-    suspend fun window(id: String, windowMs: Long, onFrame: (CanFrame, Long) -> Unit): WindowResult =
+    suspend fun window(id: String, windowMs: Long, stop: () -> Boolean = { false }, onFrame: (CanFrame, Long) -> Unit): WindowResult =
         session.exclusive {
             if (setupGeneration != session.generation || setupId != id) {
                 for (c in listOf("ATH1", "ATCAF0", "ATCRA$id")) {
@@ -84,7 +85,13 @@ class CanMonitor(
             }
 
             writeRaw("ATMA\r")
-            val ended = readUntilPrompt(windowMs, lines::feed) != null
+            var ended = false
+            val end = clock() + windowMs
+            while (!ended && !stop()) {
+                val left = end - clock()
+                if (left <= 0) break
+                ended = readUntilPrompt(minOf(left, 250L), lines::feed) != null
+            }
             if (!ended) {
                 writeRaw("X") // one character, no CR
                 if (readUntilPrompt(2500, lines::feed) == null) {

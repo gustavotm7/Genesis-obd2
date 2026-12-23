@@ -24,7 +24,7 @@ class ReportTest {
 
     private fun input() = ReportInput(
         title = "Pre-purchase inspection", createdMs = 1_766_000_000_000, profileName = "Any OBD-II car (auto-detect)",
-        vinEcu = "KMHHT6KD4EU115970", vinPlate = "KMHHT6KD4EU115970", dashKm = 85_000,
+        vinEcu = "KMHHT6KD4EU100000", vinPlate = "KMHHT6KD4EU100000", dashKm = 85_000,
         info = VehicleInfo("OBD-II (CARB)", "Petrol", 85_020.0), batteryV = 12.1,
         readiness = Readiness(true, 1, true, listOf(Readiness.Monitor("Catalyst", true), Readiness.Monitor("Evaporative system", false))),
         engine = EngineCodes(

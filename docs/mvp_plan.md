@@ -88,7 +88,8 @@ connect on the first try, cars where the protocol was found, modules found per m
 1. Whatever rounds A and B show. Real cars outrank everything below.
 2. Imperial units (mph, °F, psi) and hp, before testers in the US or UK join. The app is metric with CV now.
 3. Translations: move the texts to string resources first; Portuguese is the likely first one.
-4. Store paperwork: privacy policy, data-safety form, screenshots, foreground-service and
+4. The gaps to a professional scanner: [`closing_gaps_plan.md`](closing_gaps_plan.md).
+5. Store paperwork: privacy policy, data-safety form, screenshots, foreground-service and
    location declarations.
 
 ## Decisions only the owner can make

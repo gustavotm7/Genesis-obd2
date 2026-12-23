@@ -87,7 +87,7 @@ class ModuleScanner(
         return when (protocol()) { "6" -> "ATSP7"; "8" -> "ATSP9"; else -> null }
     }
 
-    private val client = ModuleClient(session, logger, profile, restore, ::switchTo29)
+    internal val client = ModuleClient(session, logger, profile, restore, ::switchTo29)
 
     @Volatile var lastSummary: ScanSummary? = null
         private set

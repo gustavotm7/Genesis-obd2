@@ -53,7 +53,7 @@ class DiagTest {
         val multi = listOf("00B", "0: 58 03 52 07 E8 55", "1: 13 F8 52 06 E8 00 00")
         assertEquals(listOf(0x58, 0x03, 0x52, 0x07, 0xE8, 0x55, 0x13, 0xF8, 0x52, 0x06, 0xE8), IsoTp.reassemble(multi))
         assertEquals(listOf(0x58, 0x01, 0x52, 0x07, 0xE8), IsoTp.reassemble(listOf("7D9 05 58 01 52 07 E8")))
-        val withIds = listOf("7E8 10 14 49 02 01 4B 4D 48", "7E8 21 48 54 36 4B 44 34 45", "7E8 22 55 31 31 35 39 37 30")
+        val withIds = listOf("7E8 10 14 49 02 01 4B 4D 48", "7E8 21 48 54 36 4B 44 34 45", "7E8 22 55 31 30 30 30 30 30")
         assertEquals(20, IsoTp.reassemble(withIds)!!.size)
         assertNull(IsoTp.reassemble(listOf("NO DATA")))
     }

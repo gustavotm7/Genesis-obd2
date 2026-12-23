@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.transport
 
 import io.github.gustavotm7.obd.log.RecordedFrame
+import io.github.gustavotm7.obd.support.CarRecord
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,10 +46,14 @@ class DemoTransport(
     private val unanswered: Set<String> = emptySet(),
     /** UDS modules answer "response pending" (7F xx 78) first, and the result only within a long timeout. */
     private val slowModules: Boolean = false,
+    /** Answer exactly what a real car answered (see [CarRecord]), instead of [car]. */
+    private val record: CarRecord? = null,
 ) : Transport {
     override val simulated = true
-    override val label = if (replay != null) "Replay $replayName" else if (car == DemoCar.GENESIS) "Demo adapter" else "Demo adapter (${car.label})"
-    override val details = if (replay != null) {
+    override val label = if (record != null) "Record of ${record.name}" else if (replay != null) "Replay $replayName" else if (car == DemoCar.GENESIS) "Demo adapter" else "Demo adapter (${car.label})"
+    override val details = if (record != null) {
+        "Simulated ELM327 v1.5 with ${record.replies.size} recorded replies"
+    } else if (replay != null) {
         "Simulated ELM327 v1.5 replaying ${replay.size} recorded 4B1 frames" + if (replaySpeed != 1.0) " at ×$replaySpeed" else ""
     } else {
         "Simulated ELM327 v1.5, 2014 Genesis Coupe traffic"
@@ -101,20 +106,37 @@ class DemoTransport(
     /** Distance since codes were cleared: the faulted demo car was "cleared" recently. */
     private var clearedKm = if (faults) 42 else 8650
     private var lastFaultLap = -1L
+
+    private var escSession = 0x01
+    private var escOutput = false
+    private var escHeardNs = System.nanoTime()
+
+    /** The made-up output of the demo ESC, for tests of the procedure player. */
+    val demoOutputOn: Boolean get() = synchronized(lock) { escTimeout(); escOutput }
+
+    /** Tests: the link drops as soon as this command arrives. */
+    @Volatile var cutLinkOn: String? = null
+
+    /** Tests: the car is moving after all. Null: [speedKmh] or the scripted lap. */
+    @Volatile var demoSpeed: Double? = null
+
+    /** The demo ESC's brake switch and steering angle in degrees, for tests of the value finder. */
+    @Volatile var demoBrake = false
+    @Volatile var demoSteering = 0.0
     private var lastStallSecond = -1L
 
     override suspend fun connect() {
         _state.value = LinkState.CONNECTING
         delay(300)
         _state.value = LinkState.CONNECTED
-        if (startMonitoring) synchronized(lock) {
+        if (startMonitoring && record == null) synchronized(lock) {
             headers = true
             echo = false
             protocol = "6"
             filter = "4B1"
             startMonitor()
         }
-        if (startMonitoring) delay(150) // frames are already streaming when the app starts talking
+        if (startMonitoring && record == null) delay(150) // frames are already streaming when the app starts talking
     }
 
     override suspend fun write(bytes: ByteArray) {
@@ -147,6 +169,11 @@ class DemoTransport(
                 if (echo) emit(line + "\r")
                 val cmd = (if (line.isBlank()) lastLine else line).filterNot { it.isWhitespace() }.uppercase()
                 lastLine = cmd
+                if (cmd == cutLinkOn) {
+                    _state.value = LinkState.DISCONNECTED
+                    incoming.close()
+                    return
+                }
                 respondLater(cmd)
             }
             '\n', ' ' -> Unit
@@ -177,6 +204,7 @@ class DemoTransport(
     private fun handle(cmd: String): String? {
         if (cmd.startsWith("AT")) return handleAt(cmd.substring(2))
         if (cmd.isEmpty() || cmd.any { it !in "0123456789ABCDEF" } || cmd.length % 2 != 0) return reply("?")
+        if (record != null) return recorded(record, cmd)
         if (protocol !in listOf("6", "7", "3", "0")) return reply("NO DATA")
         val searching = when {
             protocol == "0" && !searched -> { searched = true; protocol = car.protocol; auto = true; "SEARCHING...${eol()}" }
@@ -206,6 +234,34 @@ class DemoTransport(
         return searching + reply(*lines.toTypedArray())
     }
 
+    /** Replies as the recorded car gave them; anything it was not asked at the time gets NO DATA. */
+    private fun recorded(r: CarRecord, cmd: String): String {
+        val on29 = protocol == "7" || protocol == "9"
+        val searching = if (protocol == "0") { protocol = r.protocol.ifEmpty { "6" }; auto = true; "SEARCHING...${eol()}" } else ""
+        // Some cars have 29-bit modules on an 11-bit bus, so both ID sizes are possible there.
+        if (protocol != r.protocol && !(on29 && r.protocol in setOf("6", "8"))) return searching + reply("NO DATA")
+        val answers = if (cmd in unanswered) emptyList() else r.answer(txHeader, cmd).ifEmpty { recordedPids(r, cmd) }
+        if (answers.isEmpty()) return searching + reply("NO DATA")
+        val lines = answers.flatMap { a ->
+            if (a.from.isNotEmpty()) {
+                formatIsoTp(a.from, a.payload)
+            } else {
+                // K-line: a three-byte header and a checksum when headers are on.
+                val frame = if (headers) (listOf(0x48, 0x6B, 0x10) + a.payload).let { it + (it.sum() and 0xFF) } else a.payload
+                listOf(frame.joinToString(if (spaces) " " else "") { "%02X".format(it) })
+            }
+        }
+        return searching + reply(*lines.toTypedArray())
+    }
+
+    /** Several live values in one request, put together from the single reads in the record. */
+    private fun recordedPids(r: CarRecord, cmd: String): List<CarRecord.Reply> {
+        if (!cmd.startsWith("01") || cmd.length !in 6..14) return emptyList()
+        val single = cmd.drop(2).chunked(2).mapNotNull { r.answer(txHeader, "01$it").firstOrNull() }
+        val from = single.firstOrNull()?.from?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        return listOf(CarRecord.Reply(txHeader, cmd, from, listOf(0x41) + single.flatMap { it.payload.drop(1) }))
+    }
+
     private fun handleAt(a: String): String? {
         fun ok(): String = reply("OK")
         return when {
@@ -214,7 +270,7 @@ class DemoTransport(
             a == "I" -> reply("ELM327 v1.5")
             a == "@1" -> reply("OBDII to RS232 Interpreter")
             a == "RV" -> reply("12.4V")
-            a == "DP" -> reply((if (auto) "AUTO, " else "") + when (protocol) { "6" -> "ISO 15765-4 (CAN 11/500)"; "7" -> "ISO 15765-4 (CAN 29/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
+            a == "DP" -> reply((if (auto) "AUTO, " else "") + when (protocol) { "1" -> "SAE J1850 PWM"; "2" -> "SAE J1850 VPW"; "4", "5" -> "ISO 14230-4 (KWP)"; "8" -> "ISO 15765-4 (CAN 11/250)"; "9" -> "ISO 15765-4 (CAN 29/250)"; "6" -> "ISO 15765-4 (CAN 11/500)"; "7" -> "ISO 15765-4 (CAN 29/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
             a == "DPN" -> reply(when (protocol) { "0" -> "A0"; else -> (if (auto) "A" else "") + protocol })
             a.startsWith("CP") && a.length == 4 -> { priority = a.substring(2); ok() }
             a.startsWith("SH") && a.length == 8 -> { txHeader = priority + a.substring(2); ok() }
@@ -320,7 +376,20 @@ class DemoTransport(
         else -> listOf(0x7F, req[0], 0x11)
     }
 
-    private fun absReply(req: List<Int>): List<Int> = when {
+    private fun absReply(req: List<Int>): List<Int> {
+        escTimeout()
+        escHeardNs = System.nanoTime()
+        return escReply(req)
+    }
+
+    /** Like a real module: with nothing heard for 5 s it goes back to normal and lets the output go. */
+    private fun escTimeout() {
+        if (System.nanoTime() - escHeardNs < ESC_SESSION_NS) return
+        escSession = 0x01
+        escOutput = false
+    }
+
+    private fun escReply(req: List<Int>): List<Int> = when {
         req == listOf(0x18, 0x00, 0xFF, 0x00) -> {
             val codes = (if (c1207Stored) listOf(0x52, 0x07, 0xE8) else emptyList()) +
                 (if (c1513Stored) listOf(0x55, 0x13, 0x60) else emptyList())
@@ -332,10 +401,22 @@ class DemoTransport(
             rlLatched = false // the module releases the counter
             listOf(0x54, 0xFF, 0x00)
         }
-        req[0] == 0x21 && req.size == 2 -> listOf(0x61, req[1], 0x00, 0x00, 0x12, 0x34)
+        // Block 01: two fixed values, road speed in km/h, brake switch (bit 0), steering angle × 10.
+        req == listOf(0x21, 0x01) -> {
+            val angle = (demoSteering * 10).toInt() and 0xFFFF
+            listOf(0x61, 0x01, 0x00, 0x00, 0x12, 0x34, currentKmh().toInt().coerceIn(0, 255), if (demoBrake) 0x81 else 0x80, angle shr 8, angle and 0xFF)
+        }
+        req == listOf(0x21, 0x02) -> listOf(0x61, 0x02, 0x64, 0x64, 0x00)
+        req[0] == 0x21 && req.size == 2 -> listOf(0x7F, 0x21, 0x12) // no such block
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
         req == listOf(0x1A, 0x87) -> listOf(0x5A, 0x87) + ascii("58920-2M300")
-        req[0] == 0x10 && req.size == 2 -> listOf(0x50, req[1])
+        req[0] == 0x10 && req.size == 2 -> { escSession = req[1]; escOutput = false; listOf(0x50, req[1]) }
+        // A made-up output (F0F0), only in the extended session: 03 switches it on, 00 gives it back.
+        req.size == 4 && req.take(3) == listOf(0x2F, 0xF0, 0xF0) -> when {
+            escSession != 0x03 -> listOf(0x7F, 0x2F, 0x7F)
+            req[3] == 0x03 || req[3] == 0x00 -> { escOutput = req[3] == 0x03; listOf(0x6F, 0xF0, 0xF0, req[3]) }
+            else -> listOf(0x7F, 0x2F, 0x31)
+        }
         else -> listOf(0x7F, req[0], 0x11) // service not supported (UDS 19 lands here)
     }
 
@@ -551,6 +632,10 @@ class DemoTransport(
 
     private fun startMonitor() {
         val f = filter
+        if (record != null) { // a record holds no bus traffic
+            monitorJob = scope.launch { while (isActive) delay(1000) }
+            return
+        }
         if (replay != null && f == "4B1") {
             replayDue(skip = true)
             monitorJob = scope.launch {
@@ -582,6 +667,7 @@ class DemoTransport(
                             broadcastFrame(n)
                         }
                         "4B1" -> wheelFrame(t)
+                        "7DX" -> toolFrame()
                         in BUS_IDS -> genericFrame(f, t)
                         else -> null // ID not on this bus: monitor stays silent
                     }
@@ -603,7 +689,7 @@ class DemoTransport(
     }
 
     private fun currentKmh(): Double =
-        if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).kmh else speedKmh
+        demoSpeed ?: if (scripted) DemoDrive.at((System.nanoTime() - t0) / 1e9).kmh else speedKmh
 
     @Suppress("UNUSED_PARAMETER")
     private fun wheelFrame(tMs: Long): String {
@@ -670,6 +756,13 @@ class DemoTransport(
         return frameText(id, data)
     }
 
+    private var toolIndex = 0
+
+    /** Another scan tool talking to the demo ESC: the made-up output on, tester present, off. */
+    private fun toolFrame(): String? = TOOL_TRAFFIC.getOrNull(toolIndex++)?.takeIf { it.isNotEmpty() }?.let { f ->
+        frameText(f.take(3), f.drop(3).trim().split(" ").map { it.toInt(16) })
+    }
+
     private var busIndex = 0
 
     /** Unfiltered traffic: the IDs in turn, continuing across bursts like a real bus. */
@@ -695,6 +788,17 @@ class DemoTransport(
     }
 
     companion object {
+        private const val ESC_SESSION_NS = 5_000_000_000L
+
+        /** One entry every 20 ms; empty ones are silence. */
+        private val TOOL_TRAFFIC = listOf(
+            "7D1 02 1A 87 00 00 00 00 00", "7D9 10 0D 5A 87 35 38 39 32", "7D1 30 00 00 00 00 00 00 00", "7D9 21 30 2D 32 4D 33 30 30",
+            "7D1 02 10 03 00 00 00 00 00", "7D9 02 50 03 00 00 00 00 00", "", "",
+            "7D1 04 2F F0 F0 03 00 00 00", "7D9 03 7F 2F 78 00 00 00 00", "7D9 04 6F F0 F0 03 00 00 00",
+        ) + List(20) { "" } + listOf("7D1 02 3E 00 00 00 00 00 00", "7D9 02 7E 00 00 00 00 00 00") + List(20) { "" } + listOf(
+            "7D1 04 2F F0 F0 00 00 00 00", "7D9 04 6F F0 F0 00 00 00 00", "7D1 02 10 01 00 00 00 00 00", "7D9 02 50 01 00 00 00 00 00",
+        )
+
         /** Monitors with Mode 06 results on the demo car. */
         val MODE06_RESULTS = setOf(0x01, 0x02, 0x21, 0x3B, 0x3D, 0x41, 0x42)
         val MODE06_MIDS = MODE06_RESULTS + (0xA2..0xA6)
@@ -743,7 +847,7 @@ object DemoDrive {
 
 /** Simulated cars for the demo adapter. */
 enum class DemoCar(val label: String, val protocol: String, val vin: String) {
-    GENESIS("Genesis Coupe", "6", "KMHHT6KD4EU115970"),
+    GENESIS("Genesis Coupe", "6", "KMHHT6KD4EU100000"),
     VW_11BIT("VW-style, 11-bit", "6", "WVWZZZAUZHW000001"),
     HONDA_29BIT("Honda-style, 29-bit", "7", "SHHFK7H50KU000001"),
 }

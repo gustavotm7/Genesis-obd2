@@ -16,7 +16,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SupportTest {
-    private val vin = "KMHHT6KD4EU115970"
+    private val vin = "KMHHT6KD4EU100000"
     private val support = Support(ApplicationProvider.getApplicationContext<Application>())
 
     @Test fun vinLosesItsSerialNumber() {
@@ -45,7 +45,7 @@ class SupportTest {
         }
         val text = support.writeReport("it stopped", "AnyCar", null, null, log).readText()
         assertTrue(text, text.contains("it stopped") && text.contains("boom") && text.contains("0100"))
-        assertFalse(text, text.contains("115970") || text.contains("-23.5"))
+        assertFalse(text, text.contains("100000") || text.contains("-23.5"))
         support.forgetCrash()
         assertNull(support.crash)
     }

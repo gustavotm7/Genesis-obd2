@@ -180,8 +180,8 @@ private fun VinLookup(vm: MainViewModel, vin: String) {
         title = { Text("Send VINs to NHTSA?") },
         text = {
             Text(
-                "Sends the VIN to the US road safety agency (vpic.nhtsa.dot.gov, then make, model and year to api.nhtsa.gov) to decode it and list recalls. Nothing else " +
-                    "leaves the phone, and only when you tap here. Recall data covers US-market cars. The app does not ask again.",
+                "Sends the VIN to the US road safety agency (vpic.nhtsa.dot.gov, then make, model and year to api.nhtsa.gov) to decode it and list recalls, " +
+                    "only when you tap here. Recall data covers US-market cars. The app does not ask again.",
             )
         },
         confirmButton = { TextButton(onClick = { ask = false; vm.vinLookup.agreed.set(true); look() }) { Text("Send") } },

@@ -94,8 +94,9 @@ connect on the first try, cars where the protocol was found, modules found per m
 2. ~~Imperial units (mph, °F, psi) and hp, before testers in the US or UK join.~~ Done: Connection → Units.
 3. Translations: move the texts to string resources first; Portuguese is the likely first one.
 4. The gaps to a professional scanner: [`closing_gaps_plan.md`](closing_gaps_plan.md).
-5. Store paperwork: privacy policy, data-safety form, screenshots, foreground-service and
-   location declarations.
+5. Store paperwork. Drafts are ready: [privacy policy](privacy_policy.md), and
+   [texts, data-safety form and declarations](store_listing.md). Open: screenshots, the video, and what only
+   the owner can fill in.
 
 ## Decisions only the owner can make
 

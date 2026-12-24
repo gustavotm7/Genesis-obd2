@@ -45,13 +45,6 @@ fun KeepScreenOn(on: Boolean = true) {
     }
 }
 
-/** Starts the app again from scratch (a new vehicle means a new session). */
-fun restartApp(context: Context) {
-    val i = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
-    context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-    Runtime.getRuntime().exit(0)
-}
-
 /** The system page for this app: permissions, storage. */
 fun openAppSettings(context: Context) =
     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))

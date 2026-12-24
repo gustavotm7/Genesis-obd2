@@ -95,8 +95,8 @@ private fun ConnectedView(vm: MainViewModel, info: AdapterInfo, onDisconnect: ()
                 KV("Adapter", info.version)
                 info.stn?.let { KV("STN chip", it) }
                 KV("Battery", info.voltage)
-                KV("Protocol", "${info.protocol} (${info.protocolNumber})")
-                KV("ECU (0100)", if (info.vehicleResponds) "responds" else "${info.vehicleReply} (ignition on?)")
+                KV("Protocol", vm.diag.detectedProtocol() ?: "${info.protocol} (${info.protocolNumber})")
+                KV("ECU (0100)", if (info.vehicleResponds || vm.diag.detectedProtocol() != null) "responds" else "${info.vehicleReply} (ignition on?)")
                 KV("Link", info.transport)
                 Text(info.transportDetails, style = Mono.copy(fontSize = 12.sp), color = Palette.muted)
                 if (info.initProblems.isNotEmpty()) {
@@ -228,11 +228,9 @@ private fun WithoutCar(vm: MainViewModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.connection.replay(uri) }
     val pickRecord = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.connection.openRecord(uri) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BigOutlinedButton(if (vm.profile.generic) "Demo: Genesis Coupe" else "Demo car", { vm.connection.connectDemo() })
-        if (vm.profile.generic) {
-            BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
-            BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
-        }
+        BigOutlinedButton("Demo: Genesis Coupe", { vm.connection.connectDemo() })
+        BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
+        BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
         BigOutlinedButton("Open a car record", { pickRecord.launch(arrayOf("text/*", "*/*")) })
         // Recorded drives are wheel-counter logs, for cars that have those mapped.
         if (vm.profile.wheels != null) {
@@ -277,42 +275,34 @@ private fun DeviceRow(d: FoundDevice, onClick: () -> Unit) {
 
 @Composable
 private fun VehicleCard(vm: MainViewModel) {
-    val context = LocalContext.current
-    var picking by remember { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
     SectionCard {
         Label("Vehicle")
         Text(vm.profile.displayName, style = MaterialTheme.typography.titleMedium)
         Text(vm.profile.notes, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
         Spacer(Modifier.height(8.dp))
-        BigOutlinedButton("Change vehicle", { picking = 1 })
+        BigOutlinedButton("Choose by hand", { picking = true })
     }
-    if (picking == 1) {
+    if (picking) {
         AlertDialog(
-            onDismissRequest = { picking = 0 },
+            onDismissRequest = { picking = false },
+            containerColor = Palette.card,
             title = { Text("Vehicle") },
             text = {
                 Column {
-                    Text(
-                        "Changing vehicle starts a new session file named after it; the app restarts.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-                    )
+                    Text("Only for a car that does not tell its VIN, such as the S2000. Otherwise the VIN decides.", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
                     Vehicles.all.forEach { v ->
+                        val chosen = v.id == vm.chosenVehicle.id
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
-                                picking = 0
-                                vm.selectVehicle(v.id) { restartApp(context) }
-                            },
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { picking = false; vm.chooseVehicle(v) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                (if (v.id == vm.profile.id) "● " else "○ ") + v.displayName,
-                                fontWeight = if (v.id == vm.profile.id) FontWeight.SemiBold else FontWeight.Normal,
-                            )
+                            Text((if (chosen) "● " else "○ ") + if (v.generic) "By its VIN" else v.displayName, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { picking = 0 }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { picking = false }) { Text("Close") } },
         )
     }
 }

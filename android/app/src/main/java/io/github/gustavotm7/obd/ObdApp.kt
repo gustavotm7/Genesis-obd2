@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.telephony.TelephonyManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.gustavotm7.obd.bt.BluetoothScanner
 import io.github.gustavotm7.obd.can.CanExplorer
 import io.github.gustavotm7.obd.control.AppControllers
@@ -13,6 +16,7 @@ import io.github.gustavotm7.obd.diag.ModuleScanner
 import io.github.gustavotm7.obd.diag.ModuleStore
 import io.github.gustavotm7.obd.diag.ScanPlan
 import io.github.gustavotm7.obd.elm.ElmSession
+import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.obd.CustomPid
@@ -20,8 +24,10 @@ import io.github.gustavotm7.obd.obd.CustomPids
 import io.github.gustavotm7.obd.obd.LinkTuning
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.support.Support
+import io.github.gustavotm7.obd.transport.Transport
 import io.github.gustavotm7.obd.util.Units
 import io.github.gustavotm7.obd.vehicles.SignalMapping
+import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.wheels.WheelMonitor
@@ -30,6 +36,7 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** App-wide singletons. Created once per process, so the adapter link survives screen changes. */
 class AppGraph(app: Application) {
@@ -54,14 +61,22 @@ class AppGraph(app: Application) {
         return if (sim.isNullOrEmpty()) Locale.getDefault().country else sim
     }
 
-    /** Chosen on the Connect tab; changing it starts a new session (and session CSV). */
-    val profile = Vehicles.byId(
-        // Installs from before "Any car" existed were set up for the Genesis: keep them on it.
+    /** What the user picked, for a car that does not report its VIN. Usually [Vehicles.AnyCar]: nothing. */
+    var chosen: VehicleProfile = Vehicles.byId(
+        // Installs from before "Any car" existed were set up for the Genesis.
         prefs.getString("vehicle", null) ?: if (prefs.contains("last_addr")) Vehicles.GenesisBK2.id else null,
     )
+        private set
+
+    /**
+     * What is known about the car: the connected one, or the last one, so that its tools and logs can
+     * be used without it. Its VIN decides. The screens watch it and change at once.
+     */
+    var profile: VehicleProfile by mutableStateOf(prefs.getString("last_vehicle", null)?.let(Vehicles::byId) ?: chosen)
+        private set
     val logDir = File(app.filesDir, "logs")
 
-    /** The session CSV is created here, at app start, and used for the whole session. */
+    /** The session CSV is created here, at app start. It is named after the car. */
     val logger = SessionLogger(logDir, profile.id)
     val session = ElmSession(scope, logger)
     val scanner = BluetoothScanner(app)
@@ -74,13 +89,14 @@ class AppGraph(app: Application) {
             wheels.setCircumference(v)
         }
 
-    val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
-    val obd = ObdService(
-        session, logger, profile,
-        initialTuning = LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
+    val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM, restore = { obd.restoreCommands() })
+    val obd: ObdService = ObdService(
+        session, logger, Vehicles.AnyCar,
+        initialTuning = savedTuning(),
         saveTuning = { prefs.edit().putString("tuning_${profile.id}", it.encode()).apply() },
+        foundProtocol = { if (!simulated) prefs.edit().putString("protocol", it).apply() },
     )
-    val explorer = CanExplorer(session, logger, profile) { obd.restoreCommands() }
+    val explorer = CanExplorer(session, logger, Vehicles.AnyCar) { obd.restoreCommands() }
     /** Modules found per car (by VIN) and which ones to read in routine scans. */
     val moduleStore = ModuleStore(
         get = { prefs.getString(it, null) },
@@ -90,7 +106,7 @@ class AppGraph(app: Application) {
         session, logger, profile,
         restore = { obd.restoreCommands() },
         bus = { obd.isCan to obd.is29 },
-        protocol = { obd.protocolNumber ?: profile.initCommands.firstOrNull { it.startsWith("ATSP") }?.removePrefix("ATSP") },
+        protocol = { obd.protocolNumber },
         vinSource = { obd.cachedVin() },
         store = moduleStore,
     )
@@ -125,12 +141,55 @@ class AppGraph(app: Application) {
             CustomPids.all = v
         }
 
+    private val simulated get() = (session.state.value as? SessionState.Ready)?.info?.simulated == true
+    private fun savedTuning() = LinkTuning.decode(prefs.getString("tuning_${profile.id}", null))
+    private fun savedPids() = CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
+
+    /** Connects to whatever car is there, first with the protocol of the last one. */
+    suspend fun connect(t: Transport) {
+        val usual = chosen.initCommands.firstOrNull { it.startsWith("ATSP") && it != "ATSP0" }?.removePrefix("ATSP")
+        obd.link = Vehicles.link(first = if (t.simulated) null else prefs.getString("protocol", null) ?: usual)
+        session.connect(t, obd.link)
+    }
+
+    /** The car that the session CSV is about: null until one answered; then its VIN, or "" if it has none. */
+    private var logged: String? = null
+
+    /** The car answered, with its VIN if it has one. */
+    suspend fun meet(vin: String?) {
+        // A file that began before anyone knew the car only gets its name. Another car gets a file of its own.
+        val car = vin.orEmpty()
+        use(Vehicles.forCar(chosen, vin), sameFile = logged == null || logged == car)
+        logged = car
+        if (!profile.generic) obd.restoreTuning(savedTuning())
+    }
+
+    private suspend fun use(p: VehicleProfile, sameFile: Boolean) {
+        if (!simulated) prefs.edit().putString("last_vehicle", p.id).apply()
+        if (p.id == profile.id) return
+        logger.log(Source.SYS, name = "vehicle", rawHex = "${profile.id} -> ${p.id}")
+        logger.vehicle(p.id, sameFile)
+        profile = p
+        obd.cylinders = p.cylinders
+        modules.profile = p
+        wheels.use(p, circumferenceM)
+        CustomPids.all = savedPids()
+        controllers.vehicleChanged()
+    }
+
+    /** The user says which car it is. Works at once; [vin] of the connected car, if it told one, still decides. */
+    fun choose(p: VehicleProfile, vin: String?) {
+        chosen = p
+        prefs.edit().putString("vehicle", p.id).remove("protocol").apply()
+        scope.launch { use(Vehicles.forCar(p, vin), sameFile = logged.isNullOrEmpty()) }
+    }
+
     init {
+        obd.cylinders = profile.cylinders
         // A car-specific profile knows its maker before the VIN is read.
         val brand = ScanPlan.brandFor(Brand.OTHER, profile)
         DtcDescriptions.useFor(brand, codeList(brand))
-        CustomPids.all =
-            CustomPid.decodeAll(prefs.getString("custom_${profile.id}", "") ?: "")
+        CustomPids.all = savedPids()
         logger.log(
             Source.SYS,
             name = "app_start",

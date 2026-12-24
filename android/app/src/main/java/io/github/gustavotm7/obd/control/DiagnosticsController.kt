@@ -97,7 +97,7 @@ class DiagnosticsController(
     /** Scan all systems as soon as an adapter is connected. */
     val autoScan = PrefToggle(g.prefs, "auto_scan", true)
 
-    /** "ISO 15765-4 CAN (11-bit, 500 kbps)" once "any car" has found the protocol. */
+    /** "ISO 15765-4 CAN (11-bit, 500 kbps)" once the car has answered. */
     fun detectedProtocol(): String? = g.obd.protocolNumber?.let { ObdService.PROTOCOLS[it] }
 
     /** The ABS module's address, where the vehicle profile knows it. */
@@ -184,7 +184,11 @@ class DiagnosticsController(
     fun meet() = work("Reading the VIN") { meetCar() }
 
     private suspend fun meetCar() {
+        // Once, before anything else: every further question to a silent car would search all protocols again.
+        // And a car with the ignition off says nothing about which one it is.
+        if (!g.obd.carAnswers()) throw IOException("the car does not answer. Is the ignition on?")
         val vin = g.obd.cachedVin()
+        g.meet(vin)
         useCodeListFor(vin)
         _engine.update { it.copy(vin = vin) }
         _scan.update { it.copy(vin = vin, car = g.moduleStore.load(vin), cleared = g.clearedCodes(vin)) }
@@ -296,8 +300,6 @@ class DiagnosticsController(
         _engine.update { it.copy(codes = c, freezes = if (c.all.isEmpty()) emptyList() else it.freezes, readAt = System.currentTimeMillis()) }
         val r = g.obd.readiness()
         _engine.update { it.copy(readiness = r) }
-        // Without a protocol nothing else can be asked either: no use in trying every address.
-        if (g.profile.generic && g.obd.protocolNumber == null) throw IOException("the car does not answer. Is the ignition on?")
     }
 
     /** Freeze frames and standard facts: slower to read, and nobody waits for them. */

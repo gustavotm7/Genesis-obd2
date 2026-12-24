@@ -1,6 +1,5 @@
 package io.github.gustavotm7.obd.ui
 
-import android.annotation.SuppressLint
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import io.github.gustavotm7.obd.ObdApp
@@ -8,14 +7,13 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.gps.GpsLogger
 import io.github.gustavotm7.obd.gps.GpsSpeed
 import io.github.gustavotm7.obd.graph
-import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.service.WheelService
 import io.github.gustavotm7.obd.util.Units
+import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -31,7 +29,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val scanner = g.scanner
     val logger = g.logger
     val logDir = g.logDir
-    val profile = g.profile
+    val profile get() = g.profile
+    val chosenVehicle get() = g.chosen
     val wheels = g.wheels
 
     val connection = c.connection
@@ -97,21 +96,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_tool.value == ToolId.WHEELS && !wheels.recordsDrive) wheels.stop()
     }
 
-    /**
-     * Switches vehicle. The session CSV is named after the vehicle and created at app start, so a
-     * new vehicle means a new session: the choice is saved and the app restarts.
-     */
-    @SuppressLint("ApplySharedPref") // commit: the process exits right after
-    fun selectVehicle(id: String, restart: () -> Unit) {
-        if (id == profile.id) return
-        logger.log(Source.SYS, name = "vehicle_change", rawHex = "${profile.id} -> $id")
-        g.prefs.edit().putString("vehicle", id).commit()
-        g.scope.launch {
-            runCatching { session.disconnect() }
-            logger.close()
-            restart()
-        }
-    }
+    /** For a car that does not report its VIN. */
+    fun chooseVehicle(p: VehicleProfile) = g.choose(p, diag.engine.value.vin)
 
     fun startWheels() {
         wheels.start()

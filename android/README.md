@@ -44,7 +44,7 @@ a test (`TapBudgetTest`), so a new feature cannot make them longer. Counted from
 - **Tools:** guided tests and instruments in a grid, sorted by the part of the car they are about.
 - **Logs:** session CSVs: view, share, delete (with Undo); analyse and replay on cars with a wheel mapping.
 - **Connection** (the chip at the top right): adapters, demo and recorded drives, the two switches (connect when
-  the app starts, scan when connected), the units (metric, US, UK), and the vehicle.
+  the app starts, scan when connected), the units (metric, US, UK), and the vehicle, for a car that does not report its VIN.
 
 The demo adapter has faults to work with: engine P0301 (stored, check-engine light on, freeze frame) and P0171
 (pending), ESC C1513, plus the RL wheel fault at 105 km/h in the lap. Clearing removes them like on a car. Its
@@ -138,6 +138,17 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### The app knows which car it is
+
+- **The vehicle profile follows the VIN**, at once and without a restart. The Genesis has its wheel, ABS and turbo tools
+  as soon as it is connected, another car does not. Live values, own PIDs and calibration are those of the car. The last
+  car is remembered, so its logs can be analysed without it.
+- **Choosing by hand** (Connection → Vehicle) is only for a car that does not report its VIN. The VIN decides otherwise.
+- **Connecting works on every protocol**, whatever is chosen: first the one of the last car, then all of them.
+- **A car with the ignition off** is recognised with one search instead of one for each question, and the page says what
+  to do while the search still runs.
+- **Session logs** carry the name of the car that was connected. Another car in the same session gets its own file.
 
 ### Ready for other people's phones, cars and adapters
 

@@ -57,6 +57,8 @@ class CustomPidController(private val g: AppGraph, private val poller: Poller, p
     /** What to add after the name of a value that is not confirmed on this car. */
     fun warning(id: Int): String = CustomPids.byId(id)?.let { if (it.confirmedOn(car)) "" else " · not confirmed" }.orEmpty()
 
+    fun vehicleChanged() = _state.update { it.copy(pids = g.customPids, tested = emptyMap()) }
+
     fun newConnection() = _state.update { it.copy(tested = emptyMap(), candidates = it.candidates?.copy(tried = false, answered = 0, found = emptyList(), implausible = 0)) }
 
     private fun nextId() = maxOf(CustomPid.FIRST_ID, (g.customPids.maxOfOrNull { it.id } ?: 0) + 1)

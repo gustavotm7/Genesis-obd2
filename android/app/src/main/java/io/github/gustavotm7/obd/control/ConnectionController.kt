@@ -124,7 +124,7 @@ class ConnectionController(private val g: AppGraph, private val app: Application
         this.demo = demo
         g.scope.launch {
             if (demo == null) g.scanner.awaitQuiet()
-            g.session.connect(t, g.profile)
+            g.connect(t)
         }
     }
 

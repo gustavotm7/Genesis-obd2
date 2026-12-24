@@ -144,6 +144,6 @@ class AdapterPresenceService : CompanionDeviceService() {
             g.session.state.value is SessionState.Initialising
         ) return
         val dev = g.scanner.remoteDevice(address.uppercase()) ?: return
-        g.scope.launch { g.session.connect(BleTransport(applicationContext, dev), g.profile) }
+        g.scope.launch { g.connect(BleTransport(applicationContext, dev)) }
     }
 }

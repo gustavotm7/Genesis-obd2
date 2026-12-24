@@ -13,7 +13,10 @@ import androidx.compose.ui.unit.dp
 import io.github.gustavotm7.obd.control.WorkflowId
 import io.github.gustavotm7.obd.diag.EcuKind
 import io.github.gustavotm7.obd.diag.Ecus
+import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.transport.DemoCar
+import io.github.gustavotm7.obd.transport.DemoTransport
+import io.github.gustavotm7.obd.transport.Transport
 import io.github.gustavotm7.obd.workflows.Ask
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +125,33 @@ class ScreensSmokeTest : ScreenRig() {
         shot("6-tools")
         tap("Logs")
         shot("7-logs")
+    }
+
+    /** The tools of a car the app knows are there as soon as its VIN is read, and gone with the next car. */
+    @Test fun theToolsFollowTheCar() {
+        connected()
+        shows("2014 Genesis Coupe")
+        tap("Tools")
+        for (t in listOf("Wheel speeds", "Wheel sensor", "Turbo pull")) assertTrue(t, vm.tools().any { it.label == t })
+        tap("Wheel speeds")
+        rule.waitUntil(20_000) { vm.wheels.state.value.speeds != null }
+        connected(DemoCar.VW_11BIT)
+        assertFalse(vm.tools().any { it.page == ToolId.WHEELS })
+        shows("No wheel-speed mapping")
+        tap("‹ Tools")
+        assertFalse(has("Wheel speeds"))
+    }
+
+    /** Ignition off: what to do is on the page at once, while the app still tries other protocols. */
+    @Test fun silentCar() {
+        val demo = DemoTransport(responseDelayMs = 60, startMonitoring = false, unanswered = setOf("0100"))
+        val real = object : Transport by demo { override val simulated = false }
+        kotlinx.coroutines.runBlocking { rule.activity.application.graph.connect(real) }
+        rule.waitUntil(20_000) { has("The car does not answer") }
+        rule.waitUntil(20_000) { vm.diag.scan.value.let { it.busy == null && it.message != null } }
+        rule.waitForIdle()
+        shows("Try again")
+        shot("29-silent")
     }
 
     @Test fun beforeTheFirstScan() {

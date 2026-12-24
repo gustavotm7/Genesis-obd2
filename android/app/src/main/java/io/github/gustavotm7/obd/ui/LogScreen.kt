@@ -52,7 +52,7 @@ fun LogScreen(vm: MainViewModel) {
 @Composable
 private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
     val context = LocalContext.current
-    val current = vm.logger.file
+    var current by remember { mutableStateOf(vm.logger.file) }
     var rows by remember { mutableLongStateOf(vm.logger.rowCount) }
     var tail by remember { mutableStateOf<List<String>>(emptyList()) }
     var older by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -95,6 +95,7 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             rows = vm.logger.rowCount
+            current = vm.logger.file // changes when it becomes known which car this is
             tail = withContext(Dispatchers.IO) { runCatching { Support.tail(current, 8_000).takeLast(25) }.getOrDefault(emptyList()) }
             older = withContext(Dispatchers.IO) {
                 vm.logDir.listFiles { f -> f.name.endsWith(".csv") && f != current }

@@ -65,11 +65,7 @@ object ScanPlan {
     }
 
     /** The maker for scan ranges: from the VIN, else from a car-specific profile (the BK2 is a Hyundai). */
-    fun brandFor(vinBrand: Brand, profile: VehicleProfile): Brand = when {
-        vinBrand != Brand.OTHER -> vinBrand
-        profile.vinPrefixes.any { it.startsWith("KMH") } -> Brand.HYUNDAI_KIA
-        else -> Brand.OTHER
-    }
+    fun brandFor(vinBrand: Brand, profile: VehicleProfile): Brand = if (vinBrand != Brand.OTHER) vinBrand else profile.make
 
     /** The usual places first, so that ABS and airbag codes are there before the search is over. */
     fun quick(brand: Brand, busy: Set<String>, include29: Boolean): List<Address> {

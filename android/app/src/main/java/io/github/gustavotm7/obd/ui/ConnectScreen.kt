@@ -262,10 +262,11 @@ private fun DeviceRow(d: FoundDevice, onClick: () -> Unit) {
                 fontWeight = if (d.looksLikeObd) FontWeight.SemiBold else FontWeight.Normal,
             )
             Text(d.address, style = Mono, color = Palette.muted)
+            if (!d.paired) Text("Asks for a PIN, usually 1234 or 0000", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                if (d.kind == FoundDevice.Kind.BLE) "BLE" else "SPP · paired",
+                d.kind.short + if (d.kind == FoundDevice.Kind.CLASSIC && d.paired) " · paired" else "",
                 color = if (d.kind == FoundDevice.Kind.BLE) Palette.fl else Palette.fr,
                 style = MaterialTheme.typography.labelLarge,
             )

@@ -1,7 +1,5 @@
 package io.github.gustavotm7.obd.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +47,8 @@ import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.util.plural
+import io.github.gustavotm7.obd.util.shown
+import io.github.gustavotm7.obd.util.unitShown
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -231,7 +231,7 @@ private fun TestRow(t: MonitorTests.Test) {
             Pill(if (!t.ran) "NOT RUN" else if (t.passed) "PASS" else "FAIL", if (!t.ran) Palette.muted else if (t.passed) Palette.ok else Palette.bad)
         }
         if (t.ran) Text(
-            "${t.fmt(t.value)} ${t.unit}".trim() + "   limits ${t.fmt(t.min)} – ${t.fmt(t.max)}" +
+            "${t.fmt(t.value)} ${t.shownUnit}".trim() + "   limits ${t.fmt(t.min)} – ${t.fmt(t.max)}" +
                 if (t.scaling == null) "  (unit %02X)".format(t.uasid) else "",
             style = Mono.copy(fontSize = 13.sp), color = Palette.muted,
         )
@@ -269,7 +269,7 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 st.threshold, { v -> vm.capture.set { it.copy(threshold = v) } },
-                label = { Text("Threshold (${Virtual.unit(st.channel)})") }, singleLine = true, enabled = !st.armed,
+                label = { Text("Threshold (${unitShown(Virtual.unit(st.channel))})") }, singleLine = true, enabled = !st.armed,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
@@ -290,7 +290,7 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     if (st.triggered) "TRIGGERED — recording" else "Armed — waiting",
                     color = if (st.triggered) Palette.warn else Palette.ok, fontWeight = FontWeight.SemiBold,
                 )
-                KV(Virtual.short(st.channel), st.current?.let { "%.2f %s".format(Locale.US, it, Virtual.unit(st.channel)) } ?: "–")
+                KV(Virtual.short(st.channel), shown(st.current, Virtual.unit(st.channel), 2))
                 KV("Rate", "${f1(st.hz)} Hz")
             }
         }
@@ -302,7 +302,7 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                     if (i > 0) HorizontalDivider(color = Palette.line)
                     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${fmt.format(Date(c.wall))} · ${Virtual.short(c.channel)} peak %.2f".format(Locale.US, c.peak), color = Palette.ink)
+                            Text("${fmt.format(Date(c.wall))} · ${Virtual.short(c.channel)} peak ${shown(c.peak, Virtual.unit(c.channel), 2)}", color = Palette.ink)
                             Text(c.file.name, style = Mono.copy(fontSize = 11.sp), color = Palette.muted)
                         }
                         TextButton(onClick = { shareCsv(context, c.file) }) { Text("Share") }
@@ -320,9 +320,9 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     vm.live.pickable().forEach { id ->
                         Text(
-                            "${Virtual.name(id)} (${Virtual.unit(id).ifEmpty { "—" }})",
+                            "${Virtual.name(id)} (${unitShown(Virtual.unit(id)).ifEmpty { "—" }})",
                             Modifier.fillMaxWidth().clickable {
-                                vm.capture.set { it.copy(channel = id) }
+                                vm.capture.set { if (it.channel == id) it else it.copy(channel = id, threshold = "") }
                                 choosing = false
                             }.heightIn(min = 44.dp).padding(vertical = 10.dp),
                             color = if (id == st.channel) Palette.accent else Palette.ink,

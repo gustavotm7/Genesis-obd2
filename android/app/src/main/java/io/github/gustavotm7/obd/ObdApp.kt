@@ -3,6 +3,7 @@ package io.github.gustavotm7.obd
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.telephony.TelephonyManager
 import io.github.gustavotm7.obd.bt.BluetoothScanner
 import io.github.gustavotm7.obd.can.CanExplorer
 import io.github.gustavotm7.obd.control.AppControllers
@@ -19,11 +20,13 @@ import io.github.gustavotm7.obd.obd.CustomPids
 import io.github.gustavotm7.obd.obd.LinkTuning
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.support.Support
+import io.github.gustavotm7.obd.util.Units
 import io.github.gustavotm7.obd.vehicles.SignalMapping
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.wheels.WheelMonitor
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +35,24 @@ import kotlinx.coroutines.SupervisorJob
 class AppGraph(app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs = app.getSharedPreferences("obd", Context.MODE_PRIVATE)
+
+    init {
+        // A new install shows the units of the phone's country. One from before there was a choice stays metric.
+        val saved = Units.entries.firstOrNull { it.name == prefs.getString("units", null) }
+        saveUnits(saved ?: if (prefs.all.isEmpty()) Units.of(country(app)) else Units.METRIC)
+    }
+
+    fun saveUnits(u: Units) {
+        Units.current = u
+        prefs.edit().putString("units", u.name).apply()
+    }
+
+    /** Where the phone is at home. Its SIM card knows better than its language, which is often "English (US)" elsewhere. */
+    private fun country(app: Application): String {
+        // Throws on a tablet without a phone in it.
+        val sim = runCatching { app.getSystemService(TelephonyManager::class.java).run { simCountryIso.ifEmpty { networkCountryIso } } }.getOrNull()
+        return if (sim.isNullOrEmpty()) Locale.getDefault().country else sim
+    }
 
     /** Chosen on the Connect tab; changing it starts a new session (and session CSV). */
     val profile = Vehicles.byId(
@@ -116,6 +137,7 @@ class AppGraph(app: Application) {
             rawHex = "v${BuildConfig.VERSION_NAME} Android ${Build.VERSION.RELEASE} ${Build.MANUFACTURER} ${Build.MODEL}",
             value = profile.id,
         )
+        logger.log(Source.SYS, name = "units", value = Units.current.name)
     }
 
     /** The actions and state behind the screens. Last: it uses everything above. */

@@ -48,7 +48,7 @@ object Tools {
         ),
         test(
             WorkflowId.WARM_UP, "Warm-up", Symbols.coolant, ToolGroup.ENGINE,
-            "Records the coolant temperature from a cold start until 88 °C, at most 25 minutes. A thermostat that is stuck open (P0128) shows as a " +
+            "Records the coolant temperature from a cold start until the engine is warm, at most 25 minutes. A thermostat that is stuck open (P0128) shows as a " +
                 "temperature that stops rising too early.",
         ),
         test(
@@ -67,7 +67,7 @@ object Tools {
         page(
             ToolId.WHEELS, "Wheel speeds", Symbols.wheel, ToolGroup.BRAKES,
             "The four wheel speeds from the counters on the CAN bus, with dropouts, a drive report, and the calibration of the tyre size. Runs while this page is " +
-                "open, also with the screen off. After half a kilometre, or a fault, it counts as a drive: then it goes on while you look at another tab, and " +
+                "open, also with the screen off. Once you have driven a little, or a fault came up, it counts as a drive: then it goes on while you look at another tab, and " +
                 "the result stays until you start a new one.",
         ),
         test(

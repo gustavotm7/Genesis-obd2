@@ -11,6 +11,7 @@ import io.github.gustavotm7.obd.track.LapSummary
 import io.github.gustavotm7.obd.track.LapTimer
 import io.github.gustavotm7.obd.track.Track
 import io.github.gustavotm7.obd.track.lapText
+import io.github.gustavotm7.obd.util.shown
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +87,7 @@ class TrackController(private val g: AppGraph, val gps: GpsLogger) {
         val f = gps.stats.value.last
         val b = f?.bearingDeg
         if (f == null || b == null || (f.speedKmh ?: 0.0) < 10) {
-            _state.update { it.copy(message = "Drive across the line at 10 km/h or more, then tap: the direction comes from GPS.") }
+            _state.update { it.copy(message = "Drive across the line at ${shown(10.0, "km/h")} or more, then tap: the direction comes from GPS.") }
             return null
         }
         return Gate(f.lat, f.lon, b)

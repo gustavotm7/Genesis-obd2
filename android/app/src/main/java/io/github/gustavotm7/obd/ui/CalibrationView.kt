@@ -31,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.shown
+import io.github.gustavotm7.obd.util.unitShown
+import io.github.gustavotm7.obd.util.valueTyped
 import io.github.gustavotm7.obd.wheels.Calibration
 import io.github.gustavotm7.obd.wheels.WheelState
 import java.util.Locale
@@ -47,7 +51,7 @@ fun CalibrationView(vm: MainViewModel, st: WheelState, onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     fun apply(c: Double?, how: String) {
         if (c == null) {
-            message = "Not applied: drive steadily above 15 km/h, and check the value (result must be 1.5–2.6 m)."
+            message = "Not applied: drive steadily above ${shown(15.0, "km/h")}, and check the value (result must be 1.5–2.6 m)."
         } else {
             vm.setCircumference(c)
             message = "Applied %.3f m (%s).".format(Locale.US, c, how)
@@ -64,7 +68,7 @@ fun CalibrationView(vm: MainViewModel, st: WheelState, onBack: () -> Unit) {
             Label("Tyre circumference")
             Text("%.3f m".format(Locale.US, st.circumferenceM), style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Front wheels now (2 s): " + (st.frontKmh2s?.let { "%.1f km/h".format(Locale.US, it) } ?: "start the monitor"),
+                "Front wheels now (2 s): " + (st.frontKmh2s?.let { shown(it, "km/h", 1) } ?: "start the monitor"),
                 color = Palette.muted,
             )
             message?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Palette.warn) }
@@ -106,15 +110,15 @@ private fun ReferenceSpeedCard(st: WheelState, onApply: (ref: Double, held: Doub
         )
         Spacer(Modifier.height(8.dp))
         BigOutlinedButton(
-            held?.let { "Held %.1f km/h · tap to hold again".format(Locale.US, it) } ?: "Hold wheel speed",
+            held?.let { "Held ${shown(it, "km/h", 1)} · tap to hold again" } ?: "Hold wheel speed",
             { held = st.frontKmh2s },
             enabled = st.frontKmh2s != null,
         )
         Spacer(Modifier.height(8.dp))
-        NumberField(ref, { ref = it }, "Reference speed (km/h)")
+        NumberField(ref, { ref = it }, "Reference speed (${unitShown("km/h")})")
         Spacer(Modifier.height(8.dp))
         BigButton("Apply", {
-            val r = ref.toDoubleOrNull()
+            val r = ref.toDoubleOrNull()?.let { valueTyped(it, "km/h") }
             val h = held
             if (r != null && h != null) onApply(r, h)
         }, enabled = held != null && ref.toDoubleOrNull() != null)
@@ -154,7 +158,7 @@ private fun GpsCard(vm: MainViewModel, st: WheelState, onApply: (gpsAvg: Double,
 
     SectionCard {
         Label("Compare with this phone's GPS")
-        Text("Hold a steady speed above 30 km/h on a straight, flat road for 5 s.", color = Palette.muted)
+        Text("Hold a steady speed above ${shown(30.0, "km/h")} on a straight, flat road for 5 s.", color = Palette.muted)
         Spacer(Modifier.height(8.dp))
         if (!on) {
             BigOutlinedButton("Use phone GPS", {
@@ -162,14 +166,13 @@ private fun GpsCard(vm: MainViewModel, st: WheelState, onApply: (gpsAvg: Double,
             })
         } else {
             Text(
-                "GPS " + (gpsKmh?.let { "%.1f".format(Locale.US, it) } ?: "–") +
-                    "  ·  wheels " + (st.frontKmh2s?.let { "%.1f".format(Locale.US, it) } ?: "–") + " km/h",
+                "GPS ${numberShown(gpsKmh, "km/h", 1)}  ·  wheels ${shown(st.frontKmh2s, "km/h", 1)}",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(status + if (steady) " · steady" else " · waiting for 5 s of steady speed", color = Palette.muted)
             Spacer(Modifier.height(8.dp))
             BigButton(
-                if (steady) "Apply (GPS %.1f vs wheels %.1f)".format(Locale.US, gAvg, wAvg) else "Apply",
+                if (steady) "Apply (GPS ${numberShown(gAvg, "km/h", 1)} vs wheels ${numberShown(wAvg, "km/h", 1)})" else "Apply",
                 { onApply(gAvg, wAvg) },
                 enabled = steady,
             )

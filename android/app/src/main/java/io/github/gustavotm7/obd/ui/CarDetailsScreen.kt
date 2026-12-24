@@ -38,10 +38,10 @@ import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.util.distanceShown
 import io.github.gustavotm7.obd.util.plural
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
-import java.util.Locale
 
 private const val HELP = "Everything known about the car and its ECUs.\n\nThe scan that starts by itself reads the ticked ECUs; “Scan all” reads every one. “Search the whole car” tries every diagnostic address once " +
     "and remembers, by VIN, what answers. It only sends “tester present”, which changes nothing.\n\nA “?” after a name means that it was guessed from the address or the part number."
@@ -74,7 +74,7 @@ fun CarDetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     )
                 }
                 engine.info?.let { i ->
-                    i.odometerKm?.let { KV("Odometer", "%,.0f km (ECU)".format(Locale.US, it)) }
+                    i.odometerKm?.let { KV("Odometer", "${distanceShown(it)} (ECU)") }
                     i.obdStandard?.let { KV("OBD standard", it, mono = false) }
                     i.fuelType?.let { KV("Fuel", it, mono = false) }
                 }

@@ -10,7 +10,11 @@ import io.github.gustavotm7.obd.obd.SpeedTrial
 import io.github.gustavotm7.obd.obd.TriggeredCapture
 import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.util.RateMeter
+import io.github.gustavotm7.obd.util.Units
+import io.github.gustavotm7.obd.util.retyped
 import io.github.gustavotm7.obd.util.text
+import io.github.gustavotm7.obd.util.unitShown
+import io.github.gustavotm7.obd.util.valueTyped
 import io.github.gustavotm7.obd.vin.Nhtsa
 import java.io.File
 import java.io.IOException
@@ -83,6 +87,7 @@ class CaptureController(
         val armed: Boolean = false,
         val channel: Int = 0x0C,
         val above: Boolean = true,
+        /** In the units shown. */
         val threshold: String = "4000",
         val preS: Int = 5,
         val postS: Int = 10,
@@ -98,14 +103,18 @@ class CaptureController(
 
     fun set(f: (State) -> State) = _state.update { if (it.armed) it else f(it) }
 
+    /** What was typed keeps its meaning. */
+    fun unitsChanged(from: Units, to: Units) = _state.update { it.copy(threshold = retyped(it.threshold, Virtual.unit(it.channel), from, to)) }
+
     fun arm() {
         val st = _state.value
         if (st.armed) return
-        val threshold = st.threshold.replace(',', '.').toDoubleOrNull()
+        val unit = Virtual.unit(st.channel)
+        val threshold = st.threshold.replace(',', '.').toDoubleOrNull()?.let { valueTyped(it, unit) }
             ?: return _state.update { it.copy(error = "Threshold must be a number") }
         if (!poller.connected) return _state.update { it.copy(error = NOT_CONNECTED) }
         val trigger = TriggeredCapture(st.channel, st.above, threshold, st.preS * 1000L, st.postS * 1000L)
-        g.logger.log(Source.CALC, name = "capture_armed", rawHex = "${Virtual.short(st.channel)} ${if (st.above) ">" else "<"} ${st.threshold}")
+        g.logger.log(Source.CALC, name = "capture_armed", rawHex = "${Virtual.short(st.channel)} ${if (st.above) ">" else "<"} ${st.threshold} ${unitShown(unit)}")
         _state.update { it.copy(armed = true, triggered = false, error = null) }
         poller.start(this, onEnd = { e -> _state.update { it.copy(armed = false, triggered = false, error = e) } }) {
             val ids = (listOf(st.channel) + liveSelection()).distinct()

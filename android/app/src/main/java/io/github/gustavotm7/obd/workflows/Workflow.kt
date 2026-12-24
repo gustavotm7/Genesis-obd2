@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.util.shown
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -151,8 +152,8 @@ abstract class Workflow(
     ) { v ->
         val off = v != null && (v[0x0C] ?: 0.0) <= RUNNING_RPM
         StepView(
-            index, if (off) "Start the engine" else "Warming up", if (off) "" else "Goes on by itself at 80 °C.",
-            big = "${f0(v?.get(0x05))} °C", secondary = "Measure now", ask = Ask.IDLE,
+            index, if (off) "Start the engine" else "Warming up", if (off) "" else "Goes on by itself at ${shown(80.0, "°C")}.",
+            big = shown(v?.get(0x05), "°C"), secondary = "Measure now", ask = Ask.IDLE,
         )
     }
 

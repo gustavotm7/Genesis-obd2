@@ -10,6 +10,7 @@ import io.github.gustavotm7.obd.gps.GpsSpeed
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.service.WheelService
+import io.github.gustavotm7.obd.util.Units
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +67,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         logger.flush()
         support.writeReport(what, profile.id, diag.detectedProtocol(), (session.state.value as? SessionState.Ready)?.info, logger.file)
     }
+
+    fun useUnits(u: Units) = c.useUnits(u)
 
     /** GPS speed for the wheel calibration. */
     val gps = GpsSpeed(app)

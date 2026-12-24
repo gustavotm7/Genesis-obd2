@@ -18,6 +18,7 @@ import io.github.gustavotm7.obd.MainActivity
 import io.github.gustavotm7.obd.R
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.log.Source
+import io.github.gustavotm7.obd.util.numberShown
 import io.github.gustavotm7.obd.wheels.WHEELS
 import io.github.gustavotm7.obd.wheels.WheelEvent
 import io.github.gustavotm7.obd.wheels.WheelState
@@ -127,7 +128,7 @@ class WheelService : Service() {
         )
         val sp = st.speeds
         val text = if (sp == null) st.status else
-            WHEELS.indices.joinToString("  ") { "${WHEELS[it]} %.0f".format(Locale.US, sp[it]) } +
+            WHEELS.indices.joinToString("  ") { "${WHEELS[it]} ${numberShown(sp[it], "km/h")}" } +
                 "  ·  %.0f fps".format(Locale.US, st.framesPerS)
         val faults = st.onsets.sum()
         val latched = WHEELS.filterIndexed { i, _ -> st.latched[i] }

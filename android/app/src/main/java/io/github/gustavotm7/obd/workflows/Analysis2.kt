@@ -1,5 +1,10 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.util.differenceShown
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.rangeShown
+import io.github.gustavotm7.obd.util.shown
+import io.github.gustavotm7.obd.util.unitShown
 import kotlin.math.abs
 
 /** Key on, engine off readings, averaged. Null = not supported or not read. */
@@ -22,32 +27,32 @@ object SensorSanity {
         // Pressure: MAP must equal barometric pressure with the engine stopped.
         if (r.map != null && r.baro != null) {
             val d = r.map - r.baro
-            out += if (abs(d) <= 3) Finding(Severity.OK, "MAP ${f0(r.map)} kPa matches barometric ${f0(r.baro)} kPa")
-            else Finding(Severity.BAD, "MAP ${f0(r.map)} kPa vs barometric ${f0(r.baro)} kPa", "With the engine off they must agree within ±3 kPa: check the MAP sensor, its hose and reference voltage.")
+            out += if (abs(d) <= 3) Finding(Severity.OK, "MAP ${shown(r.map, "kPa")} matches barometric ${shown(r.baro, "kPa")}")
+            else Finding(Severity.BAD, "MAP ${shown(r.map, "kPa")} vs barometric ${shown(r.baro, "kPa")}", "With the engine off they must agree within ±${shown(3.0, "kPa")}: check the MAP sensor, its hose and reference voltage.")
         } else if (r.map != null) {
-            out += Finding(Severity.INFO, "MAP ${f0(r.map)} kPa (no barometric PID to compare; expect ~85–103 kPa depending on altitude)")
+            out += Finding(Severity.INFO, "MAP ${shown(r.map, "kPa")} (no barometric PID to compare; expect ~${numberShown(85.0, "kPa")}–${shown(103.0, "kPa")} depending on altitude)")
         }
         // Temperatures: implausible values first.
         listOfNotNull(r.ect?.let { "Coolant" to it }, r.iat?.let { "Intake air" to it }, r.ambient?.let { "Ambient" to it }).forEach { (n, v) ->
-            if (v <= -39 || v >= 140) out += Finding(Severity.BAD, "$n reads ${f0(v)} °C", "At the end of the sensor's range: open or short circuit.")
+            if (v <= -39 || v >= 140) out += Finding(Severity.BAD, "$n reads ${shown(v, "°C")}", "At the end of the sensor's range: open or short circuit.")
         }
         val ect = r.ect
         val iat = r.iat
         if (ect != null && iat != null) {
             if (ect > 45) {
-                out += Finding(Severity.INFO, "Engine not cold (coolant ${f0(ect)} °C): temperature comparison skipped", "Run it after the car has stood for 6 h or more.")
+                out += Finding(Severity.INFO, "Engine not cold (coolant ${shown(ect, "°C")}): temperature comparison skipped", "Run it after the car has stood for 6 h or more.")
             } else {
                 val temps = listOfNotNull("Coolant" to ect, "Intake air" to iat, r.ambient?.let { "Ambient" to it })
                 val spread = temps.maxOf { it.second } - temps.minOf { it.second }
                 out += if (spread <= 5) {
-                    Finding(Severity.OK, "Temperature sensors agree", temps.joinToString(", ") { "${it.first} ${f0(it.second)} °C" })
+                    Finding(Severity.OK, "Temperature sensors agree", temps.joinToString(", ") { "${it.first} ${shown(it.second, "°C")}" })
                 } else {
                     // With three sensors, the odd one out is the suspect.
                     val suspect = if (temps.size == 3) temps.maxByOrNull { t -> temps.filter { it != t }.sumOf { abs(it.second - t.second) } }?.first else null
                     Finding(
-                        Severity.WARN, "Temperature sensors differ by ${f0(spread)} °C",
-                        temps.joinToString(", ") { "${it.first} ${f0(it.second)} °C" } +
-                            (suspect?.let { ". $it is the odd one out." } ?: ". After a cold soak they should agree within 5 °C."),
+                        Severity.WARN, "Temperature sensors differ by ${differenceShown(spread, "°C")}",
+                        temps.joinToString(", ") { "${it.first} ${shown(it.second, "°C")}" } +
+                            (suspect?.let { ". $it is the odd one out." } ?: ". After a cold soak they should agree within ${differenceShown(5.0, "°C")}."),
                     )
                 }
             }
@@ -81,23 +86,24 @@ object WarmUpAnalysis {
         val start = s.first()
         val max = s.maxOf { it.ect }
         val dur = s.last().tS - start.tS
-        out += Finding(Severity.INFO, "Coolant ${f0(start.ect)} → ${f0(s.last().ect)} °C in ${f0(dur / 60)} min (max ${f0(max)} °C)")
-        if (start.ect > 50) out += Finding(Severity.WARN, "Started warm (${f0(start.ect)} °C)", "For a thermostat test, start with the engine cold.")
-        if (max > 110) out += Finding(Severity.BAD, "Overheating: ${f0(max)} °C", "Stop and check coolant level, fan, water pump and head gasket.")
+        out += Finding(Severity.INFO, "Coolant ${numberShown(start.ect, "°C")} → ${shown(s.last().ect, "°C")} in ${f0(dur / 60)} min (max ${shown(max, "°C")})")
+        if (start.ect > 50) out += Finding(Severity.WARN, "Started warm (${shown(start.ect, "°C")})", "For a thermostat test, start with the engine cold.")
+        if (max > 110) out += Finding(Severity.BAD, "Overheating: ${shown(max, "°C")}", "Stop and check coolant level, fan, water pump and head gasket.")
 
+        val warm = shown(80.0, "°C")
         val to80 = s.firstOrNull { it.ect >= 80 }?.let { it.tS - start.tS }
         // Plateau: the last 3 minutes rose less than 1 °C while still below 75 °C.
         val last3 = s.filter { it.tS >= s.last().tS - 180 }
         val plateau = dur >= 300 && last3.size >= 3 && last3.last().ect - last3.first().ect < 1.0 && s.last().ect < 75
         out += when {
             plateau -> Finding(
-                Severity.BAD, "Temperature stalls at ${f0(s.last().ect)} °C: thermostat stuck open",
+                Severity.BAD, "Temperature stalls at ${shown(s.last().ect, "°C")}: thermostat stuck open",
                 "The coolant stopped rising well below the thermostat's opening temperature. Replace the thermostat (and check the gauge sensor reads the same).",
             )
-            to80 != null && to80 <= 15 * 60 -> Finding(Severity.OK, "Reached 80 °C in ${f1(to80 / 60)} min")
-            to80 != null -> Finding(Severity.WARN, "Slow warm-up: 80 °C after ${f1(to80 / 60)} min", "Can be a thermostat opening early, or a long idle in cold weather. Repeat while driving.")
-            dur < 10 * 60 -> Finding(Severity.INFO, "Not warm yet after ${f0(dur / 60)} min", "Keep recording until 80 °C, or 15 min of driving.")
-            else -> Finding(Severity.WARN, "Did not reach 80 °C in ${f0(dur / 60)} min", "Likely a thermostat stuck open; confirm with a longer drive.")
+            to80 != null && to80 <= 15 * 60 -> Finding(Severity.OK, "Reached $warm in ${f1(to80 / 60)} min")
+            to80 != null -> Finding(Severity.WARN, "Slow warm-up: $warm after ${f1(to80 / 60)} min", "Can be a thermostat opening early, or a long idle in cold weather. Repeat while driving.")
+            dur < 10 * 60 -> Finding(Severity.INFO, "Not warm yet after ${f0(dur / 60)} min", "Keep recording until $warm, or 15 min of driving.")
+            else -> Finding(Severity.WARN, "Did not reach $warm in ${f0(dur / 60)} min", "Likely a thermostat stuck open; confirm with a longer drive.")
         }
         return out.sorted()
     }
@@ -121,8 +127,8 @@ object PullAnalysis {
         wot.firstOrNull { boost(it) >= 0.9 * peakBar }?.let { out += Finding(Severity.INFO, "90 % of peak boost by ${f0(it.rpm)} rpm") }
         val end = wot.last()
         val taper = if (peakBar > 0.2) (peakBar - boost(end)) / peakBar else 0.0
-        if (taper > 0.3) out += Finding(Severity.INFO, "Boost tapers to ${f2(boost(end))} bar by ${f0(end.rpm)} rpm", "Normal for many small turbos; a sharp drop can also mean a boost leak or a protective limit.")
-        wot.mapNotNull { it.cv }.maxOrNull()?.let { out += Finding(Severity.INFO, "Power ≈ ${f0(it)} CV (estimate from air flow)") }
+        if (taper > 0.3) out += Finding(Severity.INFO, "Boost tapers to ${shown(boost(end), "bar")} by ${f0(end.rpm)} rpm", "Normal for many small turbos; a sharp drop can also mean a boost leak or a protective limit.")
+        wot.mapNotNull { it.cv }.maxOrNull()?.let { out += Finding(Severity.INFO, "Power ≈ ${shown(it, "CV")} (estimate from air flow)") }
 
         // Mixture: under boost the engine should run rich. Lean under boost is the dangerous case.
         val boosted = wot.filter { boost(it) > 0.3 && it.lambda != null }
@@ -139,11 +145,11 @@ object PullAnalysis {
         val iats = wot.mapNotNull { it.iat }
         if (iats.size >= 2) {
             val rise = iats.last() - iats.first()
-            out += if (rise > 15) Finding(Severity.WARN, "Intake air rose ${f0(rise)} °C during the pull", "Intercooler heat soak: let it cool and compare runs at the same IAT.")
-            else Finding(Severity.OK, "Intake air ${f0(iats.first())} → ${f0(iats.last())} °C")
+            out += if (rise > 15) Finding(Severity.WARN, "Intake air rose ${differenceShown(rise, "°C")} during the pull", "Intercooler heat soak: let it cool and compare runs at the same IAT.")
+            else Finding(Severity.OK, "Intake air ${numberShown(iats.first(), "°C")} → ${shown(iats.last(), "°C")}")
         }
         val fine = out.none { it.severity == Severity.BAD || it.severity == Severity.WARN }
-        out.add(0, Finding(if (fine) Severity.OK else Severity.INFO, "Peak boost ${f2(peakBar)} bar at ${f0(peak.rpm)} rpm"))
+        out.add(0, Finding(if (fine) Severity.OK else Severity.INFO, "Peak boost ${shown(peakBar, "bar")} at ${f0(peak.rpm)} rpm"))
         return out.sorted()
     }
 }
@@ -151,29 +157,34 @@ object PullAnalysis {
 /** Generic hints for completing each readiness monitor. Makers' exact drive cycles differ. */
 object DriveCycleHints {
     fun hint(monitor: String): String = when {
-        monitor.startsWith("Catalyst") || monitor.startsWith("Heated catalyst") -> "Steady 60–90 km/h for 5+ min, then a few gentle decelerations"
+        monitor.startsWith("Catalyst") || monitor.startsWith("Heated catalyst") -> "Steady ${rangeShown(60, 90, "km/h")} for 5+ min, then a few gentle decelerations"
         monitor.startsWith("O2 sensor heater") -> "Cold start, then idle 2 min"
         monitor.startsWith("O2 sensor") -> "Steady cruise, then idle 1–2 min"
         monitor.startsWith("Evaporative") -> "Cold start after 8 h parked, fuel tank 15–85 %; often needs two days"
-        monitor.startsWith("EGR") -> "Decelerations from 70–90 km/h with the throttle closed"
+        monitor.startsWith("EGR") -> "Decelerations from ${rangeShown(70, 90, "km/h")} with the throttle closed"
         monitor.startsWith("Secondary air") -> "Cold start, idle 2–3 min"
         else -> "Normal mixed driving"
     }
 }
 
+/** The Genesis' rear sensors. */
+internal val GAP_AND_BOLT: String
+    get() = "air gap ${numberShown(0.5, "mm")}–${shown(1.5, "mm")}, bolt ${numberShown(6.9, "N·m", 1)}–${shown(10.8, "N·m", 1)}"
+
 /** Highway reproduction drive for a wheel speed sensor fault. */
 object WheelDriveAnalysis {
     fun evaluate(onsetSpeeds: List<Double>, kmAbove95: Double, minutesDriven: Double, mechanicalProblems: List<String>): List<Finding> {
         val out = mutableListOf<Finding>()
+        val fast = shown(95.0, "km/h")
         mechanicalProblems.forEach { out += Finding(Severity.WARN, "Inspection: $it") }
         out += when {
             onsetSpeeds.isNotEmpty() -> Finding(
-                Severity.BAD, "RL fault reproduced at ${onsetSpeeds.joinToString { f0(it) }} km/h",
+                Severity.BAD, "RL fault reproduced at ${onsetSpeeds.joinToString { numberShown(it, "km/h") }} ${unitShown("km/h")}",
                 "C1207 (range/performance) with the signal cutting out at speed points to the sensor/tone-ring gap or the sensor itself " +
-                    "(air gap 0.5–1.5 mm, bolt 6.9–10.8 N·m), a cracked tone ring, or wheel-bearing play.",
+                    "($GAP_AND_BOLT), a cracked tone ring, or wheel-bearing play.",
             )
-            kmAbove95 >= 20 -> Finding(Severity.OK, "No fault in ${f1(kmAbove95)} km above 95 km/h", "The faults so far appeared within that distance; this looks fixed.")
-            else -> Finding(Severity.WARN, "No fault, but only ${f1(kmAbove95)} km above 95 km/h", "Drive at least 20 km above 95 km/h before calling it fixed.")
+            kmAbove95 >= 20 -> Finding(Severity.OK, "No fault in ${shown(kmAbove95, "km", 1)} above $fast", "The faults so far appeared within that distance; this looks fixed.")
+            else -> Finding(Severity.WARN, "No fault, but only ${shown(kmAbove95, "km", 1)} above $fast", "Drive at least ${shown(20.0, "km", 1)} above $fast before calling it fixed.")
         }
         out += Finding(Severity.INFO, "${f0(minutesDriven)} min recorded")
         return out.sorted()

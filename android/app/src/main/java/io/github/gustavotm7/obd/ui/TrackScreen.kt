@@ -41,6 +41,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.track.LapSummary
 import io.github.gustavotm7.obd.track.lapText
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.shown
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -76,8 +78,8 @@ fun TrackScreen(vm: MainViewModel) {
             }
             if (gps.running) {
                 KV("Fix rate", "%.1f Hz".format(Locale.US, gps.hz), valueColor = if (gps.hz >= 5) Palette.ok else Palette.warn)
-                KV("Accuracy", gps.accuracyM?.let { "±%.0f m".format(Locale.US, it) } ?: "–")
-                KV("Speed", gps.speedKmh?.let { "%.0f km/h".format(Locale.US, it) } ?: "–")
+                KV("Accuracy", gps.accuracyM?.let { "±${shown(it, "m", 0)}" } ?: "–")
+                KV("Speed", gps.speedKmh?.let { shown(it, "km/h") } ?: "–")
             }
         }
 
@@ -156,7 +158,7 @@ private fun LapTable(s: LapSummary) {
             Text("Lap ${l.number}", Modifier.width(64.dp), color = Palette.muted)
             Text(lapText(l.timeS), Modifier.width(96.dp), style = Mono.copy(fontSize = 15.sp), color = if (best) Palette.ok else Palette.ink, fontWeight = if (best) FontWeight.Bold else null)
             Text(
-                l.sectorS.joinToString("  ") { lapText(it) } + (l.maxKmh?.let { "  ·  max %.0f".format(Locale.US, it) } ?: ""),
+                l.sectorS.joinToString("  ") { lapText(it) } + (l.maxKmh?.let { "  ·  max ${numberShown(it, "km/h")}" } ?: ""),
                 style = Mono.copy(fontSize = 12.sp), color = Palette.muted,
             )
         }

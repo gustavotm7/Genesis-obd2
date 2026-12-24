@@ -52,6 +52,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.shown
+import io.github.gustavotm7.obd.util.unitShown
+import io.github.gustavotm7.obd.util.valueShown
 import io.github.gustavotm7.obd.wheels.EventType
 import io.github.gustavotm7.obd.wheels.HistPoint
 import io.github.gustavotm7.obd.wheels.RL
@@ -143,7 +147,7 @@ private fun LiveView(
 
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Last 30 s (km/h)")
+                    Label("Last 30 s (${unitShown("km/h")})")
                     Spacer(Modifier.weight(1f))
                     WHEELS.forEachIndexed { i, w ->
                         Box(Modifier.size(10.dp).clip(CircleShape).background(WHEEL_COLORS[i]))
@@ -230,11 +234,11 @@ private fun WheelTile(i: Int, st: WheelState, modifier: Modifier) {
                 Text("frozen by ABS module", style = MaterialTheme.typography.labelSmall, color = Palette.bad)
             } else {
                 Text(
-                    st.speeds?.let { "%.1f".format(Locale.US, it[i]) } ?: "–",
+                    numberShown(st.speeds?.get(i), "km/h", 1),
                     fontSize = 40.sp, fontWeight = FontWeight.SemiBold, lineHeight = 44.sp,
                 )
                 Text(
-                    "km/h · ${st.onsets[i]} fault · ${st.stalls[i]} stall",
+                    "${unitShown("km/h")} · ${st.onsets[i]} fault · ${st.stalls[i]} stall",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (st.onsets[i] + st.stalls[i] > 0) Palette.bad else Palette.muted,
                 )
@@ -256,7 +260,8 @@ fun SpeedChart(history: List<HistPoint>, nowMs: Long, modifier: Modifier) {
         val bottom = size.height - with(density) { 4.dp.toPx() }
         val top = with(density) { 6.dp.toPx() }
         var max = 10.0
-        for (h in history) for (v in h.kmh) if (v > max) max = v
+        fun shownSpeed(kmh: Double) = valueShown(kmh, "km/h")
+        for (h in history) for (v in h.kmh) max = maxOf(max, shownSpeed(v))
         max = ceil(max / 20) * 20 // quarter lines on multiples of 5
         for (k in 0..4) {
             val y = bottom - (bottom - top) * k / 4
@@ -269,7 +274,7 @@ fun SpeedChart(history: List<HistPoint>, nowMs: Long, modifier: Modifier) {
             val p = Path()
             history.forEachIndexed { n, h ->
                 val x = left + (size.width - left) * (1 - (nowMs - h.tMs) / 30_000f)
-                val y = bottom - ((bottom - top) * (h.kmh[i] / max)).toFloat()
+                val y = bottom - ((bottom - top) * (shownSpeed(h.kmh[i]) / max)).toFloat()
                 if (n == 0) p.moveTo(x, y) else p.lineTo(x, y)
             }
             drawPath(p, WHEEL_COLORS[i], style = Stroke(width = with(density) { (if (i == RL) 3.dp else 1.5.dp).toPx() }))
@@ -304,7 +309,7 @@ private fun ReportView(st: WheelState, onBack: () -> Unit) {
             }
         }
         Text(
-            "Straight / turn: FL and FR over 2 s at ≥ 20 km/h; within 1 % is a straight. " +
+            "Straight / turn: FL and FR over 2 s at ≥ ${shown(20.0, "km/h")}; within 1 % is a straight. " +
                 "Ratios are pulse sums (same tooth count per axle), leaving out frames while a wheel is in dropout. " +
                 "The full frames are in the session CSV.",
             color = Palette.muted, style = MaterialTheme.typography.labelMedium,

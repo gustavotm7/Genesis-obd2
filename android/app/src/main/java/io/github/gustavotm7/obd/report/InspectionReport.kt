@@ -3,6 +3,7 @@ package io.github.gustavotm7.obd.report
 import io.github.gustavotm7.obd.diag.DtcDescriptions
 import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.util.distanceShown
 import io.github.gustavotm7.obd.util.plural
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
@@ -73,9 +74,9 @@ object InspectionReport {
         }
         val matching = d.moduleVins.count { (_, mv) -> vin == null || mv == vin }
         if (matching > 0) lines += Line.Kv("VIN in modules", "matches in $matching", Severity.OK)
-        d.dashKm?.let { lines += Line.Kv("Odometer (dash)", "${f0(it.toDouble())} km") }
-        d.info?.odometerKm?.let { lines += Line.Kv("Odometer (engine ECU)", "${f0(it)} km") }
-        d.distanceSinceClearKm?.let { lines += Line.Kv("Since codes cleared", if (it >= 65535) "65,535 km or more" else "${f0(it.toDouble())} km") }
+        d.dashKm?.let { lines += Line.Kv("Odometer (dash)", distanceShown(it.toDouble())) }
+        d.info?.odometerKm?.let { lines += Line.Kv("Odometer (engine ECU)", distanceShown(it)) }
+        d.distanceSinceClearKm?.let { lines += Line.Kv("Since codes cleared", distanceShown(it.toDouble()) + if (it >= 65535) " or more" else "") }
         d.info?.obdStandard?.let { lines += Line.Kv("OBD standard", it) }
         d.info?.fuelType?.let { lines += Line.Kv("Fuel", it) }
         r.protocol?.let { lines += Line.Kv("Protocol", it) }
@@ -132,7 +133,7 @@ object InspectionReport {
             (m.failed + m.close).forEach { t ->
                 lines += Line.Item(
                     if (t.passed) Severity.WARN else Severity.BAD, "${t.midName}: ${t.tidName}",
-                    "${t.fmt(t.value)} ${t.unit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}".replace("  ", " "),
+                    "${t.fmt(t.value)} ${t.shownUnit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}".replace("  ", " "),
                 )
             }
         }

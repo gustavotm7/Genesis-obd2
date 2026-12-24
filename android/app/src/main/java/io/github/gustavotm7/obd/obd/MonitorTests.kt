@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.obd
 
+import io.github.gustavotm7.obd.util.unitShown
+import io.github.gustavotm7.obd.util.valueShown
 import java.util.Locale
 
 /**
@@ -68,19 +70,22 @@ object MonitorTests {
             return s(raw) * sc.factor + sc.offset
         }
 
+        val shownUnit get() = unitShown(unit)
+
+        /** [x], one of the numbers above, as a person reads it; its unit is [shownUnit]. */
         fun fmt(x: Double): String {
-            val f = scaling?.factor ?: 1.0
+            val f = (scaling?.factor ?: 1.0) * (valueShown(1.0, unit) - valueShown(0.0, unit))
             val digits = when {
                 f >= 1 -> 0
                 f >= 0.1 -> 1
                 f >= 0.01 -> 2
                 else -> 3
             }
-            return "%.${digits}f".format(Locale.US, x)
+            return "%.${digits}f".format(Locale.US, valueShown(x, unit))
         }
 
         /** "Minimum voltage in test: 0.20 V, limits 0.00–0.40". */
-        fun limits(): String = "$tidName: ${fmt(value)} $unit, limits ${fmt(min)}–${fmt(max)}".replace("  ", " ").replace(" ,", ",")
+        fun limits(): String = "$tidName: ${fmt(value)} $shownUnit, limits ${fmt(min)}–${fmt(max)}".replace("  ", " ").replace(" ,", ",")
 
         val midName get() = midName(mid)
         val tidName get() = tidName(mid, tid)

@@ -17,9 +17,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A device in the picker. */
 data class FoundDevice(
@@ -140,7 +142,11 @@ class BluetoothScanner(private val context: Context) {
             .onFailure { _error.value = "Could not start scan: ${it.message}" }
     }
 
-    /** A connection comes up badly while a search still runs, so this ends both of them. */
+    /** The search for classic adapters ends a moment after [stopScan]. Connecting before that is slow, or fails. */
+    suspend fun awaitQuiet() {
+        withTimeoutOrNull(1_000) { while (runCatching { adapter?.isDiscovering }.getOrNull() == true) delay(50) }
+    }
+
     fun stopScan() {
         synchronized(found) {
             if (listening) context.unregisterReceiver(classic)

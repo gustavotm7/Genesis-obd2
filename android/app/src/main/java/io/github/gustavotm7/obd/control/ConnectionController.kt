@@ -122,7 +122,10 @@ class ConnectionController(private val g: AppGraph, private val app: Application
     private fun open(t: Transport, demo: DemoTransport? = null) {
         stopScan()
         this.demo = demo
-        g.scope.launch { g.session.connect(t, g.profile) }
+        g.scope.launch {
+            if (demo == null) g.scanner.awaitQuiet()
+            g.session.connect(t, g.profile)
+        }
     }
 
     // ---------------------------------------------------------------- replays

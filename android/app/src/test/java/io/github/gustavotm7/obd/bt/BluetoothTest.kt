@@ -87,6 +87,21 @@ class BluetoothTest {
         scanner.stopScan()
     }
 
+    @Test fun connectingWaitsForTheEndOfTheSearch() = runBlocking {
+        val scanner = BluetoothScanner(app)
+        suspend fun ms(f: suspend () -> Unit) = System.nanoTime().let { t0 -> f(); (System.nanoTime() - t0) / 1_000_000 }
+        assertTrue(ms { scanner.awaitQuiet() } < 200)
+        adapter.startDiscovery()
+        val waited = async(Dispatchers.IO) { ms { scanner.awaitQuiet() } }
+        delay(300)
+        adapter.cancelDiscovery()
+        assertTrue("${waited.await()} ms", waited.await() in 250L..800L)
+        adapter.startDiscovery()
+        assertTrue("not for ever", ms { scanner.awaitQuiet() } in 900L..2_000L)
+        scanner.stopScan()
+        assertFalse(adapter.isDiscovering)
+    }
+
     @Test fun anUnpairedAdapterIsPairedFirst() = runBlocking {
         val d = device("00:00:00:00:00:02", "OBDII")
         for (androidPairs in listOf(true, false)) {

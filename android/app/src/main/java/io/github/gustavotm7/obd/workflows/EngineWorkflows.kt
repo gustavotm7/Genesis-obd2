@@ -169,7 +169,7 @@ class MisfireWorkflow(
     private class S(val rpm: Double, val counts: List<MisfireCount>)
 
     private suspend fun rpm() = obd.readLive(listOf(0x0C))[0x0C]?.value ?: 0.0
-    private suspend fun sample(): S = S(rpm(), obd.misfireCounts().filter { cylinders == null || it.cylinder <= cylinders })
+    private suspend fun sample(): S = S(rpm(), MisfireAnalysis.fitted(obd.misfireCounts(), cylinders))
 
     private fun values(c: List<MisfireCount>?) =
         c.orEmpty().map { Readout("Cylinder ${it.cylinder}, average ${it.average ?: "–"}", "${it.current ?: "–"}", if ((it.current ?: 0) >= 5) Severity.BAD else null) }

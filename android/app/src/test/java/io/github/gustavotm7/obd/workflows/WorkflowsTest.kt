@@ -32,6 +32,11 @@ class AnalysisTest {
         assertEquals(listOf(MisfireCount(1, 45, 20)), MisfireAnalysis.parse(msg))
         val counts = listOf(MisfireCount(1, 45, 20), MisfireCount(2, 0, 0), MisfireCount(3, 2, 1), MisfireCount(4, 0, 0))
         assertEquals(1, MisfireAnalysis.worst(counts)!!.cylinder)
+        // Cylinder 5 of a four-cylinder engine: zero, and no average. It goes, unless it counted something.
+        val unused = MisfireCount(5, 0, null)
+        for (known in listOf(null, 4)) assertEquals(counts, MisfireAnalysis.fitted(counts + unused, known))
+        assertEquals(5, MisfireAnalysis.fitted(counts + MisfireCount(5, 3, null), null).size)
+        assertEquals("a car that gives no averages at all", 5, MisfireAnalysis.fitted((1..5).map { MisfireCount(it, 0, null) }, null).size)
         assertEquals(null, MisfireAnalysis.worst(listOf(MisfireCount(1, 10, 0), MisfireCount(2, 8, 0))))
         assertTrue(MisfireAnalysis.decided(1, 2, listOf(MisfireCount(1, 0, 0), MisfireCount(2, 9, 0))))
         assertTrue(!MisfireAnalysis.decided(1, 2, listOf(MisfireCount(1, 5, 0), MisfireCount(2, 4, 0))))

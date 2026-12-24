@@ -176,7 +176,8 @@ private fun StepList(names: List<String>, results: Map<Int, String>, current: In
         if (i > 0) HorizontalDivider(color = Palette.line)
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             val done = i in results
-            val color = when { done -> Palette.ok; i == current -> Palette.accent; else -> Palette.line }
+            // Not green: a finished step may well have measured something bad.
+            val color = if (done || i == current) Palette.accent else Palette.line
             Box(Modifier.size(14.dp).clip(CircleShape).background(if (done) color else Palette.bg).border(2.dp, color, CircleShape))
             Spacer(Modifier.width(12.dp))
             Text(name, Modifier.weight(1f), color = if (done || i == current) Palette.ink else Palette.muted)

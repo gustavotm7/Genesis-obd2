@@ -138,6 +138,14 @@ object MisfireAnalysis {
         return top.takeIf { (it.current ?: 0) >= 5 && (it.current ?: 0) >= 2 * second }
     }
 
+    /**
+     * The [counts] of the cylinders this engine has. Some ECUs answer for one more. If the number of
+     * [cylinders] is not known, that one shows by its zero, without the average that the others have.
+     */
+    fun fitted(counts: List<MisfireCount>, cylinders: Int?): List<MisfireCount> = counts.filter { c ->
+        if (cylinders != null) c.cylinder <= cylinders else (c.current ?: 0) > 0 || c.average != null || counts.all { it.average == null }
+    }
+
     /** The misfires clearly belong to one of two cylinders. */
     fun decided(from: Int, to: Int, counts: List<MisfireCount>): Boolean {
         fun at(c: Int) = counts.firstOrNull { it.cylinder == c }?.current ?: 0

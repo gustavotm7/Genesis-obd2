@@ -5,6 +5,7 @@ import io.github.gustavotm7.obd.AppGraph
 import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.LiveReader
+import io.github.gustavotm7.obd.util.Units
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +33,14 @@ class AppControllers(private val g: AppGraph, app: Application) {
     val logAnalysis = LogAnalysisController(g, connection)
     val reports = ReportController(g, app, diag, vinLookup)
     val records = RecordController(g, app, diag)
+
+    /** Shows everything in other units. What was typed keeps its meaning. */
+    fun useUnits(to: Units) {
+        val from = Units.current
+        g.saveUnits(to)
+        capture.unitsChanged(from, to)
+        reports.unitsChanged(from, to)
+    }
 
     init {
         // On every new connection: forget the last car, then read this one, or at least find out which it is.

@@ -3,6 +3,9 @@ package io.github.gustavotm7.obd.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -14,6 +17,7 @@ import androidx.lifecycle.ViewModelProvider
 import io.github.gustavotm7.obd.MainActivity
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.transport.DemoCar
+import io.github.gustavotm7.obd.util.Units
 import java.io.File
 import java.lang.reflect.Modifier
 import kotlinx.coroutines.runBlocking
@@ -41,6 +45,7 @@ abstract class ScreenRig {
         vm.diag.forgetModules()
         vm.diag.forgetCleared()
         vm.diag.autoScan.set(true)
+        rule.runOnUiThread { vm.useUnits(Units.METRIC) }
         vm.live.large.set(false)
         vm.live.select(liveValues)
         runBlocking { vm.diag.newConnection() }
@@ -83,6 +88,11 @@ abstract class ScreenRig {
         // Scrolling a list without any height never ends: such a list is a fault of the page.
         val high = lists.fetchSemanticsNodes().withIndex().filter { it.value.boundsInWindow.height > 1 }.map { it.index }
         return high.any { i -> runCatching { lists[i].performScrollToNode(button(label, whole)) }.isSuccess && exists(label, whole) }
+    }
+
+    /** Everything that can be read now, in every window. */
+    protected fun texts(): List<String> = rule.onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { n ->
+        n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + listOfNotNull(n.config.getOrNull(SemanticsProperties.EditableText)?.text)
     }
 
     protected fun has(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()

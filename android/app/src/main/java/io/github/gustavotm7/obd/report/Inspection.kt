@@ -5,7 +5,9 @@ import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.obd.Readiness
 import io.github.gustavotm7.obd.obd.VehicleInfo
+import io.github.gustavotm7.obd.util.distanceShown
 import io.github.gustavotm7.obd.util.plural
+import io.github.gustavotm7.obd.util.shown
 import io.github.gustavotm7.obd.workflows.Finding
 import io.github.gustavotm7.obd.workflows.Severity
 import io.github.gustavotm7.obd.workflows.sorted
@@ -78,13 +80,13 @@ object Inspection {
             out += Finding(
                 Severity.BAD, "Codes were cleared recently",
                 listOfNotNull(
-                    d.distanceSinceClearKm?.let { "$it km ago" },
+                    d.distanceSinceClearKm?.let { "${distanceShown(it.toDouble())} ago" },
                     d.warmupsSinceClear?.let { "$it warm-ups ago" },
                     d.minutesSinceClear?.let { "${it / 60} h ${it % 60} min of engine running ago" },
                 ).joinToString(", ") + ". Ask why: a fault may have been hidden before a sale.",
             )
         } else if (d.distanceSinceClearKm != null) {
-            out += Finding(Severity.OK, "Codes last cleared ${if (d.distanceSinceClearKm >= 65535) "65,535 km or more" else "${d.distanceSinceClearKm} km"} ago")
+            out += Finding(Severity.OK, "Codes last cleared ${distanceShown(d.distanceSinceClearKm.toDouble())}${if (d.distanceSinceClearKm >= 65535) " or more" else ""} ago")
         }
         val r = d.readiness
         out += when {
@@ -96,7 +98,7 @@ object Inspection {
             )
             else -> Finding(Severity.OK, "All readiness monitors complete")
         }
-        d.distanceWithMilKm?.takeIf { it > 0 }?.let { out += Finding(Severity.WARN, "Driven $it km with the check-engine light on") }
+        d.distanceWithMilKm?.takeIf { it > 0 }?.let { out += Finding(Severity.WARN, "Driven ${distanceShown(it.toDouble())} with the check-engine light on") }
         d.batteryV?.takeIf { it < 12.2 }?.let {
             out += Finding(Severity.WARN, "Battery at ${"%.1f".format(Locale.US, it)} V", "Engine off: about half charged or less. Engine running: it is not being charged. Tools → Battery tells more.")
         }
@@ -137,33 +139,34 @@ object Inspection {
      */
     fun odometer(d: InspectionData): List<Finding> {
         val out = mutableListOf<Finding>()
+        fun km(v: Number) = distanceShown(v.toDouble())
         val dash = d.dashKm
         val ecu = d.info?.odometerKm
         if (dash != null && ecu != null) {
             val diff = abs(dash - ecu)
             out += if (diff > maxOf(50.0, ecu * 0.01)) {
                 Finding(
-                    Severity.BAD, "Odometer mismatch: dash $dash km, engine ECU ${ecu.toLong()} km",
-                    "A difference of ${diff.toLong()} km. The dash (or the cluster) may have been changed or wound back; ask for records.",
+                    Severity.BAD, "Odometer mismatch: dash ${km(dash)}, engine ECU ${km(ecu)}",
+                    "A difference of ${km(diff)}. The dash (or the cluster) may have been changed or wound back; ask for records.",
                 )
             } else {
-                Finding(Severity.OK, "Odometer matches the engine ECU", "Dash $dash km · ECU ${ecu.toLong()} km")
+                Finding(Severity.OK, "Odometer matches the engine ECU", "Dash ${km(dash)} · ECU ${km(ecu)}")
             }
         } else if (ecu != null) {
-            out += Finding(Severity.INFO, "Engine ECU odometer: ${ecu.toLong()} km", "Compare it with the dash reading.")
+            out += Finding(Severity.INFO, "Engine ECU odometer: ${km(ecu)}", "Compare it with the dash reading.")
         }
         if (dash != null) {
             val sinceClear = d.distanceSinceClearKm?.takeIf { it < 65535 }
             if (sinceClear != null && sinceClear > dash + 10) {
                 out += Finding(
-                    Severity.BAD, "Impossible: $sinceClear km since codes were cleared, but $dash km on the dash",
+                    Severity.BAD, "Impossible: ${km(sinceClear)} since codes were cleared, but ${km(dash)} on the dash",
                     "The engine ECU counted more distance since its last code clear than the whole odometer shows: the odometer was wound back or replaced.",
                 )
             }
             val withMil = d.distanceWithMilKm?.takeIf { it < 65535 }
             if (withMil != null && withMil > dash + 10) {
                 out += Finding(
-                    Severity.BAD, "Impossible: $withMil km driven with the check-engine light on, but $dash km on the dash",
+                    Severity.BAD, "Impossible: ${km(withMil)} driven with the check-engine light on, but ${km(dash)} on the dash",
                     "The odometer was wound back or replaced.",
                 )
             }
@@ -171,8 +174,8 @@ object Inspection {
                 // Normal use is several km per engine start; far fewer with many starts is unusual.
                 if (iu.ignitions >= 1000 && dash > 0 && dash.toDouble() / iu.ignitions < 2.0) {
                     out += Finding(
-                        Severity.WARN, "${iu.ignitions} engine starts recorded for $dash km",
-                        "Under 2 km per start. Possible with very short trips, but also a sign the odometer reads low. The counter itself resets with an ECU reset.",
+                        Severity.WARN, "${iu.ignitions} engine starts recorded for ${km(dash)}",
+                        "Under ${shown(2.0, "km", 1)} per start. Possible with very short trips, but also a sign the odometer reads low. The counter itself resets with an ECU reset.",
                     )
                 }
             }
@@ -196,7 +199,7 @@ object Inspection {
             if (iu.ignitions < 50 && (d.distanceSinceClearKm ?: Int.MAX_VALUE) > 1000) {
                 out += Finding(
                     Severity.WARN, "Monitor counters reset recently (${iu.ignitions} ignitions)",
-                    "Yet codes were cleared ${d.distanceSinceClearKm} km ago: an ECU reset, reflash or battery work. Ask why.",
+                    "Yet codes were cleared ${distanceShown((d.distanceSinceClearKm ?: 0).toDouble())} ago: an ECU reset, reflash or battery work. Ask why.",
                 )
             } else if (iu.ignitions < 50) {
                 out += Finding(Severity.INFO, "Monitor counters: ${iu.ignitions} ignitions", "Consistent with the recent code clear.")

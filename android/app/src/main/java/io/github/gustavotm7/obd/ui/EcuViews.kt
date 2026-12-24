@@ -52,6 +52,7 @@ import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.diag.EcuKind
 import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.util.plural
+import io.github.gustavotm7.obd.util.shown
 import io.github.gustavotm7.obd.vin.Brand
 
 val EcuKind.symbol: ImageVector
@@ -195,7 +196,7 @@ fun CodeDetail(vm: MainViewModel, ecu: Ecu, found: Ecu.Found, onClose: () -> Uni
         if (ecu.key == Ecus.ENGINE) engine.freezes.filter { it.cause == d.code && it.values.isNotEmpty() }.forEach { ff ->
             Spacer(Modifier.height(6.dp))
             SectionTitle(if (ff.frame == 0) "Freeze frame" else "Freeze frame ${ff.frame}")
-            ff.values.forEach { v -> KV(v.short, "${v.text()} ${v.unit}") }
+            ff.values.forEach { v -> KV(v.short, shown(v.value, v.unit)) }
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

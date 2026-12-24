@@ -11,6 +11,7 @@ import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.obd.Formula
 import io.github.gustavotm7.obd.obd.LiveReader
 import io.github.gustavotm7.obd.obd.Pids
+import io.github.gustavotm7.obd.util.shown
 import io.github.gustavotm7.obd.util.text
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -29,7 +30,7 @@ internal suspend fun AppGraph.readBlocksAtRest(module: Address, requests: List<S
     val simulated = (session.state.value as? SessionState.Ready)?.info?.simulated == true
     if (!simulated) {
         val kmh = obd.readLive(listOf(0x0D))[0x0D]?.value ?: throw IOException("Speed not read: cannot tell if the car stands still")
-        if (kmh > 0) throw IOException("Stop the car first (%.0f km/h)".format(kmh))
+        if (kmh > 0) throw IOException("Stop the car first (${shown(kmh, "km/h")})")
     }
     modules.client.readBlocks(module.req, module.resp, requests, onReply)
 }

@@ -2,6 +2,8 @@ package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.obd.Power
+import io.github.gustavotm7.obd.util.rangeShown
+import io.github.gustavotm7.obd.util.shown
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.wheels.FL
 import io.github.gustavotm7.obd.wheels.FR
@@ -42,9 +44,9 @@ class TurboPullWorkflow(private val obd: ObdService, private val profile: Vehicl
             StepView(
                 0, if (floored) "Recording: lift to finish" else "Armed: 3rd gear, 2,000 rpm, full throttle",
                 if (floored) "" else "To near the limiter, then lift. Only where it is legal and safe, with a warm engine and a passenger on the phone.",
-                big = "${f2(x?.let { (it.map - it.baro) / 100 })} bar",
+                big = shown(x?.let { (it.map - it.baro) / 100 }, "bar"),
                 readouts = listOf(
-                    Readout("Engine", "${f0(x?.rpm)} rpm"), Readout("Timing", "${f1(x?.timing)} °"), Readout("Lambda", f2(x?.lambda)), Readout("Intake air", "${f0(x?.iat)} °C"),
+                    Readout("Engine", "${f0(x?.rpm)} rpm"), Readout("Timing", "${f1(x?.timing)} °"), Readout("Lambda", f2(x?.lambda)), Readout("Intake air", shown(x?.iat, "°C")),
                 ),
                 secondary = if (floored) "Finish" else null, ask = Ask.PULL,
             )
@@ -140,11 +142,11 @@ class WheelSensorWorkflow(private val wheels: WheelMonitor, private val abs: Abs
             ) { st ->
                 val sp = st?.speeds
                 StepView(
-                    1, "Drive at 100–120 km/h where legal", "Ends by itself at the first fault.", big = "${f1(sp?.get(RL))} km/h",
+                    1, "Drive at ${rangeShown(100, 120, "km/h")} where legal", "Ends by itself at the first fault.", big = shown(sp?.get(RL), "km/h", 1),
                     readouts = listOf(
-                        Readout("Rear right", "${f1(sp?.get(RR))} km/h"),
+                        Readout("Rear right", shown(sp?.get(RR), "km/h", 1)),
                         Readout("Left / right", if (sp != null && sp[RR] > 1) "%.3f".format(Locale.US, sp[RL] / sp[RR]) else "–"),
-                        Readout("Above 95 km/h", "${f1(km95)} km"),
+                        Readout("Above ${shown(95.0, "km/h")}", shown(km95, "km", 1)),
                         Readout("Monitor", st?.status ?: "starting"),
                     ),
                     secondary = "Finish", ask = Ask.DRIVE,
@@ -161,9 +163,9 @@ class WheelSensorWorkflow(private val wheels: WheelMonitor, private val abs: Abs
     }
 
     private companion object {
-        val CHECKS = listOf(
+        val CHECKS get() = listOf(
             Check("Wiring and connector", "Seated and clean, no corrosion; harness along the strut not chafed or pinched."),
-            Check("Air gap and bolt", "Sensor flat, gap 0.5–1.5 mm, bolt 6.9–10.8 N·m, mounting face clean."),
+            Check("Air gap and bolt", "Sensor flat, mounting face clean; $GAP_AND_BOLT."),
             Check("Tone ring and bearing", "Ring clean, no cracked or missing teeth; no play at 12 and 6 o'clock."),
         )
     }

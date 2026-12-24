@@ -1,5 +1,8 @@
 package io.github.gustavotm7.obd.wheels
 
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.shown
+import io.github.gustavotm7.obd.util.unitShown
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,7 +48,7 @@ data class DriveReport(
         val out = mutableListOf(
             "Start" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(startWallMs)),
             "Duration" to "%d min %02d s".format(Locale.US, durationS.toLong() / 60, durationS.toLong() % 60),
-            "Distance" to "%.2f km (max %.0f km/h)".format(Locale.US, distanceKm, maxKmh),
+            "Distance" to "${shown(distanceKm, "km", 2)} (max ${shown(maxKmh, "km/h")})",
             "Frames" to "$frames (%.1f /s)".format(Locale.US, framesPerS),
             "Monitor windows" to windows.toString(),
             "Gaps > 100 ms" to "$gaps (longest $longestGapMs ms, $resets counter resets)",
@@ -53,7 +56,7 @@ data class DriveReport(
         )
         faults.forEachIndexed { n, f ->
             out += "  Fault ${n + 1}" to "${WHEELS[f.wheel]} at ${time.format(Date(f.wallMs))}, " +
-                (f.speedKmh?.let { "%.0f km/h".format(Locale.US, it) } ?: "speed unknown") +
+                (f.speedKmh?.let { shown(it, "km/h") } ?: "speed unknown") +
                 (f.ratioBefore?.let { ", ratio before %.3f".format(Locale.US, it) } ?: "") +
                 (f.latchedS?.let { ", latched %.0f s".format(Locale.US, it) + if (f.afterClear == true) " until code clear" else " (resumed by itself)" } ?: ", still latched")
         }
@@ -66,7 +69,7 @@ data class DriveReport(
             "FL/FR on straights" to r(flFrStraight),
             "RL/RR in left turns" to r(rlRrLeft),
             "RL/RR in right turns" to r(rlRrRight),
-            "Low-speed segments" to "$lowSpeedSegments (%.0f s below 10 km/h while moving)".format(Locale.US, lowSpeedS),
+            "Low-speed segments" to "$lowSpeedSegments (%.0f s below ${shown(10.0, "km/h")} while moving)".format(Locale.US, lowSpeedS),
             "Circumference" to "%.3f m".format(Locale.US, circumferenceM),
         )
         return out
@@ -81,7 +84,7 @@ data class DriveReport(
             val f = faults.filter { it.wheel == i }
             if (f.isNotEmpty()) {
                 problems += "${WHEELS[i]} ${f.size} fault(s) at " +
-                    f.joinToString(", ") { x -> x.speedKmh?.let { "%.0f".format(Locale.US, it) } ?: "?" } + " km/h"
+                    f.joinToString(", ") { x -> x.speedKmh?.let { numberShown(it, "km/h") } ?: "?" } + " " + unitShown("km/h")
             }
             if (stalls[i] > 0) problems += "${WHEELS[i]} ${stalls[i]} stall(s)"
         }

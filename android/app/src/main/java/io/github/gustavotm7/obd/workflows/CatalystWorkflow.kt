@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.util.shown
 
 /**
  * Catalyst (P0420) and oxygen sensors: the ECU's own results, then the sensors at steady speed, then
@@ -35,7 +36,7 @@ class CatalystWorkflow(private val obd: ObdService) :
         awaitWarm(obd, 1)
         // A catalyst works only when it is hot: by its own temperature if the car reports it, else after a minute.
         if (CAT_TEMP in supported) await({ sample(listOf(CAT_TEMP)) }, holdS = 1.0, seen = { it.rpm in BAND && (it.v[CAT_TEMP] ?: 0.0) >= 400 }) { s ->
-            hold(s, "Heating the catalyst to 400 °C: ${f0(s?.v?.get(CAT_TEMP))} °C.", null, "Measure now")
+            hold(s, "Heating the catalyst to ${shown(400.0, "°C")}: ${shown(s?.v?.get(CAT_TEMP), "°C")}.", null, "Measure now")
         } else collect(60.0, { sample() }, { it.rpm in BAND }) { s, p -> hold(s, "First a minute, to heat the catalyst.", p, "Measure now") }
         val loop = if (FUEL_SYSTEM in supported) obd.readLive(listOf(FUEL_SYSTEM))[FUEL_SYSTEM]?.value?.toInt() else null
         val steady = collect(30.0, { sample() }, { it.rpm in BAND }) { s, p -> hold(s, "Measuring. Counts between 2,200 and 2,800.", p, "Skip") }

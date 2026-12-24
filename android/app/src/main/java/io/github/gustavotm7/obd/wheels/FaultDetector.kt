@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.wheels
 
+import io.github.gustavotm7.obd.util.shown
 import java.util.Locale
 import kotlin.math.abs
 
@@ -150,7 +151,7 @@ class FaultDetector(
                 if (abs(dev) > deviationLimit && !deviationActive) {
                     out += WheelEvent(
                         EventType.DEVIATION, RL, s.tMs, wallMs,
-                        "RL vs RR %+.1f %% on a straight at %.0f km/h".format(Locale.US, dev * 100, front),
+                        "RL vs RR %+.1f %% on a straight at %s".format(Locale.US, dev * 100, shown(front, "km/h")),
                     )
                     deviationActive = true
                 } else if (abs(dev) < deviationLimit * 0.75) {
@@ -188,7 +189,7 @@ class FaultDetector(
         val partner = when (i) { FL -> FR; FR -> FL; RL -> RR; else -> RL }
         val ratio = beforePulses[i]?.let { p -> if (p[partner] > 0) p[i].toDouble() / p[partner] else null }
         val snap = recent.filter { it.tMs >= ep.startT - snapshotMs && it.tMs <= now }
-        val msg = "${WHEELS[i]} fault at " + (speed?.let { "%.0f km/h".format(Locale.US, it) } ?: "unknown speed") +
+        val msg = "${WHEELS[i]} fault at " + (speed?.let { shown(it, "km/h") } ?: "unknown speed") +
             (ratio?.let { " (${WHEELS[i]}/${WHEELS[partner]} %.3f just before)".format(Locale.US, it) } ?: "") +
             ": counter latched by ABS module"
         return WheelEvent(EventType.FAULT_ONSET, i, ep.startT, ep.startWall, msg, speed, ratio, snap)

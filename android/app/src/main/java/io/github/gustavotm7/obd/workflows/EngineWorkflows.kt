@@ -1,6 +1,8 @@
 package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.util.differenceShown
+import io.github.gustavotm7.obd.util.shown
 import java.io.IOException
 
 /** Resting voltage, cranking dip, charging at idle and under load, from the adapter's voltage. */
@@ -125,7 +127,7 @@ class FuelTrimWorkflow(private val obd: ObdService) : Workflow("Fuel trims", lis
     }
 
     private fun values(s: S?) = listOf(
-        Readout("Short term", "${f1(s?.stft)} %"), Readout("Long term", "${f1(s?.ltft)} %"), Readout("Coolant", "${f0(s?.ect)} °C"), Readout("Air flow", "${f1(s?.maf)} g/s"),
+        Readout("Short term", "${f1(s?.stft)} %"), Readout("Long term", "${f1(s?.ltft)} %"), Readout("Coolant", shown(s?.ect, "°C")), Readout("Air flow", "${f1(s?.maf)} g/s"),
     )
 
     override suspend fun run(): List<Finding> {
@@ -226,8 +228,8 @@ class SensorSanityWorkflow(private val obd: ObdService) : Workflow("Sensors at r
     private suspend fun sample() = obd.readLive(PIDS).mapValues { it.value.value }
 
     private fun values(v: Map<Int, Double>?) = listOf(
-        Readout("Coolant", "${f0(v?.get(0x05))} °C"), Readout("Intake air", "${f0(v?.get(0x0F))} °C"), Readout("Ambient", "${f0(v?.get(0x46))} °C"),
-        Readout("Manifold", "${f0(v?.get(0x0B))} kPa"), Readout("Barometric", "${f0(v?.get(0x33))} kPa"), Readout("Throttle", "${f1(v?.get(0x11))} %"),
+        Readout("Coolant", shown(v?.get(0x05), "°C")), Readout("Intake air", shown(v?.get(0x0F), "°C")), Readout("Ambient", shown(v?.get(0x46), "°C")),
+        Readout("Manifold", shown(v?.get(0x0B), "kPa")), Readout("Barometric", shown(v?.get(0x33), "kPa")), Readout("Throttle", "${f1(v?.get(0x11))} %"),
     )
 
     override suspend fun run(): List<Finding> {
@@ -255,10 +257,10 @@ class WarmUpWorkflow(private val obd: ObdService) : Workflow("Warm-up") {
     override suspend fun run(): List<Finding> {
         var first: Double? = null
         await(::sample, seen = { v -> v[0x05]?.let { first = first ?: it }; v[0x05] != null && ((v[0x0C] ?: 0.0) > RUNNING_RPM || v.getValue(0x05) > WARM) }) { v ->
-            StepView(0, "Start the cold engine", "Then idle or drive normally.", big = "${f0(v?.get(0x05))} °C", ask = Ask.COLD_START)
+            StepView(0, "Start the cold engine", "Then idle or drive normally.", big = shown(v?.get(0x05), "°C"), ask = Ask.COLD_START)
         }
         first?.takeIf { it > WARM }?.let {
-            return listOf(Finding(Severity.WARN, "The engine is already warm: ${f0(it)} °C", "The test needs a cold start, best after a night."))
+            return listOf(Finding(Severity.WARN, "The engine is already warm: ${shown(it, "°C")}", "The test needs a cold start, best after a night."))
         }
         val t0 = System.nanoTime()
         val s = mutableListOf<TempSample>()
@@ -269,10 +271,10 @@ class WarmUpWorkflow(private val obd: ObdService) : Workflow("Warm-up") {
             val last = s.lastOrNull()
             val minuteAgo = s.lastOrNull { last != null && it.tS <= last.tS - 60 }
             StepView(
-                0, "Warming up", "Ends by itself at 88 °C, or after 25 minutes.", big = "${f0(last?.ect)} °C",
+                0, "Warming up", "Ends by itself at ${shown(88.0, "°C")}, or after 25 minutes.", big = shown(last?.ect, "°C"),
                 readouts = listOf(
                     Readout("Time", "${f0(last?.tS?.div(60))} min"),
-                    Readout("Rate", if (last != null && minuteAgo != null) "${f1(last.ect - minuteAgo.ect)} °C/min" else "–"),
+                    Readout("Rate", if (last != null && minuteAgo != null) "${differenceShown(last.ect - minuteAgo.ect, "°C", 1)}/min" else "–"),
                 ),
                 progress = last?.let { ((it.ect - (first ?: it.ect)) / (88 - (first ?: 0.0))).toFloat().coerceIn(0f, 1f) }, secondary = "Finish now", ask = Ask.COLD_START,
             )

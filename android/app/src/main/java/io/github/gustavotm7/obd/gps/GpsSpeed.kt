@@ -6,6 +6,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import io.github.gustavotm7.obd.util.shown
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,7 +24,7 @@ class GpsSpeed(context: Context) {
     private val listener = LocationListener { loc: Location ->
         if (loc.hasSpeed()) {
             _kmh.value = loc.speed * 3.6
-            _status.value = "GPS ±%.0f m".format(loc.accuracy)
+            _status.value = "GPS ±${shown(loc.accuracy.toDouble(), "m", 0)}"
         }
     }
 

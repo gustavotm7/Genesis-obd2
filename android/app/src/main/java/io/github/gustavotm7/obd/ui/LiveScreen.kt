@@ -57,23 +57,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.control.LiveController
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.Virtual
+import io.github.gustavotm7.obd.util.numberShown
+import io.github.gustavotm7.obd.util.unitShown
 import java.util.Locale
-import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val TRACE = listOf(Color(0xFF4FC3F7), Color(0xFFFFB020), Color(0xFFB388FF), Color(0xFF9CCC65))
-
-fun fmtLive(v: Double?, unit: String): String {
-    if (v == null || v.isNaN()) return "–"
-    return when {
-        unit == "rpm" || unit == "km/h" || unit == "°C" || unit == "kPa" || unit == "CV" -> "%.0f".format(Locale.US, v)
-        unit == "λ" -> "%.3f".format(Locale.US, v)
-        unit == "V" || unit == "bar" -> "%.2f".format(Locale.US, v)
-        abs(v) >= 100 -> "%.0f".format(Locale.US, v)
-        else -> "%.1f".format(Locale.US, v)
-    }
-}
 
 /** Live values. Opening the tab starts reading, leaving it stops. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -207,13 +197,13 @@ private fun LargeValues(st: LiveController.State, ids: List<Int>, modifier: Modi
 @Composable
 private fun LargeValue(id: Int, value: Double?, min: Double?, max: Double?, fit: TileFit) {
     val unit = Virtual.unit(id)
-    val text = fmtLive(value, unit)
+    val text = numberShown(value, unit)
     // One size for all, and for every value: a number that changes its size with every digit cannot be read.
     val size = if (text.length <= 5) fit.number else minOf(fit.number, digits(fit.width, text.length))
     Column(Modifier.height(fit.height).clip(RoundedCornerShape(12.dp)).background(Palette.card).padding(horizontal = 10.dp, vertical = 7.dp)) {
         Row {
             Text(Virtual.short(id), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp), color = Palette.muted, maxLines = 1)
-            Text(unit, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp), color = Palette.muted, maxLines = 1)
+            Text(unitShown(unit), style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp), color = Palette.muted, maxLines = 1)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Text(
@@ -222,7 +212,7 @@ private fun LargeValue(id: Int, value: Double?, min: Double?, max: Double?, fit:
             )
         }
         if (fit.height >= WITH_RANGE) {
-            Text("${fmtLive(min, unit)} … ${fmtLive(max, unit)}", style = Mono.copy(fontSize = 11.sp, lineHeight = 14.sp), color = Palette.muted, maxLines = 1)
+            Text("${numberShown(min, unit)} … ${numberShown(max, unit)}", style = Mono.copy(fontSize = 11.sp, lineHeight = 14.sp), color = Palette.muted, maxLines = 1)
         }
     }
 }
@@ -241,10 +231,10 @@ private fun LiveRow(short: String, name: String, unit: String, value: Double?, m
                 Spacer(Modifier.width(8.dp))
                 Text(name, style = MaterialTheme.typography.labelSmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("${fmtLive(min, unit)} … ${fmtLive(max, unit)}", style = Mono.copy(fontSize = 11.sp), color = Palette.muted)
+            Text("${numberShown(min, unit)} … ${numberShown(max, unit)}", style = Mono.copy(fontSize = 11.sp), color = Palette.muted)
         }
-        Text(fmtLive(value, unit), style = Mono.copy(fontSize = 22.sp), fontWeight = FontWeight.SemiBold)
-        Text(" $unit", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.width(44.dp))
+        Text(numberShown(value, unit), style = Mono.copy(fontSize = 22.sp), fontWeight = FontWeight.SemiBold)
+        Text(" ${unitShown(unit)}", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.width(44.dp))
     }
 }
 
@@ -259,7 +249,7 @@ private fun MultiChart(st: LiveController.State, modifier: Modifier) {
                 val lo = pts.minOfOrNull { it.second }
                 val hi = pts.maxOfOrNull { it.second }
                 Text(
-                    "${Virtual.short(id)} ${fmtLive(lo, Virtual.unit(id))}–${fmtLive(hi, Virtual.unit(id))}",
+                    "${Virtual.short(id)} ${numberShown(lo, Virtual.unit(id))}–${numberShown(hi, Virtual.unit(id))}",
                     color = TRACE[i], style = Mono.copy(fontSize = 10.sp), maxLines = 1,
                 )
             }
@@ -316,7 +306,7 @@ private fun PidPicker(vm: MainViewModel, selected: List<Int>, onDone: () -> Unit
                         Text(Virtual.short(id), style = Mono.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold)
                         Text(Virtual.name(id), style = MaterialTheme.typography.labelSmall, color = Palette.muted)
                     }
-                    Text(Virtual.unit(id), color = Palette.muted, style = MaterialTheme.typography.labelMedium)
+                    Text(unitShown(Virtual.unit(id)), color = Palette.muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

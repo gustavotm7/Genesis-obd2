@@ -41,6 +41,8 @@ import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.report.Inspection
 import io.github.gustavotm7.obd.report.InspectionReport
 import io.github.gustavotm7.obd.util.plural
+import io.github.gustavotm7.obd.util.Units
+import io.github.gustavotm7.obd.util.unitShown
 import io.github.gustavotm7.obd.workflows.Finding
 import io.github.gustavotm7.obd.workflows.Severity
 import kotlinx.coroutines.launch
@@ -59,7 +61,7 @@ fun ReportScreen(vm: MainViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val data = remember(st, engine, scan, plate) { vm.reports.data(engine, scan, st) }
-    val findings = remember(data) { Inspection.evaluate(data) - Inspection.codes(data) }
+    val findings = remember(data, Units.current) { Inspection.evaluate(data) - Inspection.codes(data) }
     var more by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
 
@@ -88,7 +90,7 @@ fun ReportScreen(vm: MainViewModel, onBack: () -> Unit) {
                     trailingIcon = { IconButton(onClick = { camera = true }) { Icon(Symbols.camera, "Scan the VIN", Modifier.size(22.dp), tint = Palette.accent) } },
                 )
                 OutlinedTextField(
-                    st.dashKm, vm.reports::setOdometer, Modifier.weight(1f), label = { Text("Dash km", maxLines = 1) }, singleLine = true, textStyle = Mono,
+                    st.dash, vm.reports::setOdometer, Modifier.weight(1f), label = { Text("Dash ${unitShown("km")}", maxLines = 1) }, singleLine = true, textStyle = Mono,
                     shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
             }

@@ -16,6 +16,9 @@ object Palette {
     val muted = Color(0xFF9299AD)
     val line = Color(0xFF262E44)
     val accent = Color(0xFF3D6BFF)
+
+    /** What is chosen among others: the accent, dimmed. */
+    val chosen = Color(0xFF233673)
     val ok = Color(0xFF3FCF86)
     val bad = Color(0xFFFF5A5F)
     val warn = Color(0xFFFFB020)
@@ -34,6 +37,8 @@ fun ObdTheme(content: @Composable () -> Unit) {
             primary = Palette.accent,
             onPrimary = Color.White,
             secondary = Palette.ok,
+            secondaryContainer = Palette.chosen,
+            onSecondaryContainer = Palette.ink,
             background = Palette.bg,
             onBackground = Palette.ink,
             surface = Palette.bg,

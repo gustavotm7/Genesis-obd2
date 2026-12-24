@@ -44,7 +44,7 @@ a test (`TapBudgetTest`), so a new feature cannot make them longer. Counted from
 - **Tools:** guided tests and instruments in a grid, sorted by the part of the car they are about.
 - **Logs:** session CSVs: view, share, delete (with Undo); analyse and replay on cars with a wheel mapping.
 - **Connection** (the chip at the top right): adapters, demo and recorded drives, the two switches (connect when
-  the app starts, scan when connected), and the vehicle.
+  the app starts, scan when connected), the units (metric, US, UK), and the vehicle.
 
 The demo adapter has faults to work with: engine P0301 (stored, check-engine light on, freeze frame) and P0171
 (pending), ESC C1513, plus the RL wheel fault at 105 km/h in the lap. Clearing removes them like on a car. Its
@@ -138,6 +138,17 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### Ready for other people's phones, cars and adapters
+
+- **Units:** metric, US (mph, °F, psi, hp) or UK (mph, °C, psi, hp), in everything a person reads, the PDF too.
+  Connection → Units. A new install takes those of the phone's country; an existing one stays metric. Calculations and
+  the numbers in the CSV log are always metric; texts in the log are as they were shown.
+- **Classic Bluetooth adapters** are found without pairing them in Android's settings first. Tapping one makes Android
+  ask for its PIN.
+- **Android 8 to 17:** the screens, the search for adapters and the Bluetooth code are tested on simulated phones with
+  Android 8, 11, 13, 16 and 17; Android 8 and 17 in every build. Not tried on a real old phone.
+- [Tester guide](../docs/tester_guide.md), with an invitation to forward in [the plan](../docs/mvp_plan.md).
 
 ### Instruments that start by themselves, a test for catalyst and oxygen sensors
 

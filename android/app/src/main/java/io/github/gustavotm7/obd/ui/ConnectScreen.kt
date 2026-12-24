@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +25,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +54,7 @@ import io.github.gustavotm7.obd.elm.AdapterInfo
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.WifiTransport
+import io.github.gustavotm7.obd.util.Units
 import io.github.gustavotm7.obd.vehicles.Vehicles
 
 @Composable
@@ -259,10 +262,11 @@ private fun DeviceRow(d: FoundDevice, onClick: () -> Unit) {
                 fontWeight = if (d.looksLikeObd) FontWeight.SemiBold else FontWeight.Normal,
             )
             Text(d.address, style = Mono, color = Palette.muted)
+            if (!d.paired) Text("Asks for a PIN, usually 1234 or 0000", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                if (d.kind == FoundDevice.Kind.BLE) "BLE" else "SPP · paired",
+                d.kind.short + if (d.kind == FoundDevice.Kind.CLASSIC && d.paired) " · paired" else "",
                 color = if (d.kind == FoundDevice.Kind.BLE) Palette.fl else Palette.fr,
                 style = MaterialTheme.typography.labelLarge,
             )
@@ -320,6 +324,15 @@ private fun WorkflowCard(vm: MainViewModel) {
     SectionCard {
         SwitchRow("Connect when the app starts", auto) { vm.connection.autoConnect.set(it) }
         SwitchRow("Scan when connected", scan) { vm.diag.autoScan.set(it) }
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Units", Modifier.weight(1f))
+            Text(Units.current.says, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        }
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Units.entries.forEachIndexed { i, u ->
+                SegmentedButton(Units.current == u, { vm.useUnits(u) }, SegmentedButtonDefaults.itemShape(i, Units.entries.size), icon = {}) { Text(u.label) }
+            }
+        }
     }
 }
 

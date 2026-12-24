@@ -10,10 +10,14 @@ import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.report.InspectionData
 import io.github.gustavotm7.obd.report.PdfReport
 import io.github.gustavotm7.obd.report.ReportInput
+import io.github.gustavotm7.obd.util.Units
+import io.github.gustavotm7.obd.util.retyped
 import io.github.gustavotm7.obd.util.text
+import io.github.gustavotm7.obd.util.valueTyped
 import io.github.gustavotm7.obd.vin.Vin
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +47,8 @@ class ReportController(
     data class State(
         /** Typed by the user; both optional. */
         val vin: String = "",
-        val dashKm: String = "",
+        /** In the units shown. */
+        val dash: String = "",
         val extra: Extra? = null,
         val busy: String? = null,
         val message: String? = null,
@@ -66,7 +71,10 @@ class ReportController(
         if (Vin.isValidFormat(v)) diag.setPlateVin(v)
     }
 
-    fun setOdometer(text: String) = _state.update { it.copy(dashKm = text.filter(Char::isDigit).take(7)) }
+    fun setOdometer(text: String) = _state.update { it.copy(dash = text.filter(Char::isDigit).take(7)) }
+
+    /** What was typed keeps its meaning. */
+    fun unitsChanged(from: Units, to: Units) = _state.update { it.copy(dash = retyped(it.dash, "km", from, to).substringBefore('.')) }
 
     /** Read lately, and no codes were cleared since: distances and monitor tests start again with a clear. */
     private fun fresh(e: Extra?) = e != null &&
@@ -112,7 +120,7 @@ class ReportController(
     fun data(e: DiagnosticsController.Engine = diag.engine.value, s: DiagnosticsController.Scan = diag.scan.value, st: State = _state.value): InspectionData {
         val ecus = diag.ecus(e, s)
         return InspectionData(
-            vinEcu = e.vin, vinOnCar = st.vin.ifBlank { diag.plateVin.value.orEmpty() }.ifBlank { null }, dashKm = st.dashKm.toIntOrNull(),
+            vinEcu = e.vin, vinOnCar = st.vin.ifBlank { diag.plateVin.value.orEmpty() }.ifBlank { null }, dashKm = st.dash.toDoubleOrNull()?.let { valueTyped(it, "km").roundToInt() },
             ecus = ecus, readiness = e.readiness, info = e.info,
             distanceSinceClearKm = st.extra?.distanceSinceClearKm, warmupsSinceClear = st.extra?.warmupsSinceClear, minutesSinceClear = st.extra?.minutesSinceClear,
             distanceWithMilKm = st.extra?.distanceWithMilKm, batteryV = st.extra?.batteryV, monitors = st.extra?.monitors,

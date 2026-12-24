@@ -71,7 +71,11 @@ test (up to 100 people, no waiting) is an alternative to sending APKs in round B
 
 **What to ask each tester**, nothing more: car (make, model, year), adapter name, did it connect on
 the first try, was anything it said wrong, one thing that annoyed you. For any problem: Connection →
-Report a problem.
+Report a problem. All of it is in the [tester guide](tester_guide.md). To forward with the link:
+
+> I'm building an app that reads the fault codes of a car, all ECUs and not only the engine. It needs a Bluetooth or
+> Wi-Fi OBD adapter and an Android phone. Would you try it on your car? 15 minutes. It only reads, no account, no ads.
+> How it works: https://github.com/gustavotm7/obd-bench/blob/main/docs/tester_guide.md
 
 **What to measure** (by hand, in a table; the app sends nothing by itself): share of testers who
 connect on the first try, cars where the protocol was found, modules found per make, false statements
@@ -87,7 +91,7 @@ connect on the first try, cars where the protocol was found, modules found per m
 ## Next, in this order
 
 1. Whatever rounds A and B show. Real cars outrank everything below.
-2. Imperial units (mph, °F, psi) and hp, before testers in the US or UK join. The app is metric with CV now.
+2. ~~Imperial units (mph, °F, psi) and hp, before testers in the US or UK join.~~ Done: Connection → Units.
 3. Translations: move the texts to string resources first; Portuguese is the likely first one.
 4. The gaps to a professional scanner: [`closing_gaps_plan.md`](closing_gaps_plan.md).
 5. Store paperwork: privacy policy, data-safety form, screenshots, foreground-service and

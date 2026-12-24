@@ -131,7 +131,7 @@ private fun BottomTabs(tab: Tab, onSelect: (Tab) -> Unit) {
             NavigationBarItem(
                 selected = tab == t, onClick = { onSelect(t) }, icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) }, label = { Text(t.label) },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.accent.copy(alpha = 0.35f),
+                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.chosen,
                     unselectedIconColor = Palette.muted, unselectedTextColor = Palette.muted,
                 ),
             )
@@ -146,7 +146,7 @@ private fun SideTabs(tab: Tab, onSelect: (Tab) -> Unit) {
             NavigationRailItem(
                 selected = tab == t, onClick = { onSelect(t) }, icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) }, label = { Text(t.label) },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.accent.copy(alpha = 0.35f),
+                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.chosen,
                     unselectedIconColor = Palette.muted, unselectedTextColor = Palette.muted,
                 ),
             )

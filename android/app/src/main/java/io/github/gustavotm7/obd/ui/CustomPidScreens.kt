@@ -43,6 +43,8 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.util.hex
 import io.github.gustavotm7.obd.util.plural
+import io.github.gustavotm7.obd.util.unitShown
+import io.github.gustavotm7.obd.util.valueShown
 import java.util.Locale
 
 @Composable
@@ -149,7 +151,7 @@ private fun CandidatesScreen(vm: MainViewModel, c: CustomPidController.Candidate
                                 style = Mono.copy(fontSize = 11.sp), color = Palette.muted,
                             )
                         }
-                        Text("%.4g %s".format(Locale.US, f.value, f.signal.pid.unit).trim(), style = Mono)
+                        Text("%.4g %s".format(Locale.US, valueShown(f.value, f.signal.pid.unit), unitShown(f.signal.pid.unit)).trim(), style = Mono)
                     }
                 }
             }

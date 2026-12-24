@@ -113,7 +113,7 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/OBDBench.apk
           cp app/build/outputs/bundle/release/app-release.aab out/OBDBench.aab
-          NOTES="$(printf '<img src="https://github.com/%s/raw/main/docs/logo.png" width="96" alt="OBD Bench">\n\n**OBD Bench** release build %s from %s, signed with the release key. Install OBDBench.apk (it cannot install over the debug build: uninstall that first). OBDBench.aab is the bundle for the Play Store.' "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}")"
+          NOTES="$(printf '<img src="https://github.com/%s/raw/main/docs/logo.png" width="96" alt="OBD Bench">\n\n**OBD Bench** release build %s from %s, signed with the release key. Install OBDBench.apk (it cannot install over the debug build: uninstall that first). OBDBench.aab is the bundle for the Play Store.\n\nNew here? Read the [tester guide](https://github.com/%s/blob/main/docs/tester_guide.md).' "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY")"
           if gh release view android-release >/dev/null 2>&1; then
             gh release edit android-release --title "OBD Bench (latest release build)" --notes "$NOTES"
           else

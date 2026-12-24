@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.can.DiffRank
 import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.util.shown
 import io.github.gustavotm7.obd.vehicles.SignalMapping
 import java.util.Locale
 
@@ -123,7 +124,7 @@ fun ExplorerScreen(vm: MainViewModel) {
                     Text(m.describe(), style = Mono, color = Palette.muted)
                     if (watching) {
                         Text(
-                            (st.watchValue?.let { "%.2f %s".format(Locale.US, it, m.unit) } ?: "waiting for ${m.id}…"),
+                            (st.watchValue?.let { shown(it, m.unit, 2) } ?: "waiting for ${m.id}…"),
                             fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
                         )
                         st.watchRaw?.let { Text(it, style = Mono, color = Palette.muted) }
@@ -186,7 +187,7 @@ private fun MappingDialog(start: SignalMapping, onDismiss: () -> Unit, onSave: (
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 OutlinedTextField(offset, { offset = it }, label = { Text("Offset") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                OutlinedTextField(unit, { unit = it }, label = { Text("Unit (metric, e.g. km/h, °, °C)") }, singleLine = true)
+                OutlinedTextField(unit, { unit = it }, label = { Text("Unit of the result (km/h, °C, °)") }, singleLine = true)
             }
         },
         confirmButton = { TextButton(onClick = { result?.let(onSave) }, enabled = result != null) { Text("Save") } },

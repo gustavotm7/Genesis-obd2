@@ -9,6 +9,7 @@ import android.os.Looper
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.track.Fix
+import io.github.gustavotm7.obd.util.shown
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,7 +61,7 @@ class GpsLogger(context: Context, private val logger: SessionLogger) {
         while (recent.size > 1 && t - recent.first() > 10_000) recent.removeFirst()
         val hz = if (recent.size > 1) (recent.size - 1) * 1000.0 / (recent.last() - recent.first()) else 0.0
         _stats.value = _stats.value.copy(
-            status = "GPS ±%.0f m".format(Locale.US, fix.accuracyM ?: 0.0), fixes = _stats.value.fixes + 1,
+            status = "GPS ±${shown(fix.accuracyM ?: 0.0, "m", 0)}", fixes = _stats.value.fixes + 1,
             hz = hz, accuracyM = fix.accuracyM, speedKmh = fix.speedKmh, last = fix,
         )
         onFix(fix)

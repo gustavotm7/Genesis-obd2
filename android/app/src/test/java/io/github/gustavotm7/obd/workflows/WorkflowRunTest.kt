@@ -5,6 +5,8 @@ import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.transport.DemoTransport
+import io.github.gustavotm7.obd.util.METRIC_UNIT
+import io.github.gustavotm7.obd.util.Units
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.wheels.WheelMonitor
@@ -35,7 +37,7 @@ class WorkflowRunTest {
         init { runBlocking { session.connect(car, profile) } }
 
         /** Runs [w]; [tap] answers each new title that shows a button. Returns the findings and the number of taps. */
-        fun run(w: Workflow, scale: Double = 0.05, person: Boolean = true, tap: (StepView) -> UserAction? = { null }): Pair<List<Finding>, Int> = runBlocking {
+        fun run(w: Workflow, scale: Double = 0.05, person: Boolean = true, seen: MutableSet<String> = mutableSetOf(), tap: (StepView) -> UserAction? = { null }): Pair<List<Finding>, Int> = runBlocking {
             w.timeScale = scale
             w.start(scope)
             val driver = if (person) scope.launch { DemoPerson(car).follow(w) } else null
@@ -44,6 +46,7 @@ class WorkflowRunTest {
             withTimeout(60_000) {
                 while (!w.state.value.done) {
                     val st = w.state.value.step
+                    if (st != null) seen += listOfNotNull(st.title, st.text, st.big) + st.readouts.map { "${it.label}: ${it.value}" } + st.checks.map { it.text } + w.state.value.results.values
                     if (st != null && st.title != answered && (st.primary != null || st.secondary != null)) {
                         tap(st)?.let { answered = st.title; taps++; w.act(it) }
                     }
@@ -56,6 +59,33 @@ class WorkflowRunTest {
     }
 
     private fun titles(f: List<Finding>) = f.joinToString("\n") { "${it.severity} ${it.title}" }
+
+    /** All of them with US units: whatever a step or a result says, no metric unit is left. */
+    @Test fun usUnits() {
+        val seen = mutableSetOf<String>()
+        try {
+            Units.current = Units.US
+            val wheels = { r: Rig -> WheelMonitor(scope, r.session, r.log, Vehicles.GenesisBK2, 2.0, windowMs = 300) }
+            val abs = object : AbsAccess {
+                override suspend fun read() = listOf("C1207" to "Active")
+                override suspend fun clear() = true
+            }
+            val tests = listOf<Pair<Double, (Rig) -> Workflow>>(
+                0.05 to { r -> BatteryWorkflow(r.obd) }, 0.05 to { r -> FuelTrimWorkflow(r.obd) }, 0.1 to { r -> CatalystWorkflow(r.obd) }, 0.05 to { r -> SensorSanityWorkflow(r.obd) },
+                0.01 to { r -> WarmUpWorkflow(r.obd) }, 0.1 to { r -> TurboPullWorkflow(r.obd, Vehicles.GenesisBK2) }, 0.0005 to { r -> WheelSensorWorkflow(wheels(r), abs) },
+            )
+            for ((scale, make) in tests) {
+                val r = Rig(DemoTransport(responseDelayMs = 3))
+                val (f, _) = r.run(make(r), scale, seen = seen) { if (it.primary != null) UserAction.PRIMARY else null }
+                f.forEach { seen += it.title; seen += it.detail }
+            }
+        } finally {
+            Units.current = Units.METRIC
+        }
+        for (t in listOf("Goes on by itself at 176 °F.", "Ends by itself at 190 °F, or after 25 minutes.", "Drive at 60–75 mph where legal")) assertTrue("$t\n$seen", t in seen)
+        val left = seen.filter { METRIC_UNIT.containsMatchIn(it) }
+        assertTrue("still metric:\n" + left.joinToString("\n"), left.isEmpty())
+    }
 
     @Test fun batteryNeedsOneTap() {
         val r = Rig(DemoTransport(responseDelayMs = 3))

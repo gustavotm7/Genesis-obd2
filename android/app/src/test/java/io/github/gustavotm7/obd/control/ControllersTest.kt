@@ -11,6 +11,7 @@ import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.report.Inspection
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
+import io.github.gustavotm7.obd.util.Units
 import io.github.gustavotm7.obd.workflows.Ask
 import io.github.gustavotm7.obd.workflows.UserAction
 import kotlinx.coroutines.delay
@@ -130,6 +131,29 @@ class ControllersTest {
         assertTrue(0x15 in c.live.pickable())
         assertFalse("the app's own reading is not a live value", 0x03 in c.live.pickable())
         assertTrue(c.live.pickable().containsAll(Virtual.ALL))
+    }
+
+    /** A trigger typed in °F is compared with °C, and what was typed follows a change of units. */
+    @Test fun typedValuesAreInTheUnitsShown() = runBlocking {
+        c.diag.autoScan.set(false)
+        c.useUnits(Units.US)
+        c.capture.set { it.copy(channel = 0x05, threshold = "100") } // 38 °C
+        val car = DemoTransport(responseDelayMs = 1, startMonitoring = false)
+        car.demoPids = mapOf(0x05 to listOf(70)) // 30 °C
+        g.session.connect(car, g.profile)
+        c.capture.arm()
+        until("below the trigger") { c.capture.state.value.current == 30.0 }
+        assertFalse(c.capture.state.value.triggered)
+        car.demoPids = mapOf(0x05 to listOf(80)) // 40 °C, 104 °F
+        until("triggered") { c.capture.state.value.triggered }
+        c.capture.disarm()
+        until("disarmed") { !c.capture.state.value.armed }
+
+        c.reports.setOdometer("52817")
+        assertEquals(85_000.0, c.reports.data().dashKm!!.toDouble(), 1.0)
+        c.useUnits(Units.METRIC)
+        assertEquals("38", c.capture.state.value.threshold)
+        assertEquals(85_000.0, c.reports.state.value.dash.toDouble(), 1.0)
     }
 
     /** Turning the phone ends the page and opens it again in the same moment: the results must still come. */

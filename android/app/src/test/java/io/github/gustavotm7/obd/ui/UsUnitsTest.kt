@@ -4,6 +4,7 @@ import io.github.gustavotm7.obd.ObdApp
 import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.util.Units
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,14 +76,20 @@ class UsUnitsTest : ScreenRig() {
         noMetric("freeze-frame")
     }
 
-    /** From the connection sheet: one tap, and every page follows at once. */
+    /** From the connection sheet: one tap, and every page follows at once, also the one under the sheet. */
     @Test fun chosenInTheConnectionSheet() {
         connected()
         assertEquals(Units.METRIC, Units.current)
+        tap("Report")
+        rule.waitUntil(60_000) { vm.reports.state.value.let { it.busy == null && it.extra != null } }
+        rule.waitForIdle()
+        shows("42 km ago")
         tap("Demo", whole = false)
         shows("km/h · °C · bar · CV")
         tap("US")
         shows("mph · °F · psi · hp")
+        shows("26 mi ago")
+        assertFalse(has("42 km ago"))
         shot("us-setting")
         assertEquals("kept for the next start", "US", rule.activity.getSharedPreferences("obd", 0).getString("units", null))
     }

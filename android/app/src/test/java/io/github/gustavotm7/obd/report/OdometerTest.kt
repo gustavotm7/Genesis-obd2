@@ -1,20 +1,19 @@
-package io.github.gustavotm7.obd.workflows
+package io.github.gustavotm7.obd.report
 
+import io.github.gustavotm7.obd.obd.MonitorTests
+import io.github.gustavotm7.obd.obd.VehicleInfo
+import io.github.gustavotm7.obd.workflows.Severity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OdometerTest {
-    private fun data(dash: Int?, ecu: Double?, sinceClear: Int? = null, withMil: Int? = null, ignitions: Int? = null) = PrePurchaseData(
-        vinEcu = null, vinExpected = null, moduleVins = emptyList(), codesBySystem = emptyMap(), milOn = null,
-        incompleteMonitors = emptyList(), distanceSinceClearKm = sinceClear, warmupsSinceClear = null, minutesSinceClear = null,
-        distanceWithMilKm = withMil, batteryV = null, dashKm = dash, ecuOdometerKm = ecu,
-        monitors = ignitions?.let {
-            io.github.gustavotm7.obd.obd.MonitorTests.Report(iupr = io.github.gustavotm7.obd.obd.MonitorTests.Iupr(it, it, emptyList()))
-        },
+    private fun data(dash: Int?, ecu: Double?, sinceClear: Int? = null, withMil: Int? = null, ignitions: Int? = null) = InspectionData(
+        distanceSinceClearKm = sinceClear, distanceWithMilKm = withMil, dashKm = dash, info = ecu?.let { VehicleInfo(null, null, it) },
+        monitors = ignitions?.let { MonitorTests.Report(iupr = MonitorTests.Iupr(it, it, emptyList())) },
     )
 
-    private fun f(d: PrePurchaseData) = PrePurchaseAnalysis.odometerFindings(d)
+    private fun f(d: InspectionData) = Inspection.odometer(d)
 
     @Test fun dashAgainstEcu() {
         assertEquals(Severity.OK, f(data(85_000, 85_020.0)).single().severity)

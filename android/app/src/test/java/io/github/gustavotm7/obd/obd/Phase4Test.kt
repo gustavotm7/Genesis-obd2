@@ -1,6 +1,5 @@
 package io.github.gustavotm7.obd.obd
 
-import io.github.gustavotm7.obd.diag.AbsDiagnostics
 import io.github.gustavotm7.obd.elm.ElmParser
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.elm.SessionState
@@ -64,12 +63,11 @@ class Phase4Test {
         assertEquals(50.0, live[0x05]!!.value, 0.0)
         assertTrue(obd.codes().stored.isEmpty())
         assertNull(obd.vin())
-        // No wheel or ABS mapping for this car: both refuse cleanly.
+        // No wheel mapping for this car: the monitor refuses cleanly.
         val mon = WheelMonitor(scope, s, log, Vehicles.S2000, 2.0)
         assertFalse(mon.supported)
         mon.start()
         assertFalse(mon.isRunning)
-        assertFalse(AbsDiagnostics(s, log, Vehicles.S2000).readCodes().ok)
         s.disconnect()
     }
 

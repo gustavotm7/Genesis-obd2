@@ -1,17 +1,16 @@
 package io.github.gustavotm7.obd.ui
 
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,7 +40,7 @@ fun KV(
     value: String,
     valueColor: Color = Palette.ink,
     mono: Boolean = true,
-    /** When set, tapping the row copies this text (the row gets a COPY tag and a 48 dp target). */
+    /** When set, tapping the row copies this text (the row gets a copy symbol and a 48 dp target). */
     copy: String? = null,
 ) {
     val context = LocalContext.current
@@ -51,12 +50,12 @@ fun KV(
         .clickable(onClickLabel = "Copy $label") { copyToClipboard(context, label, copy) }
         .heightIn(min = 48.dp)
     Row(row, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Palette.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(110.dp))
+        Text(label, color = Palette.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(104.dp))
         Text(
-            value, color = valueColor, style = if (mono) Mono.copy(fontSize = 14.sp) else MaterialTheme.typography.bodyMedium,
+            value, color = valueColor, style = if (mono) Mono.copy(fontSize = 13.5.sp) else MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
         )
-        if (copy != null) Pill("COPY", Palette.accent)
+        if (copy != null) Icon(Symbols.copy, null, Modifier.size(18.dp), tint = Palette.accent)
     }
 }
 
@@ -66,20 +65,7 @@ fun Pill(text: String, color: Color = Palette.muted) {
     Box(
         Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** A compact stat tile: label, big value, optional sub line. */
-@Composable
-fun StatTile(label: String, value: String, modifier: Modifier, color: Color = Palette.ink, sub: String? = null, onClick: (() -> Unit)? = null) {
-    Column(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Palette.card).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 76.dp).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(if (onClick != null) "$label  ›" else label, style = MaterialTheme.typography.labelMedium, color = Palette.muted)
-        Text(value, color = color, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
+        Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

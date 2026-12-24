@@ -14,7 +14,7 @@ they know what a fault code is, but they do not know this app.
 **The three jobs that must work every time**
 
 1. Connect and read every system the adapter can reach.
-2. Pre-purchase check, ending in a PDF.
+2. The report, for the owner or before buying a car, as a PDF.
 3. Clear codes and see whether they come back.
 
 Live data and the fault workflows support these. Everything else (track mode, CAN explorer, wheel
@@ -46,10 +46,11 @@ A build goes to testers only when all of these hold:
 **10-minute check, on a real car with the release build**
 
 1. Fresh install: start card → Connect → allow Bluetooth → adapter found → connected.
-2. All systems scanned; the count of modules is plausible; the VIN is right.
+2. Every ECU read by itself; the number of ECUs is plausible; the VIN is right. Then hold the ABS tile: only
+   ABS is read.
 3. Ignition off, reconnect: the app says the car does not answer. Ignition on, Try again: works.
 4. Pull the adapter out during a scan: a clear message, and reconnecting works.
-5. Pre-purchase check to the end; share the PDF; open it.
+5. Report: type the odometer; share the PDF; open it.
 6. Live data for one minute; leave the app and come back.
 7. Connection chip → Report a problem → read the file: no full VIN, no position.
 

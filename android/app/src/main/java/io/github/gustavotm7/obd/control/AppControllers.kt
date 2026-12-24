@@ -28,14 +28,14 @@ class AppControllers(private val g: AppGraph, app: Application) {
     val procedures by lazy { ProcedureController(g, app, diag) }
     val finder = ValueFinderController(g, poller, reader, diag)
     val vinLookup = VinLookupController(g)
-    val workflows = WorkflowController(g, poller)
+    val workflows = WorkflowController(g, poller, diag, connection)
     val terminal = TerminalController(g, g.scope)
     val logAnalysis = LogAnalysisController(g, connection)
     val reports = ReportController(g, app, diag, vinLookup)
     val records = RecordController(g, app, diag)
 
     init {
-        // On every new connection: forget the last car, then scan all systems if that is enabled.
+        // On every new connection: forget the last car, then read this one, or at least find out which it is.
         // Replays and the demo too, so the workflow can be tried without a car.
         g.scope.launch {
             var seen = 0L
@@ -48,10 +48,11 @@ class AppControllers(private val g: AppGraph, app: Application) {
                 live.newConnection()
                 gauges.newConnection()
                 records.newConnection()
+                reports.newConnection()
                 customPids.newConnection()
                 finder.newConnection()
                 if (BuildConfig.DEBUG) procedures.newConnection()
-                if (diag.autoScan.on.value) diag.scan()
+                if (diag.autoScan.on.value) diag.scan(automatic = true) else diag.meet()
             }
         }
     }

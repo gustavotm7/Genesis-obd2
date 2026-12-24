@@ -44,7 +44,7 @@ data class WindowResult(
  * Monitors one CAN ID with ATMA, in short windows so the adapter's buffer never overflows and
  * other commands can run in between. Per the Veepeak's quirks:
  * - always filter to one ID (ATCRA); unfiltered ATMA hits BUFFER FULL within a few frames;
- * - stop with a single character and no CR (a bare CR would restart monitoring), then wait for '>';
+ * - stop with a single character and no CR (see [ElmSession.AdapterLink.monitor]);
  * - if the adapter ends a window by itself (BUFFER FULL / STOPPED), the next window just restarts.
  */
 class CanMonitor(
@@ -84,24 +84,7 @@ class CanMonitor(
                 }
             }
 
-            writeRaw("ATMA\r")
-            var ended = false
-            val end = clock() + windowMs
-            while (!ended && !stop()) {
-                val left = end - clock()
-                if (left <= 0) break
-                ended = readUntilPrompt(minOf(left, 250L), lines::feed) != null
-            }
-            if (!ended) {
-                writeRaw("X") // one character, no CR
-                if (readUntilPrompt(2500, lines::feed) == null) {
-                    writeRaw("X")
-                    if (readUntilPrompt(2500, lines::feed) == null) {
-                        lines.flush()
-                        throw IOException("Adapter did not stop monitoring")
-                    }
-                }
-            }
+            val ended = monitor(windowMs, stop, lines::feed)
             lines.flush()
             val bufferFull = other.any { it.contains("BUFFER FULL", ignoreCase = true) }
             logger.log(

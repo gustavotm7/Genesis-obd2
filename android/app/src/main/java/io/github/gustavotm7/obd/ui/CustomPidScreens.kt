@@ -42,6 +42,7 @@ import io.github.gustavotm7.obd.control.ValueFinderController
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.CustomPid
 import io.github.gustavotm7.obd.util.hex
+import io.github.gustavotm7.obd.util.plural
 import java.util.Locale
 
 @Composable
@@ -91,12 +92,6 @@ fun CustomPidsScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 }
             }
         }
-        Text(
-            "Values from any module, for Live data and Triggered capture: a read-only request (services 01, 21, 22, 1A) and a formula. " +
-                "Import a Torque CSV (Name, ShortName, ModeAndPID, Equation, Min, Max, Units, Header) or an OBDb " +
-                "signal set (github.com/OBDb, file signalsets/v3/default.json).",
-            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-        )
     }
     editing?.let { CustomPidDialog(vm, it, onDone = { editing = null }) }
 }
@@ -120,7 +115,7 @@ private fun CandidatesScreen(vm: MainViewModel, c: CustomPidController.Candidate
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
             Text(
-                "${c.set.signals} values in ${c.set.commands.size} requests" + (if (c.set.unconfirmed > 0) ", ${c.set.unconfirmed} marked unconfirmed" else "") +
+                "${plural(c.set.signals, "value")} in ${plural(c.set.commands.size, "request")}" + (if (c.set.unconfirmed > 0) ", ${c.set.unconfirmed} marked unconfirmed" else "") +
                     if (c.set.skipped > 0) ", ${c.set.skipped} not usable" else "",
                 Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Palette.muted,
             )
@@ -139,7 +134,7 @@ private fun CandidatesScreen(vm: MainViewModel, c: CustomPidController.Candidate
         }
         if (c.tried) {
             Text(
-                "${c.answered} of the requests answered" + if (c.implausible > 0) ". ${c.implausible} values out of range left out." else ".",
+                "${plural(c.answered, "request")} answered" + if (c.implausible > 0) ", ${plural(c.implausible, "value")} out of range left out." else ".",
                 color = Palette.muted, style = MaterialTheme.typography.bodySmall,
             )
             if (c.found.isNotEmpty()) SectionCard {
@@ -180,12 +175,12 @@ fun ValueFinderScreen(vm: MainViewModel, onConnect: () -> Unit) {
         st.message?.let { Text(it, color = Palette.warn) }
         val idle = st.busy == null && scan.busy == null
         if (scan.modules.isEmpty()) {
-            Text("Scan all systems first: the list of modules comes from there.", color = Palette.muted)
-            BigButton("Scan all systems", { vm.diag.scan() }, enabled = idle)
+            Text("The list of ECUs comes from a scan.", color = Palette.muted)
+            BigButton("Scan all", { vm.diag.scan() }, enabled = idle)
             return@ToolColumn
         }
         SectionCard {
-            Label("1 · Module and blocks")
+            Label("1 · ECU and blocks")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 scan.modules.forEach { m -> FilterChip(st.module?.req == m.req, { vm.finder.choose(m) }, { Text(m.name) }, enabled = idle) }
             }

@@ -8,6 +8,7 @@ import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -24,48 +25,53 @@ data class ModuleInfo(
     val protocol: String?,
     val ident: List<ModuleClient.Ident>,
     val codes: DiagResult?,
+    /** The module was asked who it is (part number, VIN …), even if it did not say. */
+    val identified: Boolean = ident.isNotEmpty(),
+    /** When the codes were read. */
+    val readAt: Long = 0,
 ) {
     val partNumber: String? get() = ident.firstOrNull { it.label == "Part number" }?.text
 
     val address: Address get() = Address(req, resp)
-
-    /** Engine and transmission: they answer OBD-II too, so their codes do not depend on this read. */
-    val obdEcu: Boolean get() = req in setOf("7E0", "7E1", "18DA10F1", "18DA18F1")
 }
 
-/** Where a scan is, for the progress line. */
-data class ScanProgress(val phase: Phase, val done: Int, val total: Int, val found: Int) {
-    enum class Phase { LISTENING, PROBING, READING }
+/** Where a scan is. [fraction] covers the whole scan. */
+data class ScanProgress(val phase: Phase, val done: Int, val total: Int, val fraction: Float) {
+    enum class Phase { LISTENING, PROBING, READING, NAMING }
 
     fun text(): String = when (phase) {
-        Phase.LISTENING -> "Listening to the bus so no address in use is probed…"
-        Phase.PROBING -> "Probing address $done of $total · $found module(s) found"
-        Phase.READING -> "Reading module $done of $total"
+        Phase.LISTENING -> "Listening to the bus"
+        Phase.PROBING -> "Looking for ECUs, $done of $total"
+        Phase.READING -> "Reading codes, $done of $total"
+        Phase.NAMING -> "Reading part numbers"
     }
-
-    val fraction: Float get() = if (total == 0) 0f else done.toFloat() / total
 }
 
 /** How the last scan went, for the screen. */
 data class ScanSummary(
+    /** "saved" (the known list), "quick" or "full" (searched), "picked" (only the chosen ECUs), "none" (no CAN). */
     val mode: String,
     val probed: Int,
     val vin: String?,
     val brand: Brand,
-    val notes: List<String>,
+    val notes: List<String> = emptyList(),
+    /** Chosen kinds of ECU that did not answer at their usual places. */
+    val absent: Set<EcuKind> = emptySet(),
 )
 
 /**
- * Finds diagnostic modules and reads their identification and codes. Read-only.
+ * Finds diagnostic modules and reads their codes. Read-only.
  *
- * - With a saved module list for the car's VIN ([ModuleStore]), only the chosen modules are read:
+ * - Chosen ECUs only ([Pick]): straight to them, whether or not the car was ever searched.
+ * - With a saved module list for the car's VIN ([ModuleStore]), only those modules are read:
  *   no probing, a few seconds.
- * - Otherwise a quick scan probes the ranges the car's maker uses; a full scan probes every
- *   11-bit pair (and 29-bit ones when asked or on a 29-bit car), about a minute, once per car.
+ * - Otherwise a quick scan probes the ranges the car's maker uses, starting with the usual places
+ *   of ABS, airbag and so on; a full scan probes every 11-bit pair (and 29-bit ones when asked or
+ *   on a 29-bit car), about a minute, once per car.
  *
  * Probing sends tester present (3E 00), which changes nothing in a module; a reply from the
- * module's response ID means it is there. The adapter is taken in batches of [BATCH] addresses,
- * so the rest of the app keeps working during a long scan.
+ * module's response ID means it is there. The adapter is taken for a few modules at a time, so
+ * the rest of the app keeps working during a long scan.
  */
 class ModuleScanner(
     private val session: ElmSession,
@@ -81,6 +87,9 @@ class ModuleScanner(
     private val vinSource: suspend () -> String? = { null },
     val store: ModuleStore? = null,
 ) {
+    /** Only these: modules whose address is known, and kinds of ECU to look for at their usual places. */
+    data class Pick(val modules: List<Address> = emptyList(), val kinds: Set<EcuKind> = emptySet())
+
     /** ATSP7 / ATSP9 to send 29-bit frames on an 11-bit car (same bit rate), or null. */
     private fun switchTo29(): String? {
         if (bus().second) return null
@@ -92,85 +101,187 @@ class ModuleScanner(
     @Volatile var lastSummary: ScanSummary? = null
         private set
 
-    /** The Hyundai ranges (kept for the BK2 tests): 11-bit request IDs, never a broadcast ID. */
+    /** The Hyundai ranges: 11-bit request IDs, never a broadcast ID. */
     fun candidates(broadcastIds: Set<String> = emptySet()): List<String> =
         ScanPlan.quick(Brand.HYUNDAI_KIA, broadcastIds, include29 = false).map { it.req }
 
     /**
-     * Scans and returns the modules found, as [onModule] reports them one by one.
-     * [full] probes every address (and records the list for the car); [include29] adds the
-     * 29-bit range (null = only on a 29-bit car). [everyKnownModule] also reads the modules the user
-     * unticked for routine scans, for an inspection that must not leave anything out.
+     * Reads the modules' codes and returns the modules, which [onModule] also gets one by one (again
+     * when a name becomes known). [full] probes every address and records the list for the car;
+     * [include29] adds the 29-bit range (null = only on a 29-bit car). [everyKnownModule] also reads
+     * the modules the user unticked for routine scans, for an inspection that must not leave
+     * anything out; [skip] leaves out what was read a moment ago.
      */
     suspend fun scan(
         broadcastIds: Set<String> = emptySet(),
-        readCodes: Boolean = true,
         full: Boolean = false,
         include29: Boolean? = null,
+        pick: Pick? = null,
         everyKnownModule: Boolean = false,
+        skip: (Address) -> Boolean = { false },
         onProgress: (ScanProgress) -> Unit = {},
+        onReading: (Address) -> Unit = {},
         onModule: (ModuleInfo) -> Unit = {},
     ): List<ModuleInfo> {
         lastSummary = null
         // The VIN read comes first: on "any car" it is also what detects the protocol.
-        val vin = runCatching { vinSource() }.getOrNull()
+        val vin = readVin()
         val (can, is29) = bus()
         val brand = ScanPlan.brandFor(Makes.brand(vin), profile)
         if (!can) {
-            lastSummary = ScanSummary("none", 0, vin, brand, listOf(
-                "This car does not use CAN for OBD-II (K-line / J1850): the app reads its OBD-II codes; other modules use " +
-                    "maker-specific protocols this adapter cannot reach.",
-            ))
+            lastSummary = ScanSummary("none", 0, vin, brand, listOf("No CAN diagnosis on this car: only the engine can be read."))
             return emptyList()
         }
         val saved = store?.load(vin)
-        val chosen = saved?.modules?.filter { it.selected || everyKnownModule }
-        val notes = mutableListOf<String>()
-        val with29 = include29 ?: is29
-        val busy = broadcastIds.toMutableSet()
-
-        val targets: List<Address>
-        val mode: String
-        if (!full && chosen != null && saved.modules.isNotEmpty()) {
-            targets = chosen.map { it.address }
-            mode = "saved"
-            if (chosen.size < saved.modules.size) notes += "${saved.modules.size - chosen.size} module(s) left out by your choice"
-        } else {
-            if (full) {
-                onProgress(ScanProgress(ScanProgress.Phase.LISTENING, 0, 0, 0))
-                busy += runCatching { listen() }.getOrDefault(emptySet())
+        val known = saved?.modules.orEmpty().associateBy { it.address }
+        val places = if (pick == null) emptyList() else ScanPlan.usual(brand, broadcastIds, is29, pick.kinds).filter { it.second !in pick.modules }
+        val run = Run(brand, known, places.associate { it.second to it.first }, onProgress, onReading, onModule)
+        try {
+            when {
+                pick != null -> {
+                    run.plan(places.size, pick.modules.size)
+                    run.read(pick.modules)
+                    val hits = run.probe(places.map { it.second })
+                    run.read(hits)
+                    lastSummary = ScanSummary("picked", places.size, vin, brand, absent = pick.kinds - places.filter { it.second in hits }.map { it.first }.toSet())
+                }
+                !full && saved?.complete == true && saved.modules.isNotEmpty() -> {
+                    val chosen = saved.modules.filter { it.selected || everyKnownModule }.map { it.address }.filterNot(skip)
+                    run.plan(0, chosen.size)
+                    run.read(chosen)
+                    lastSummary = ScanSummary("saved", 0, vin, brand)
+                }
+                else -> lastSummary = ScanSummary(if (full) "full" else "quick", search(run, broadcastIds, full, include29 ?: is29, skip), vin, brand)
             }
-            val plan = (if (full) ScanPlan.full(brand, busy, with29) else ScanPlan.quick(brand, busy, with29))
-                // A 29-bit car's modules use 29-bit IDs; 29-bit probes on an 11-bit car need the protocol switch.
-                .filter { if (is29) it.is29 else !it.is29 || switchTo29() != null }
-            mode = if (full) "full" else "quick"
-            logger.log(Source.SYS, name = "module_scan_start", rawHex = "$mode ${brand.name}", value = plan.size.toString(), unit = "addresses")
-            targets = sweep(plan) { d, t, n -> onProgress(ScanProgress(ScanProgress.Phase.PROBING, d, t, n)) }
+            run.name()
+        } catch (e: Exception) {
+            // Stopped or cut off: what was found is still worth keeping, but it is not the whole car.
+            store?.merge(vin, run.modules, full = false, complete = false)
+            throw e
         }
-
-        val found = mutableListOf<ModuleInfo>()
-        targets.forEachIndexed { i, a ->
-            currentCoroutineContext().ensureActive()
-            onProgress(ScanProgress(ScanProgress.Phase.READING, i + 1, targets.size, found.size))
-            val (protocol, ident, codes) = runCatching { client.inspect(a.req, a.resp, readCodes) }
-                .getOrElse { Triple(null, emptyList(), DiagResult(false, message = it.message ?: "no reply")) }
-            if (mode == "saved" && ident.isEmpty() && codes?.ok != true) notes += "${saved?.modules?.firstOrNull { it.address == a }?.name ?: a.req}: no answer this time"
-            val (name, src) = nameFor(a, ident, brand)
-            val m = ModuleInfo(a.req, a.resp, name, src, protocol ?: codes?.protocol, ident, codes)
-            found += m
-            onModule(m)
-        }
-        if (mode != "saved") store?.merge(vin, found, full)
-        lastSummary = ScanSummary(mode, if (mode == "saved") 0 else targets.size, vin, brand, notes)
+        store?.merge(vin, run.modules, full, complete = pick == null)
+        val found = run.modules.sortedBy { it.req }
         logger.log(Source.SYS, name = "module_scan_done", rawHex = found.joinToString(" ") { "${it.req}:${it.name}" }, value = found.size.toString(), unit = "modules")
         return found
+    }
+
+    /** Looks for modules in the maker's ranges, or everywhere ([full]), and reads what answers. Returns how many addresses were tried. */
+    private suspend fun search(run: Run, broadcastIds: Set<String>, full: Boolean, with29: Boolean, skip: (Address) -> Boolean): Int {
+        val busy = broadcastIds.toMutableSet()
+        if (full) {
+            run.listening()
+            busy += listen()
+        }
+        val is29 = bus().second
+        val list = (if (full) ScanPlan.full(run.brand, busy, with29) else ScanPlan.quick(run.brand, busy, with29))
+            // A 29-bit car's modules use 29-bit IDs; 29-bit probes on an 11-bit car need the protocol switch.
+            .filter { if (is29) it.is29 else !it.is29 || switchTo29() != null }
+        logger.log(Source.SYS, name = "module_scan_start", rawHex = "${if (full) "full" else "quick"} ${run.brand.name}", value = list.size.toString(), unit = "addresses")
+        run.plan(list.size, 0)
+        // The usual places first, read at once: ABS and airbag do not wait for the whole search.
+        val usual = ScanPlan.usual(run.brand, busy, is29).map { it.second }.toSet()
+        for (part in listOf(list.filter { it in usual }, list.filter { it !in usual })) run.read(run.probe(part.filterNot(skip)))
+        return list.size
+    }
+
+    private suspend fun readVin(): String? = try {
+        vinSource()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Asks modules who they are: part number, VIN, name. The codes in [modules] are kept. */
+    suspend fun identify(modules: List<ModuleInfo>, onModule: (ModuleInfo) -> Unit) =
+        identify(modules, ScanPlan.brandFor(Makes.brand(readVin()), profile), onModule)
+
+    private suspend fun identify(modules: List<ModuleInfo>, brand: Brand, onModule: (ModuleInfo) -> Unit) {
+        val byAddress = modules.associateBy { it.address }
+        for (batch in modules.map { ModuleClient.Target(it.address, it.protocol) }.chunked(READ_BATCH)) {
+            client.identify(batch) { a, protocol, ident ->
+                val old = byAddress.getValue(a)
+                val (name, source) = nameFor(a, ident, brand)
+                // A name found earlier is kept when the module says nothing new about itself.
+                val better = source != NameSource.UNKNOWN
+                onModule(
+                    old.copy(
+                        name = if (better) name else old.name, nameSource = if (better) source else old.nameSource,
+                        protocol = old.protocol ?: protocol, ident = ident, identified = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** One scan: what was read so far, and how far it is. */
+    private inner class Run(
+        val brand: Brand,
+        private val known: Map<Address, ModuleStore.Saved>,
+        /** What was looked for at an address: its name until the module says something better. */
+        private val expected: Map<Address, EcuKind>,
+        private val onProgress: (ScanProgress) -> Unit,
+        private val onReading: (Address) -> Unit,
+        private val onModule: (ModuleInfo) -> Unit,
+    ) {
+        private val byAddress = LinkedHashMap<Address, ModuleInfo>()
+        private var toProbe = 0
+        private var probed = 0
+        private var toRead = 0
+        private var shown = 0f
+        val modules: List<ModuleInfo> get() = byAddress.values.toList()
+
+        fun plan(probes: Int, reads: Int) {
+            toProbe = probes
+            toRead = reads
+        }
+
+        fun listening() = onProgress(ScanProgress(ScanProgress.Phase.LISTENING, 0, 0, 0f))
+
+        private fun progress(phase: ScanProgress.Phase, done: Int, total: Int) {
+            val all = toProbe + toRead * READ_COST
+            // Finding a module adds work, but the bar never goes back.
+            shown = maxOf(shown, if (all == 0) 0f else (probed + byAddress.size * READ_COST).toFloat() / all)
+            onProgress(ScanProgress(phase, done, total, shown))
+        }
+
+        suspend fun probe(plan: List<Address>): List<Address> {
+            val start = probed
+            val hits = sweep(plan) { n -> probed = start + n; progress(ScanProgress.Phase.PROBING, probed, toProbe) }
+            return hits.filter { it !in byAddress }.also { toRead += it.size }
+        }
+
+        suspend fun read(targets: List<Address>) {
+            for (batch in targets.map { ModuleClient.Target(it, known[it]?.protocol) }.chunked(READ_BATCH)) {
+                currentCoroutineContext().ensureActive()
+                client.readCodes(batch, onStart = { a ->
+                    onReading(a)
+                    progress(ScanProgress.Phase.READING, byAddress.size + 1, toRead)
+                }) { a, codes ->
+                    val old = known[a]
+                    var (name, source) = if (old != null) old.name to (old.source ?: NameSource.LIKELY) else nameFor(a, emptyList(), brand)
+                    if (source == NameSource.UNKNOWN) expected[a]?.let { name = it.label; source = NameSource.LIKELY }
+                    val m = ModuleInfo(a.req, a.resp, name, source, codes.protocol ?: old?.protocol, emptyList(), codes, readAt = System.currentTimeMillis())
+                    byAddress[a] = m
+                    onModule(m)
+                }
+            }
+        }
+
+        /** Modules met for the first time are asked for their name and part number, after all codes are in. */
+        suspend fun name() {
+            val fresh = modules.filter { known[it.address]?.source == null }
+            if (fresh.isEmpty()) return
+            progress(ScanProgress.Phase.NAMING, 0, fresh.size)
+            identify(fresh, brand) { m -> byAddress[m.address] = m; onModule(m) }
+        }
     }
 
     /**
      * Probes [plan] with tester present and returns the addresses that answered. Takes the
      * adapter [BATCH] addresses at a time and checks for cancellation between them.
      */
-    private suspend fun sweep(plan: List<Address>, onProgress: (Int, Int, Int) -> Unit): List<Address> {
+    private suspend fun sweep(plan: List<Address>, onProgress: (Int) -> Unit): List<Address> {
         val found = mutableListOf<Address>()
         var done = 0
         for (batch in plan.chunked(BATCH)) {
@@ -178,7 +289,9 @@ class ModuleScanner(
             session.exclusive {
                 try {
                     // Headers off, auto formatting on, a 100 ms answer window (UDS/KWP modules answer within 50 ms).
-                    for (c in listOf("ATH0", "ATCAF1", "ATST19")) exec(c)
+                    // A fixed one: adaptive timing (ATAT1) learns from the quickest module and would miss a slower one,
+                    // which would then be left out of every later scan too.
+                    for (c in listOf("ATH0", "ATCAF1", "ATAT0", "ATST19")) exec(c)
                     var cp: String? = null
                     var on29 = false
                     for (a in batch) {
@@ -200,7 +313,7 @@ class ModuleScanner(
                         val m = if (r.error == null) IsoTp.reassemble(r.lines) else null
                         if (m?.firstOrNull() == 0x7E || m?.firstOrNull() == 0x7F) found += a
                         done++
-                        onProgress(done, plan.size, found.size)
+                        onProgress(done)
                     }
                 } finally {
                     withContext(NonCancellable) { for (c in restore()) exec(c) }
@@ -218,32 +331,15 @@ class ModuleScanner(
         val seen = mutableSetOf<String>()
         repeat(bursts) {
             session.exclusive {
-                var monitoring = false
                 try {
                     for (c in restore() + listOf("ATH1", "ATCAF0")) exec(c)
                     val lines = LineBuffer { line ->
                         ElmParser.parseFrame(line)?.let { seen += it.id.uppercase() }
                     }
-                    monitoring = true
-                    writeRaw("ATMA\r")
-                    if (readUntilPrompt(burstMs, lines::feed) == null) {
-                        writeRaw("X") // one character, no CR, stops monitoring
-                        if (readUntilPrompt(2500, lines::feed) == null) {
-                            writeRaw("X")
-                            readUntilPrompt(2500, lines::feed)
-                        }
-                    }
-                    monitoring = false
+                    monitor(burstMs, onText = lines::feed)
                     lines.flush()
                 } finally {
-                    withContext(NonCancellable) {
-                        if (monitoring) {
-                            // Stopped mid-window: end the monitor before anything else is sent.
-                            writeRaw("X")
-                            readUntilPrompt(2500)
-                        }
-                        for (c in restore()) exec(c)
-                    }
+                    withContext(NonCancellable) { for (c in restore()) exec(c) }
                 }
             }
         }
@@ -263,7 +359,7 @@ class ModuleScanner(
         if (src == NameSource.CONFIRMED || src == NameSource.STANDARD) return n to src
         ident.firstOrNull { it.label == "System name" }?.text?.takeIf { it.isNotBlank() && it.any(Char::isLetter) }?.let { return it to NameSource.STANDARD }
         if (src == NameSource.LIKELY) return n to src
-        ScanPlan.likelyName(brand, a)?.let { return it to NameSource.LIKELY }
+        UsualAddresses.kindAt(brand, a)?.let { return it.label to NameSource.LIKELY }
         return "Module ${a.req}" to NameSource.UNKNOWN
     }
 
@@ -280,6 +376,12 @@ class ModuleScanner(
     companion object {
         /** Addresses per adapter turn during probing; the rest of the app gets the adapter in between. */
         const val BATCH = 12
+
+        /** Modules read per adapter turn, for the same reason. */
+        private const val READ_BATCH = 4
+
+        /** Reading one module takes about as long as probing this many addresses. */
+        private const val READ_COST = 6
 
         /**
          * Hyundai/Kia part numbers start with a 5-digit group that names the part family. Only

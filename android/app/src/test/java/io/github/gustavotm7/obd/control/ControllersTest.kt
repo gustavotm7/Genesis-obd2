@@ -2,14 +2,22 @@ package io.github.gustavotm7.obd.control
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import io.github.gustavotm7.obd.diag.Address
+import io.github.gustavotm7.obd.diag.Ecu
+import io.github.gustavotm7.obd.diag.EcuKind
+import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.graph
+import io.github.gustavotm7.obd.report.Inspection
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
+import io.github.gustavotm7.obd.workflows.Ask
+import io.github.gustavotm7.obd.workflows.UserAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +33,25 @@ class ControllersTest {
     private val g = ApplicationProvider.getApplicationContext<Application>().graph
     private val c = g.controllers
 
-    @After fun close() = runBlocking { g.session.disconnect() }
+    @After fun close() = runBlocking {
+        c.workflows.close()
+        g.session.disconnect()
+        c.diag.forgetModules()
+        c.diag.forgetCleared()
+        c.diag.newConnection()
+        c.diag.autoScan.set(true)
+    }
+
+    private fun ecu(kind: EcuKind) = c.diag.ecus().first { it.kind == kind }
+    private fun codes(kind: EcuKind) = ecu(kind).codes.map { it.dtc.code }
+    private suspend fun idle(what: String) = until(what) { c.diag.scan.value.busy == null }
+
+    /** Connected without the automatic scan; the app only found out which car it is. */
+    private suspend fun met(car: DemoCar, faults: Boolean = true) {
+        c.diag.autoScan.set(false)
+        connect(car, faults)
+        until("the VIN is known") { c.diag.scan.value.let { it.vin == car.vin && it.busy == null } }
+    }
 
     private suspend fun connect(car: DemoCar, faults: Boolean = true, unanswered: Set<String> = emptySet()) =
         g.session.connect(DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = faults, car = car, unanswered = unanswered), g.profile)
@@ -51,10 +77,10 @@ class ControllersTest {
 
         c.diag.autoScan.set(false)
         connect(DemoCar.VW_11BIT, faults = false)
-        until("the first car's data is gone") { c.diag.engine.value.vin == null && c.diag.engine.value.codes == null }
+        until("the first car's data is gone") { c.diag.engine.value.vin == DemoCar.VW_11BIT.vin && c.diag.engine.value.codes == null }
         assertTrue(c.diag.scan.value.modules.isEmpty())
         assertNull(c.diag.plateVin.value)
-        assertNull(c.reports.health().vinEcu)
+        assertTrue(c.reports.data().let { it.codeCount == 0 && it.vinOnCar == null && it.readiness == null })
 
         c.diag.scan()
         scanned(DemoCar.VW_11BIT)
@@ -117,14 +143,193 @@ class ControllersTest {
     @Test fun clearingTellsWhatCameBack() = runBlocking {
         connect(DemoCar.HONDA_29BIT)
         scanned(DemoCar.HONDA_29BIT)
-        c.diag.clearAll()
-        until("cleared") { c.diag.scan.value.busy == null && c.diag.scan.value.message != null }
-        val left = c.diag.engine.value.codes!!.let { it.stored + it.pending }
-        assertEquals(c.diag.scan.value.message, left.isEmpty(), !c.diag.scan.value.message!!.contains("Engine:"))
-        // The demo's VSA code is a live fault: it returns at once, and the message must say so.
-        val back = c.diag.scan.value.modules.filter { it.codes!!.codes.isNotEmpty() }
-        assertTrue(back.isNotEmpty())
-        back.forEach { assertTrue(c.diag.scan.value.message!!.contains("${it.name}: 1 code(s) came straight back")) }
+        c.diag.askClear(c.diag.ecus().filter { it.codes.isNotEmpty() }.map { it.key }.toSet())
+        assertEquals("nothing happens before the yes", listOf("P0301", "P0171"), codes(EcuKind.ENGINE))
+        c.diag.clear()
+        until("cleared") { c.diag.scan.value.let { it.busy == null && it.cleared != null } }
+        // The demo's VSA code is a live fault: it returns at once, and the comparison must say so.
+        val r = c.diag.scan.value.cleared!!.compare(c.diag.ecus())
+        assertEquals(setOf("ABS / ESC"), r.back.keys)
+        assertEquals("engine and gearbox codes are gone", 3, r.gone)
+        assertTrue(r.unread.isEmpty())
+        assertNull(c.diag.scan.value.message)
+    }
+
+    /** ABS and airbag chosen before anything was scanned: only these are read, and nothing is said about the rest. */
+    @Test fun onlyTheChosenEcusAreRead() = runBlocking {
+        met(DemoCar.VW_11BIT)
+        assertEquals("the usual ECUs are offered", EcuKind.USUAL, c.diag.ecus().map { it.kind })
+        c.diag.pick(Ecus.keyOf(EcuKind.BRAKES))
+        c.diag.pick(Ecus.keyOf(EcuKind.CLIMATE))
+        c.diag.scanOnly(c.diag.scan.value.picked)
+        until("read") { c.diag.scan.value.let { it.lastScanMs != null && it.busy == null } }
+        assertEquals(listOf("C1012"), codes(EcuKind.BRAKES))
+        assertEquals("the choice stays on the ECU that was found", setOf("713", Ecus.keyOf(EcuKind.CLIMATE)), c.diag.scan.value.picked)
+        assertEquals(Ecu.State.ABSENT, ecu(EcuKind.CLIMATE).state)
+        assertEquals(Ecu.State.UNKNOWN, ecu(EcuKind.AIRBAG).state)
+        assertNull("the engine was not asked", c.diag.engine.value.codes)
+
+        // A chosen scan takes the place of a running one.
+        c.diag.scan()
+        until("scanning") { c.diag.scan.value.reading != null }
+        c.diag.scanOnly(setOf(Ecus.keyOf(EcuKind.AIRBAG)))
+        until("the airbag was read") { c.diag.scan.value.busy == null && ecu(EcuKind.AIRBAG).state == Ecu.State.READ }
+        assertFalse("stopped before the whole car was searched", c.diag.scan.value.searched)
+    }
+
+    /** The small Clear button beside one ECU. */
+    @Test fun clearingOneEcuLeavesTheOthers() = runBlocking {
+        connect(DemoCar.GENESIS)
+        scanned(DemoCar.GENESIS)
+        assertEquals(listOf("C1513"), codes(EcuKind.BRAKES))
+        c.diag.askClear(setOf("7D1"))
+        c.diag.clear()
+        until("cleared") { c.diag.scan.value.let { it.busy == null && it.cleared != null } }
+        assertEquals(emptyList<String>(), codes(EcuKind.BRAKES))
+        assertEquals(Ecu.State.READ, ecu(EcuKind.BRAKES).state)
+        assertEquals("the engine keeps its codes", listOf("P0301", "P0171"), codes(EcuKind.ENGINE))
+        g.logger.flush()
+        val log = g.logger.file.readText()
+        assertTrue("saved before it was cleared", log.contains("codes before clearing") && log.contains("C1513"))
+        val since = log.substring(log.lastIndexOf("codes before clearing"))
+        assertFalse("mode 04 was not sent", since.contains(",04,"))
+
+        // The comparison survives the app being closed: it is kept for this car.
+        assertEquals(c.diag.scan.value.cleared, g.clearedCodes(DemoCar.GENESIS.vin))
+        assertNull(g.clearedCodes(DemoCar.VW_11BIT.vin))
+    }
+
+    /** Engine and gearbox share mode 04; clearing one must not clear the other behind the user's back. */
+    @Test fun clearingTheEngineLeavesTheGearbox() = runBlocking {
+        connect(DemoCar.VW_11BIT)
+        scanned(DemoCar.VW_11BIT)
+        assertEquals(listOf("P0715"), codes(EcuKind.GEARBOX))
+        c.diag.askClear(setOf(Ecus.ENGINE))
+        c.diag.clear()
+        until("cleared") { c.diag.scan.value.let { it.busy == null && it.cleared != null } }
+        assertEquals(emptyList<String>(), codes(EcuKind.ENGINE))
+        assertEquals(listOf("P0715"), codes(EcuKind.GEARBOX))
+        assertTrue("the freeze frame was kept in the log", g.logger.run { flush(); file.readText().contains("freeze frame before clearing") })
+        c.diag.askClear(setOf("7E1"))
+        c.diag.clear()
+        until("the gearbox too") { c.diag.scan.value.busy == null && codes(EcuKind.GEARBOX).isEmpty() }
+    }
+
+    /** A yes to clearing is done at once, also in the middle of a long search; the search then goes on. */
+    @Test fun clearingDoesNotWaitForTheScan() = runBlocking {
+        connect(DemoCar.VW_11BIT)
+        until("the engine is read") { c.diag.scan.value.busy != null && c.diag.engine.value.codes != null }
+        c.diag.askClear(setOf(Ecus.ENGINE))
+        c.diag.clear()
+        until("cleared") { c.diag.scan.value.cleared != null }
+        assertFalse("cleared before the search was over", c.diag.scan.value.searched)
+        scanned(DemoCar.VW_11BIT)
+        assertTrue("and the search went on", c.diag.scan.value.searched)
+        assertEquals(7, c.diag.ecus().size)
+        assertEquals(emptyList<String>(), codes(EcuKind.ENGINE))
+        assertEquals(listOf("C1012"), codes(EcuKind.BRAKES))
+        assertTrue(c.reports.data().unread.isEmpty())
+    }
+
+    /** The report uses the scan that was just made, and reads what it left out. */
+    @Test fun reportReadsWhatIsMissing() = runBlocking {
+        connect(DemoCar.VW_11BIT)
+        scanned(DemoCar.VW_11BIT)
+        c.diag.setModuleSelected(Address("713", "77D"), false)
+        c.diag.scan(automatic = true)
+        idle("scan without ABS")
+        val before = c.diag.scan.value.modules.associate { it.req to it.readAt }
+        c.reports.read()
+        until("report read") { c.reports.state.value.let { it.busy == null && it.extra != null } }
+        assertEquals("read a moment ago: not again", before.getValue("715"), c.diag.scan.value.modules.first { it.req == "715" }.readAt)
+        assertTrue("part numbers belong in a report", c.diag.scan.value.modules.all { it.identified })
+        val titles = Inspection.evaluate(c.reports.data()).map { it.title }
+        assertTrue(titles.toString(), titles.contains("4 codes in 3 ECUs") && titles.contains("Codes were cleared recently"))
+        c.reports.setVin("WVWZZZAUZHW000001")
+        c.reports.setOdometer("30 km")
+        val typed = Inspection.evaluate(c.reports.data()).map { it.title }
+        assertTrue(typed.toString(), typed.contains("VIN matches the engine ECU") && typed.any { it.startsWith("Impossible: 42 km") })
+
+        // After a clear the engine counts from zero: the report must not keep the old numbers.
+        c.diag.askClear(setOf(Ecus.ENGINE))
+        c.diag.clear()
+        until("cleared") { c.diag.scan.value.let { it.busy == null && it.cleared != null } }
+        c.reports.read()
+        until("read again") { c.reports.state.value.let { it.busy == null && it.extra?.distanceSinceClearKm == 0 } }
+    }
+
+    /** Stop ends the scan and what waits behind it (here the report's own reading); nothing stays "busy". */
+    @Test fun stopEndsTheRunningScanToo() = runBlocking {
+        connect(DemoCar.VW_11BIT)
+        until("scanning") { c.diag.scan.value.reading != null }
+        c.reports.read() // waits for the scan
+        delay(30)
+        c.diag.stopScan()
+        until("stopped") { c.diag.scan.value.busy == null }
+        val read = c.diag.scan.value.modules.size
+        delay(300)
+        assertNull("still stopped", c.diag.scan.value.busy)
+        assertEquals("and nothing goes on in the background", read, c.diag.scan.value.modules.size)
+        assertFalse(c.diag.scan.value.searched)
+        until("the report is done with what there is") { c.reports.state.value.let { it.busy == null && it.extra != null } }
+        c.diag.scan()
+        scanned(DemoCar.VW_11BIT)
+        assertEquals(7, c.diag.ecus().size)
+    }
+
+    /** Fast fingers: tasks that are replaced or stopped before they even started leave nothing behind. */
+    @Test fun manyTapsInARow() = runBlocking {
+        met(DemoCar.VW_11BIT)
+        repeat(40) { i ->
+            c.diag.readNow(Ecus.keyOf(EcuKind.BRAKES))
+            c.diag.scan()
+            if (i % 2 == 0) c.diag.stopScan()
+        }
+        c.diag.stopScan()
+        until("quiet") { c.diag.scan.value.busy == null }
+        c.diag.readNow(Ecus.keyOf(EcuKind.BRAKES))
+        until("one read is still one read") { c.diag.scan.value.busy == null && codes(EcuKind.BRAKES) == listOf("C1012") }
+        assertEquals(setOf("713"), c.diag.scan.value.picked)
+    }
+
+    /** A new car while one task runs and another waits: neither may write into the new car's data. */
+    @Test fun aNewConnectionEndsEverythingThatWaits() = runBlocking {
+        connect(DemoCar.HONDA_29BIT)
+        until("scanning") { c.diag.scan.value.reading != null }
+        c.reports.read()
+        delay(30)
+        c.diag.autoScan.set(false)
+        connect(DemoCar.VW_11BIT, faults = false)
+        until("the new car is known") { c.diag.scan.value.let { it.vin == DemoCar.VW_11BIT.vin && it.busy == null } }
+        delay(300)
+        assertTrue(c.diag.scan.value.modules.toString(), c.diag.scan.value.modules.isEmpty())
+        assertNull(c.diag.engine.value.codes)
+        assertNull(c.diag.scan.value.busy)
+        assertNull(c.reports.state.value.extra)
+    }
+
+    @Test fun reportOnACarThatWasNeverScanned() = runBlocking {
+        met(DemoCar.VW_11BIT)
+        c.reports.read()
+        until("report read") { c.reports.state.value.let { it.busy == null && it.extra != null } }
+        assertEquals(7, c.diag.ecus().size)
+        assertTrue(c.reports.data().unread.isEmpty())
+    }
+
+    /** A guided test on the demo car, through the same controller the screen uses. */
+    @Test fun misfireTestSavesAndClearsTheEngineCodes() = runBlocking {
+        c.connection.connectDemo()
+        scanned(DemoCar.GENESIS)
+        c.workflows.timeScale = 0.02
+        c.workflows.start(WorkflowId.MISFIRE)
+        val w = c.workflows.running.value!!.workflow
+        until("the swap") { w.state.value.step?.ask == Ask.SWAP_COIL }
+        w.act(UserAction.PRIMARY)
+        until("finished") { w.state.value.done }
+        assertTrue(w.state.value.toString(), w.state.value.findings!!.first().title.contains("stayed on #1"))
+        assertEquals("the car page knows", setOf(Ecus.ENGINE), c.diag.scan.value.cleared!!.entries.map { it.key }.toSet())
+        assertEquals(emptyList<String>(), codes(EcuKind.ENGINE))
+        c.workflows.timeScale = 1.0
     }
 
     @Test fun terminalBlocksWrites() = runBlocking {
@@ -156,9 +361,6 @@ class ControllersTest {
         c.customPids.saveTicked()
         val p = g.customPids.single()
         assertEquals("reported by others", p.trustLabel(c.customPids.car))
-        assertNotNull("the VIN is not known yet", c.customPids.save(p, confirmed = true))
-
-        c.diag.scan()
         until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
         assertEquals(" · not confirmed", c.customPids.warning(p.id))
         assertNull(c.customPids.save(p, confirmed = true))
@@ -172,7 +374,7 @@ class ControllersTest {
         val demo = DemoTransport(speedKmh = 0.0, responseDelayMs = 1, startMonitoring = false)
         c.diag.autoScan.set(false)
         g.session.connect(demo, g.profile)
-        delay(300) // the controllers forget the last car first, which would cancel a scan
+        until("the VIN is known") { c.diag.scan.value.vin == DemoCar.GENESIS.vin }
         c.diag.scan()
         scanned(DemoCar.GENESIS)
         c.finder.choose(c.diag.scan.value.modules.first { it.req == "7D1" })
@@ -193,12 +395,9 @@ class ControllersTest {
 
     @Test fun carRecordIsWritten() = runBlocking {
         c.diag.autoScan.set(false)
-        connect(DemoCar.VW_11BIT)
-        delay(300)
-        assertNull("nothing scanned yet", c.records.write())
-        c.diag.scan()
-        scanned(DemoCar.VW_11BIT)
-        val text = c.records.write()!!.readText()
+        assertNull("not connected", c.records.write())
+        met(DemoCar.VW_11BIT)
+        val text = c.records.write()!!.readText() // reads the car first
         val r = io.github.gustavotm7.obd.support.CarRecord.decode(text)
         assertTrue(text, r.name.contains("demo") && r.modules.size == c.diag.scan.value.modules.size && r.replies.size > 20)
         assertTrue(r.facts.any { it.key.startsWith("adapter check") })

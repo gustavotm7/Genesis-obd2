@@ -7,9 +7,10 @@ import io.github.gustavotm7.obd.transport.Transport
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.channels.getOrElse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,10 +18,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the adapter told us during the capability probe. */
 data class AdapterInfo(
@@ -191,10 +193,7 @@ class ElmSession(
         exec(t, cmd, timeoutMs)
     }
 
-    /**
-     * Runs [block] with exclusive use of the adapter. Later phases use this for ATMA windows,
-     * which need to write the stop character themselves.
-     */
+    /** Runs [block] with exclusive use of the adapter, for several commands that belong together. */
     suspend fun <T> exclusive(block: suspend AdapterLink.() -> T): T = locked {
         val t = transport ?: throw NotConnectedException()
         AdapterLink(t).block()
@@ -202,9 +201,45 @@ class ElmSession(
 
     inner class AdapterLink internal constructor(private val t: Transport) {
         suspend fun exec(cmd: String, timeoutMs: Long = defaultTimeout(cmd)) = this@ElmSession.exec(t, cmd, timeoutMs)
-        suspend fun writeRaw(text: String) = this@ElmSession.writeRaw(t, text)
-        suspend fun readUntilPrompt(timeoutMs: Long, onText: ((String) -> Unit)? = null) =
-            this@ElmSession.readUntilPrompt(t, timeoutMs, onText)
+
+        /**
+         * Listens to the bus (ATMA) for [windowMs], or until [stop]. [onText] gets everything the
+         * adapter prints. The monitoring is ended in every case, also when the job is cancelled, so
+         * that the next command gets its own reply. True if the adapter ended it by itself, for
+         * example with BUFFER FULL. Throws if it cannot be stopped.
+         */
+        suspend fun monitor(windowMs: Long, stop: () -> Boolean = { false }, onText: (String) -> Unit): Boolean {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) { writeRaw(t, "ATMA\r") }
+            var running = true
+            try {
+                val end = System.nanoTime() + windowMs * 1_000_000
+                while (running && !stop()) {
+                    val left = (end - System.nanoTime()) / 1_000_000
+                    if (left <= 0) break
+                    if (readUntilPrompt(t, minOf(left, 250L), onText) != null) running = false
+                }
+                return !running
+            } catch (e: IOException) {
+                running = false // the link is gone, and the monitor with it
+                throw e
+            } finally {
+                if (running) withContext(NonCancellable) { stopMonitor(onText) }
+            }
+        }
+
+        /** One character and no CR: a bare CR would start the monitoring again. */
+        private suspend fun stopMonitor(onText: (String) -> Unit) {
+            repeat(2) {
+                writeRaw(t, "X")
+                val text = readUntilPrompt(t, 2500, onText) ?: return@repeat
+                // If it had ended by itself just before, the character is still in its input and would
+                // spoil the next command. Any command takes it away ("?").
+                if (ENDED_BY_ITSELF.containsMatchIn(text)) exec("ATE0")
+                return
+            }
+            throw IOException("Adapter did not stop monitoring")
+        }
     }
 
     private suspend fun <T> locked(block: suspend () -> T): T = lock.withLock {
@@ -320,22 +355,24 @@ class ElmSession(
      */
     private suspend fun readUntilPrompt(t: Transport, timeoutMs: Long, onText: ((String) -> Unit)? = null): String? {
         promptIn(carry)?.let { return it }
-        return withTimeoutOrNull(timeoutMs) {
-            var found: String? = null
-            while (found == null) {
-                val s = String(receive(t), Charsets.ISO_8859_1)
-                onText?.invoke(s)
-                carry.append(s)
-                found = promptIn(carry)
-            }
-            found
+        val end = System.nanoTime() + timeoutMs * 1_000_000
+        while (true) {
+            val s = receive(t, (end - System.nanoTime()) / 1_000_000) ?: return null
+            onText?.invoke(s)
+            carry.append(s)
+            promptIn(carry)?.let { return it }
         }
     }
 
-    private suspend fun receive(t: Transport): ByteArray = try {
-        t.incoming.receive()
-    } catch (e: ClosedReceiveChannelException) {
-        throw LinkLostException()
+    /**
+     * The next piece of text, or null if none came in [timeoutMs]. On purpose not withTimeoutOrNull
+     * around receive(): if a piece arrives in the moment of the timeout, that can drop it, and with
+     * it the prompt that everything waits for. A select takes either the piece or the timeout.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun receive(t: Transport, timeoutMs: Long): String? = select {
+        t.incoming.onReceiveCatching { r -> String(r.getOrElse { throw it ?: LinkLostException() }, Charsets.ISO_8859_1) }
+        onTimeout(timeoutMs) { null }
     }
 
     /** If [buf] holds a prompt, removes everything up to it and returns the text before it. */
@@ -367,13 +404,14 @@ class ElmSession(
         carry.setLength(0)
         val end = clock() + maxMs
         while (clock() < end) {
-            val chunk = withTimeoutOrNull(quietMs) { receive(t) } ?: break
-            sb.append(String(chunk, Charsets.ISO_8859_1))
+            sb.append(receive(t, quietMs) ?: break)
         }
         return sb.toString()
     }
 
     companion object {
+        private val ENDED_BY_ITSELF = Regex("FULL|ERROR", RegexOption.IGNORE_CASE)
+
         fun defaultTimeout(cmd: String): Long {
             val n = ElmParser.normalise(cmd)
             return when {

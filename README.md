@@ -3,8 +3,8 @@
 # OBD Bench
 
 Android OBD-II scan tool for an ELM327 adapter (built and tested with a Veepeak OBDCheck BLE): codes
-from every system, live data, guided workflows, pre-purchase checks, and a wheel-speed monitor for
-the Genesis Coupe.
+from every ECU, live data, guided tests, a report as PDF, and a wheel-speed monitor for the Genesis
+Coupe.
 
 - **Download the latest APK:** [OBDBench-debug.apk](../../releases/download/android-debug/OBDBench-debug.apk)
   (install it over the previous version; settings are kept).

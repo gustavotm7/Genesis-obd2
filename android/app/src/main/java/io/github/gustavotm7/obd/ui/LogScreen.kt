@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -56,21 +57,38 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
     var tail by remember { mutableStateOf<List<String>>(emptyList()) }
     var older by remember { mutableStateOf<List<File>>(emptyList()) }
 
-    var deleting by remember { mutableStateOf<List<File>>(emptyList()) }
-    if (deleting.isNotEmpty()) {
+    // One log is deleted at once, and can be taken back for a few seconds. All of them is worth a question.
+    var removed by remember { mutableStateOf<File?>(null) }
+    var deletingAll by remember { mutableStateOf(false) }
+    fun bin(f: File) = File(f.path + ".deleted")
+    fun remove(f: File) {
+        removed?.let { bin(it).delete() }
+        if (f.renameTo(bin(f))) {
+            older = older - f
+            removed = f
+        }
+    }
+    LaunchedEffect(removed) {
+        val f = removed ?: return@LaunchedEffect
+        delay(UNDO_MS)
+        bin(f).delete()
+        removed = null
+    }
+    DisposableEffect(Unit) { onDispose { vm.logDir.listFiles { f -> f.name.endsWith(".deleted") }?.forEach { it.delete() } } }
+    if (deletingAll) {
         AlertDialog(
-            onDismissRequest = { deleting = emptyList() },
+            onDismissRequest = { deletingAll = false },
             containerColor = Palette.card,
-            title = { Text(if (deleting.size == 1) "Delete this log?" else "Delete ${deleting.size} logs?") },
-            text = { Text(if (deleting.size == 1) deleting.first().name else "Every earlier session and capture on this phone. This cannot be undone.") },
+            title = { Text("Delete ${older.size} logs?") },
+            text = { Text("Every earlier session and capture on this phone. This cannot be undone.") },
             confirmButton = {
                 TextButton(onClick = {
-                    deleting.forEach { it.delete() }
-                    older = older - deleting.toSet()
-                    deleting = emptyList()
-                }) { Text("Delete", color = Palette.bad) }
+                    older.forEach { it.delete() }
+                    older = emptyList()
+                    deletingAll = false
+                }) { Text("Delete all", color = Palette.bad) }
             },
-            dismissButton = { TextButton(onClick = { deleting = emptyList() }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deletingAll = false }) { Text("Keep") } },
         )
     }
 
@@ -86,15 +104,16 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
         }
     }
 
+    Column(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        Modifier.weight(1f).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Spacer(Modifier.height(4.dp)) }
         item {
             SectionCard {
                 Label("This session")
-                Text(current.name, style = MaterialTheme.typography.titleMedium)
+                Text(current.nameWithoutExtension, style = MaterialTheme.typography.titleMedium)
                 Text("$rows rows · ${current.length() / 1024} KB", color = Palette.muted)
                 Spacer(Modifier.height(12.dp))
                 BigButton("Share CSV", { vm.logger.flush(); shareCsv(context, current) })
@@ -122,10 +141,10 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                                    Text(f.nameWithoutExtension, style = MaterialTheme.typography.bodyMedium)
                                     Text("${f.length() / 1024} KB", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
                                 }
-                                TextButton(onClick = { deleting = listOf(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = Palette.bad) }
+                                TextButton(onClick = { remove(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = Palette.bad) }
                             }
                             Row {
                                 TextButton(onClick = { onView(f) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("View") }
@@ -141,7 +160,7 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text("Logs hold the VIN and, in track mode, GPS positions. They stay on this phone unless you share them.", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
                     Spacer(Modifier.height(8.dp))
-                    BigOutlinedButton("Delete all earlier", { deleting = older })
+                    BigOutlinedButton("Delete all earlier", { deletingAll = true })
                     Spacer(Modifier.height(8.dp))
                     BigOutlinedButton("Share all sessions", { vm.logger.flush(); shareFiles(context, listOf(current) + older, "text/csv") })
                 }
@@ -149,7 +168,16 @@ private fun LogList(vm: MainViewModel, onView: (File) -> Unit) {
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
+    removed?.let { f ->
+        ActionBar {
+            Text("Deleted ${f.name}", Modifier.weight(1f).align(Alignment.CenterVertically), color = Palette.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            TextButton(onClick = { bin(f).renameTo(f); older = (older + f).sortedByDescending { it.name }; removed = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo") }
+        }
+    }
+    }
 }
+
+private const val UNDO_MS = 6000L
 
 /** Runs a recorded log through the wheel analysis and shows the report. */
 @Composable

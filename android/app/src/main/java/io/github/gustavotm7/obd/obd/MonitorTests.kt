@@ -228,7 +228,7 @@ object MonitorTests {
         return Iupr(words[0], words[1], ratios)
     }
 
-    /** Everything read in one go, for the screen and the pre-purchase check. */
+    /** Everything read in one go, for the screen and the report. */
     data class Report(
         val tests: List<Test> = emptyList(),
         val o2: List<O2Test> = emptyList(),

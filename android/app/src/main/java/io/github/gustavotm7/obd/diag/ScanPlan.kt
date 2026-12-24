@@ -33,6 +33,7 @@ object ScanPlan {
 
     /** 11-bit +8 ranges by maker; sources: maker conventions as used by common scan tools. */
     private fun bases(brand: Brand): List<Int> = when (brand) {
+        Brand.NISSAN, Brand.PSA_RENAULT -> listOf(0x7E0)
         Brand.HYUNDAI_KIA -> HYUNDAI
         Brand.FORD -> listOf(0x720, 0x730, 0x760, 0x7A0, 0x7E0)
         Brand.TOYOTA -> listOf(0x780, 0x7A0, 0x7B0, 0x7C0, 0x7E0)
@@ -44,6 +45,8 @@ object ScanPlan {
     private fun exceptions(brand: Brand, quick: Boolean): List<Address> = when (brand) {
         // VW group UDS: reply = request + 0x6A (e.g. 710 → 77A gateway, 713 → 77D ABS).
         Brand.VW_GROUP -> (if (quick) 0x710..0x71F else 0x700..0x77F).map { Address("%03X".format(it), "%03X".format(it + 0x6A)) }
+        // Nissan and Renault: reply = request + 0x20 (e.g. 740 → 760 ABS).
+        Brand.NISSAN, Brand.PSA_RENAULT -> (0x740..0x75F).map { Address("%03X".format(it), "%03X".format(it + 0x20)) }
         // GM body modules: 24x → 64x.
         Brand.GM -> (0x240..0x25F).map { Address("%03X".format(it), "%03X".format(it + 0x400)) }
         else -> emptyList()
@@ -55,6 +58,12 @@ object ScanPlan {
     private fun free(a: Address, busy: Set<String>): Boolean =
         a.is29 || (a.req !in busy && a.resp !in busy && a.req != "7DF")
 
+    /** The usual places of [kinds] on cars of [brand], leaving out IDs in normal use on the bus. */
+    fun usual(brand: Brand, busy: Set<String>, is29: Boolean, kinds: Collection<EcuKind> = EcuKind.entries): List<Pair<EcuKind, Address>> {
+        val up = busy.map { it.uppercase() }.toSet()
+        return UsualAddresses.of(brand, is29).filter { (k, a) -> k in kinds && free(a, up) }
+    }
+
     /** The maker for scan ranges: from the VIN, else from a car-specific profile (the BK2 is a Hyundai). */
     fun brandFor(vinBrand: Brand, profile: VehicleProfile): Brand = when {
         vinBrand != Brand.OTHER -> vinBrand
@@ -62,11 +71,15 @@ object ScanPlan {
         else -> Brand.OTHER
     }
 
+    /** The usual places first, so that ABS and airbag codes are there before the search is over. */
     fun quick(brand: Brand, busy: Set<String>, include29: Boolean): List<Address> {
-        val list = bases(brand).flatMap { base -> (0 until 8).map { Address.plus8(base + it) } } +
+        val usual = UsualAddresses.of(brand, false).map { it.second } + if (include29) UsualAddresses.of(brand, true).map { it.second } else emptyList()
+        val ranges = bases(brand).flatMap { base -> (0 until 8).map { Address.plus8(base + it) } } +
             exceptions(brand, quick = true) + (if (include29) QUICK_29.map(Address::ext29) else emptyList())
         val up = busy.map { it.uppercase() }.toSet()
-        return list.distinctBy { it.req }.filter { free(it, up) }
+        // On a known make, its own reply ID wins; on an unknown one, every pair is worth a try.
+        val list = if (brand == Brand.OTHER) (ranges + usual).distinct() else (usual + ranges).distinctBy { it.req }
+        return list.filter { free(it, up) }
     }
 
     fun full(brand: Brand, busy: Set<String>, include29: Boolean): List<Address> {
@@ -74,18 +87,5 @@ object ScanPlan {
         val list = eleven + exceptions(brand, quick = false) + (if (include29) (0x00..0xFF).filter { it != 0xF1 }.map(Address::ext29) else emptyList())
         val up = busy.map { it.uppercase() }.toSet()
         return list.distinctBy { it.req to it.resp }.filter { free(it, up) }
-    }
-
-    /** Likely names for well-known addresses, by maker. Shown as "likely". */
-    fun likelyName(brand: Brand, a: Address): String? = when (brand) {
-        Brand.FORD -> mapOf("720" to "Instrument cluster", "726" to "Body control (BCM)", "730" to "Power steering",
-            "733" to "Climate control", "737" to "Airbag (RCM)", "760" to "ABS")[a.req]
-        Brand.TOYOTA -> mapOf("7B0" to "ABS / VSC", "7C0" to "Instrument cluster", "780" to "Airbag")[a.req]
-        Brand.VW_GROUP -> mapOf("710" to "Gateway", "713" to "ABS", "714" to "Instrument cluster", "715" to "Airbag")[a.req]
-        else -> null
-    } ?: when (a.req) {
-        "18DA10F1" -> "Engine (ECM)"
-        "18DA18F1" -> "Transmission (TCM)"
-        else -> null
     }
 }

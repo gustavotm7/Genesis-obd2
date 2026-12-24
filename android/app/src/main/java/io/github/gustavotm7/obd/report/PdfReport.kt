@@ -125,7 +125,7 @@ object PdfReport {
 
     /** Lays the report out onto [pages] (A4, points). */
     fun draw(ctx: Context, r: ReportInput, pages: Pages) {
-        val footer = "OBD Bench ${r.appVersion} · ${r.vinEcu ?: r.profileName} · ${InspectionReport.dateText(r.createdMs)}".replace("  ", " ")
+        val footer = "OBD Bench ${r.appVersion} · ${r.data.vinEcu ?: r.profileName} · ${InspectionReport.dateText(r.createdMs)}".replace("  ", " ")
         val w = Writer(pages, footer)
         w.newPage()
         val c = w.canvas!!

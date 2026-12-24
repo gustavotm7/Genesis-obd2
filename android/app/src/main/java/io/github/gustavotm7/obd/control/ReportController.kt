@@ -6,58 +6,138 @@ import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.elm.AdapterInfo
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.log.fileStamp
+import io.github.gustavotm7.obd.obd.MonitorTests
+import io.github.gustavotm7.obd.report.InspectionData
 import io.github.gustavotm7.obd.report.PdfReport
 import io.github.gustavotm7.obd.report.ReportInput
-import io.github.gustavotm7.obd.workflows.Finding
-import io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow
+import io.github.gustavotm7.obd.util.text
+import io.github.gustavotm7.obd.vin.Vin
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Collects what was read into a report, and writes it as a PDF. */
+/**
+ * The report on the connected car: for the owner, a customer, or before buying. It uses the codes
+ * that were just read, reads what else belongs in it, and writes it as a PDF or text.
+ */
 class ReportController(
     private val g: AppGraph,
     private val context: Context,
     private val diag: DiagnosticsController,
     private val vinLookup: VinLookupController,
 ) {
-    private val adapter: AdapterInfo? get() = (g.session.state.value as? SessionState.Ready)?.info
-
-    private fun base(title: String) = ReportInput(
-        title = title,
-        createdMs = System.currentTimeMillis(),
-        profileName = g.profile.displayName,
-        appVersion = BuildConfig.VERSION_NAME,
-        protocol = diag.detectedProtocol() ?: adapter?.protocol,
-        adapter = adapter?.let { "${it.version} · ${it.transport}" },
-        simulated = adapter?.simulated == true,
+    /** Read only for the report. */
+    data class Extra(
+        val distanceSinceClearKm: Int?, val warmupsSinceClear: Int?, val minutesSinceClear: Int?, val distanceWithMilKm: Int?,
+        val batteryV: Double?, val monitors: MonitorTests.Report?, val readAt: Long,
     )
 
-    /** The report for what has been read so far (Codes screen). */
-    fun health(): ReportInput {
-        val e = diag.engine.value
-        return base("Vehicle health report").copy(
-            vinEcu = e.vin, vinPlate = diag.plateVin.value, info = e.info,
-            readiness = e.readiness, engine = e.codes, modules = diag.scan.value.modules,
-            recalls = vinLookup.recallsFor(e.vin),
+    data class State(
+        /** Typed by the user; both optional. */
+        val vin: String = "",
+        val dashKm: String = "",
+        val extra: Extra? = null,
+        val busy: String? = null,
+        val message: String? = null,
+    )
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+    private var job: Job? = null
+
+    private val adapter: AdapterInfo? get() = (g.session.state.value as? SessionState.Ready)?.info
+
+    fun newConnection() {
+        job?.cancel()
+        _state.value = State()
+    }
+
+    fun setVin(text: String) {
+        val v = text.uppercase()
+        _state.update { it.copy(vin = v) }
+        if (Vin.isValidFormat(v)) diag.setPlateVin(v)
+    }
+
+    fun setOdometer(text: String) = _state.update { it.copy(dashKm = text.filter(Char::isDigit).take(7)) }
+
+    /** Read lately, and no codes were cleared since: distances and monitor tests start again with a clear. */
+    private fun fresh(e: Extra?) = e != null &&
+        e.readAt > maxOf(System.currentTimeMillis() - DiagnosticsController.FRESH_MS, diag.scan.value.cleared?.timeMs ?: 0)
+
+    /** Reads what is missing. What was read a few minutes ago is used as it is. */
+    @Synchronized
+    fun read() {
+        if (_state.value.busy != null || adapter == null) return
+        _state.update { it.copy(busy = "Reading codes", message = null) }
+        job = g.scope.launch {
+            try {
+                diag.readRest()
+                val left = diag.scan.value.message
+                if (!fresh(_state.value.extra)) {
+                    val now = System.currentTimeMillis()
+                    _state.update { it.copy(busy = "Reading monitor tests") }
+                    val sup = g.obd.supportedPids()
+                    val v = g.obd.readLive(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E).filter { it in sup }).mapValues { it.value.value.toInt() }
+                    val volts = g.obd.voltage()
+                    // Modes 05, 06 and 09 are optional on many cars.
+                    val monitors = try {
+                        g.obd.monitorReport { p -> _state.update { it.copy(busy = p) } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    _state.update { it.copy(extra = Extra(v[0x31], v[0x30], v[0x4E], v[0x21], volts, monitors, now)) }
+                }
+                _state.update { it.copy(message = left) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Not finished: ${e.text}") }
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    /** Everything known now, as the report judges it. */
+    fun data(e: DiagnosticsController.Engine = diag.engine.value, s: DiagnosticsController.Scan = diag.scan.value, st: State = _state.value): InspectionData {
+        val ecus = diag.ecus(e, s)
+        return InspectionData(
+            vinEcu = e.vin, vinOnCar = st.vin.ifBlank { diag.plateVin.value.orEmpty() }.ifBlank { null }, dashKm = st.dashKm.toIntOrNull(),
+            ecus = ecus, readiness = e.readiness, info = e.info,
+            distanceSinceClearKm = st.extra?.distanceSinceClearKm, warmupsSinceClear = st.extra?.warmupsSinceClear, minutesSinceClear = st.extra?.minutesSinceClear,
+            distanceWithMilKm = st.extra?.distanceWithMilKm, batteryV = st.extra?.batteryV, monitors = st.extra?.monitors,
+            cleared = s.cleared?.compare(ecus),
         )
     }
 
-    /** The report for a finished pre-purchase check. */
-    fun prePurchase(wf: PrePurchaseWorkflow, findings: List<Finding>): ReportInput {
-        val d = wf.data
-        return base("Pre-purchase inspection").copy(
-            vinEcu = d?.vinEcu, vinPlate = d?.vinExpected?.takeIf { it.isNotBlank() } ?: diag.plateVin.value,
-            dashKm = d?.dashKm, info = d?.info,
-            batteryV = d?.batteryV, readiness = wf.readinessRead, distanceSinceClearKm = d?.distanceSinceClearKm,
-            engine = wf.engineCodes, modules = wf.modulesRead, monitors = d?.monitors,
-            findings = findings, recalls = vinLookup.recallsFor(d?.vinEcu),
+    fun report(): ReportInput {
+        val d = data()
+        return ReportInput(
+            createdMs = System.currentTimeMillis(), profileName = g.profile.displayName, data = d, appVersion = BuildConfig.VERSION_NAME,
+            protocol = diag.detectedProtocol() ?: adapter?.protocol, adapter = adapter?.let { "${it.version} · ${it.transport}" },
+            recalls = vinLookup.recallsFor(d.vinEcu), simulated = adapter?.simulated == true,
         )
     }
 
-    /** Writes the report as a PDF in the app's cache (shared through the file provider). */
-    suspend fun writePdf(r: ReportInput): File = withContext(Dispatchers.IO) {
-        val car = (r.vinEcu ?: g.profile.id).filter { it.isLetterOrDigit() }
-        PdfReport.write(context, r, File(File(context.cacheDir, "reports"), "OBDBench_${car}_${fileStamp(r.createdMs)}.pdf"))
+    /** Writes the report as a PDF in the app's cache (shared through the file provider). Null if that failed, which [state] says. */
+    suspend fun writePdf(): File? = withContext(Dispatchers.IO) {
+        val r = report()
+        val car = (r.data.vinEcu ?: g.profile.id).filter { it.isLetterOrDigit() }
+        try {
+            PdfReport.write(context, r, File(File(context.cacheDir, "reports"), "OBDBench_${car}_${fileStamp(r.createdMs)}.pdf"))
+        } catch (e: IOException) {
+            _state.update { it.copy(message = "The PDF could not be written: ${e.text}") }
+            null
+        }
     }
 }

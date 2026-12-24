@@ -80,12 +80,6 @@ fun PerformanceScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
             Gauge("Speed", v[0x0D]?.let { fmtLive(it, Virtual.unit(0x0D)) }, "km/h", Modifier.weight(1f))
         }
         BigOutlinedButton("Reset peaks", vm.gauges::resetPeaks)
-        Text(
-            "Boost = manifold pressure − barometric. Power is an estimate from air flow" +
-                (e.power?.let { " (${it.method})" } ?: "") + ", assuming 30 % thermal efficiency: " +
-                "useful for comparing runs, not a dyno figure. 1 CV = 735.5 W.",
-            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-        )
         Spacer(Modifier.height(12.dp))
     }
 }

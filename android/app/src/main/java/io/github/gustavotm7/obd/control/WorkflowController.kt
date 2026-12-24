@@ -1,12 +1,14 @@
 package io.github.gustavotm7.obd.control
 
 import io.github.gustavotm7.obd.AppGraph
+import io.github.gustavotm7.obd.diag.Ecu
+import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.log.Source
-import io.github.gustavotm7.obd.workflows.AfterRepairWorkflow
+import io.github.gustavotm7.obd.workflows.AbsAccess
 import io.github.gustavotm7.obd.workflows.BatteryWorkflow
+import io.github.gustavotm7.obd.workflows.DemoPerson
 import io.github.gustavotm7.obd.workflows.FuelTrimWorkflow
 import io.github.gustavotm7.obd.workflows.MisfireWorkflow
-import io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow
 import io.github.gustavotm7.obd.workflows.ReadinessDriveWorkflow
 import io.github.gustavotm7.obd.workflows.SensorSanityWorkflow
 import io.github.gustavotm7.obd.workflows.TurboPullWorkflow
@@ -20,46 +22,44 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-enum class WorkflowGroup(val title: String) { CHECK("Check a car"), FAULT("Find a fault"), PERFORMANCE("Performance") }
+/** The guided tests. */
+enum class WorkflowId { MISFIRE, FUEL_TRIMS, SENSORS, WARM_UP, READINESS, BATTERY, WHEEL_SENSOR, TURBO_PULL }
 
-enum class WorkflowId(val title: String, val subtitle: String, val group: WorkflowGroup = WorkflowGroup.FAULT) {
-    PRE_PURCHASE("Pre-purchase check", "All systems, VIN, readiness, codes cleared recently", WorkflowGroup.CHECK),
-    AFTER_REPAIR("After-repair check", "Codes before, clear, test drive, compare", WorkflowGroup.CHECK),
-    READINESS("Emissions readiness drive", "Live incomplete monitors with drive hints", WorkflowGroup.CHECK),
-    MISFIRE("Misfire (coil swap)", "Per-cylinder counts, guided coil swap"),
-    FUEL_TRIMS("Fuel trims (lean / rich)", "Idle vs 2 500 rpm: vacuum leak, fuel delivery or MAF"),
-    BATTERY("Battery and charging", "Resting, cranking dip, charging at idle and under load"),
-    SENSORS("Sensor sanity (KOEO)", "Temperatures, MAP vs baro, throttle, MAF at rest"),
-    WARM_UP("Thermostat / warm-up", "Coolant curve from cold: stuck-open thermostat (P0128)"),
-    WHEEL_SENSOR("Wheel speed sensor (C1207)", "Inspection, ABS codes, highway reproduction drive"),
-    TURBO_PULL("Turbo pull", "Boost, spool, taper, timing, λ under boost, heat soak", WorkflowGroup.PERFORMANCE),
-}
-
-/** Runs one guided workflow at a time and logs its result. */
-class WorkflowController(private val g: AppGraph, private val poller: Poller) {
+/** Runs one guided test at a time and logs its result. */
+class WorkflowController(
+    private val g: AppGraph,
+    private val poller: Poller,
+    private val diag: DiagnosticsController,
+    private val connection: ConnectionController,
+) {
     data class Running(val id: WorkflowId, val workflow: Workflow)
 
     private val _running = MutableStateFlow<Running?>(null)
     val running: StateFlow<Running?> = _running.asStateFlow()
     private var logJob: Job? = null
+    private var person: Job? = null
 
-    /** Workflows that need something this vehicle has (a turbo, a wheel-counter mapping). */
-    val available: List<WorkflowId>
-        get() = WorkflowId.entries.filter {
-            when (it) {
-                WorkflowId.TURBO_PULL -> g.profile.turbo
-                WorkflowId.WHEEL_SENSOR -> g.wheels.supported && g.abs.supported
-                else -> true
-            }
-        }
+    /** For tests: runs the tests faster than real time. */
+    var timeScale: Double = 1.0
+
+    /** Tests that need something this vehicle has (a turbo, a wheel-counter mapping). */
+    fun available(id: WorkflowId): Boolean = when (id) {
+        WorkflowId.TURBO_PULL -> g.profile.turbo
+        WorkflowId.WHEEL_SENSOR -> g.wheels.supported && diag.absKey != null
+        else -> true
+    }
 
     fun start(id: WorkflowId) {
         close()
+        // The test needs the adapter for itself: a voltage dip or a pull lasts only a moment.
         poller.stop()
+        diag.stopScan()
         val w = create(id)
+        w.timeScale = timeScale
         g.logger.log(Source.SYS, name = "workflow_start", rawHex = w.title)
         w.start(g.scope)
         _running.value = Running(id, w)
+        connection.demo?.let { car -> person = g.scope.launch { DemoPerson(car).follow(w) } }
         logJob = g.scope.launch {
             val done = w.state.first { it.done }
             done.findings?.forEach {
@@ -70,20 +70,32 @@ class WorkflowController(private val g: AppGraph, private val poller: Poller) {
     }
 
     private fun create(id: WorkflowId): Workflow = when (id) {
-        WorkflowId.PRE_PURCHASE -> PrePurchaseWorkflow(g.obd, g.modules, g.profile)
         WorkflowId.BATTERY -> BatteryWorkflow(g.obd)
         WorkflowId.FUEL_TRIMS -> FuelTrimWorkflow(g.obd)
-        WorkflowId.MISFIRE -> MisfireWorkflow(g.obd, g.profile.cylinders)
+        WorkflowId.MISFIRE -> MisfireWorkflow(g.obd, g.profile.cylinders) { diag.clearNow(setOf(Ecus.ENGINE)) }
         WorkflowId.SENSORS -> SensorSanityWorkflow(g.obd)
         WorkflowId.WARM_UP -> WarmUpWorkflow(g.obd)
         WorkflowId.TURBO_PULL -> TurboPullWorkflow(g.obd, g.profile)
         WorkflowId.READINESS -> ReadinessDriveWorkflow(g.obd)
-        WorkflowId.AFTER_REPAIR -> AfterRepairWorkflow(g.obd, g.modules, g.profile) { g.wheels.codesCleared() }
-        WorkflowId.WHEEL_SENSOR -> WheelSensorWorkflow(g.wheels, g.abs)
+        WorkflowId.WHEEL_SENSOR -> WheelSensorWorkflow(g.wheels, abs)
+    }
+
+    /** The ABS module as the car page sees it, so that both always show the same codes. */
+    private val abs = object : AbsAccess {
+        private val keys get() = setOfNotNull(diag.absKey)
+
+        override suspend fun read(): List<Pair<String, String>>? {
+            diag.scanOnly(keys).join()
+            val ecu = diag.ecus().firstOrNull { it.key in keys }
+            return ecu?.takeIf { it.state == Ecu.State.READ }?.codes?.map { it.dtc.code to it.tags.joinToString() }
+        }
+
+        override suspend fun clear() = diag.clearNow(keys)
     }
 
     fun close() {
         _running.value?.workflow?.cancel()
+        person?.cancel()
         logJob?.cancel()
         _running.value = null
     }

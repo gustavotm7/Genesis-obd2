@@ -24,15 +24,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.wheels.EventType
 import io.github.gustavotm7.obd.wheels.HistPoint
@@ -79,8 +79,7 @@ fun WheelsScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
             SectionCard {
                 Text("No wheel-speed mapping for ${vm.profile.displayName}", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "The wheel monitor needs the CAN ID and bytes of the wheel counters. Find them with Tools → CAN explorer " +
-                        "(capture parked vs rolling); this vehicle may only offer engine data (Diag tab).",
+                    "The wheel monitor needs the CAN ID and bytes of the wheel counters. The CAN explorer finds them (parked against rolling).",
                     color = Palette.muted,
                 )
             }
@@ -124,7 +123,7 @@ private fun LiveView(
             connected -> BigButton("Start wheel monitor", ::start)
             else -> SectionCard {
                 Text("Not connected", style = MaterialTheme.typography.titleMedium)
-                Text("Connect to the Veepeak (or the demo adapter) first.", color = Palette.muted)
+                Text("Connect to the adapter or the demo first.", color = Palette.muted)
                 Spacer(Modifier.height(12.dp))
                 BigButton("Go to Connect", onGoConnect)
             }
@@ -322,8 +321,9 @@ private fun FaultBanner(vm: MainViewModel, message: String) {
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton("Read codes", vm.diag::readAbs, Modifier.weight(1f))
-                BigButton("Clear codes", vm.diag::askClearAbs, Modifier.weight(1f), color = Palette.bad)
+                val abs = setOfNotNull(vm.diag.absKey)
+                BigButton("Read codes", { vm.diag.scanOnly(abs) }, Modifier.weight(1f))
+                BigButton("Clear codes", { vm.diag.askClear(abs) }, Modifier.weight(1f), color = Palette.bad)
             }
             Spacer(Modifier.height(8.dp))
             BigOutlinedButton("Dismiss", vm.wheels::dismissPrompt)
@@ -331,67 +331,31 @@ private fun FaultBanner(vm: MainViewModel, message: String) {
     }
 }
 
-/** Read and clear codes on the ABS/ESC module (7D1/7D9), KWP first, UDS fallback. */
+/** The ABS/ESC codes: the same ones as on the car page. */
 @Composable
-fun AbsCard(vm: MainViewModel) {
-    val (result, busy, confirm) = vm.diag.abs.collectAsStateWithLifecycle().value
+private fun AbsCard(vm: MainViewModel) {
+    val key = vm.diag.absKey ?: return
+    val engine by vm.diag.engine.collectAsStateWithLifecycle()
+    val scan by vm.diag.scan.collectAsStateWithLifecycle()
     val session by vm.session.state.collectAsStateWithLifecycle()
-    val connected = session is SessionState.Ready
-
-    if (!vm.diag.absSupported) {
-        SectionCard {
-            Label("ABS / ESC module")
-            Text("No ABS module address for ${vm.profile.displayName} yet.", color = Palette.muted)
-        }
-        return
-    }
+    val idle = session is SessionState.Ready && scan.busy == null
+    val e = remember(engine, scan) { vm.diag.ecus(engine, scan).firstOrNull { it.key == key } } ?: return
     SectionCard {
-        Label("ABS / ESC module codes (${vm.profile.absRequestId})")
+        // A latched wheel counter is released by clearing, also when no code was read.
+        EcuHeader(e, onClear = { vm.diag.askClear(setOf(key)) }.takeIf { idle })
+        Spacer(Modifier.height(6.dp))
         when {
-            busy != null -> Text(busy, color = Palette.muted)
-            result == null -> Text("Not read yet", color = Palette.muted)
-            else -> {
-                val r = result
-                Text(
-                    r.message + (r.protocol?.let { " · $it" } ?: ""),
-                    color = if (r.ok) Palette.ink else Palette.bad,
-                )
-                r.codes.forEach { c ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "${c.code}  status ${c.statusHex}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (c.code == "C1206") Palette.bad else Palette.warn,
-                    )
-                    Text(c.description ?: "No description stored for this code", style = MaterialTheme.typography.bodyMedium)
-                    Text(c.statusText, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                }
+            scan.busy != null -> Text(scan.busy!!, color = Palette.muted)
+            e.codes.isNotEmpty() -> e.codes.forEach { c ->
+                Text("${c.dtc.code}  ${c.tags.joinToString()}", style = MaterialTheme.typography.titleMedium, color = Palette.bad)
+                Text(c.dtc.description ?: "No description stored for this code", style = MaterialTheme.typography.bodyMedium)
             }
+            e.state == Ecu.State.READ -> Text("No codes", color = Palette.ok)
+            e.state == Ecu.State.UNREAD -> Text("Could not be read: ${e.problem ?: "no reply"}", color = Palette.warn)
+            else -> Text("Not read yet", color = Palette.muted)
         }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigOutlinedButton("Read", vm.diag::readAbs, Modifier.weight(1f), enabled = connected && busy == null)
-            BigOutlinedButton("Clear", vm.diag::askClearAbs, Modifier.weight(1f), enabled = connected && busy == null)
-        }
-    }
-
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = vm.diag::cancelClearAbs,
-            title = { Text("Clear ABS codes?") },
-            text = {
-                Text(
-                    "Sends KWP 14 FF 00 to the ABS/ESC module (UDS 14 FF FF FF if KWP is refused). " +
-                        "This erases its stored codes and releases a latched wheel counter. " +
-                        "Read and note the codes first.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = vm.diag::clearAbs) { Text("Clear", color = Palette.bad) }
-            },
-            dismissButton = {
-                TextButton(onClick = vm.diag::cancelClearAbs) { Text("Cancel") }
-            },
-        )
+        scan.message?.let { Text(it, color = Palette.warn, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(10.dp))
+        BigOutlinedButton("Read codes", { vm.diag.scanOnly(setOf(key)) }, enabled = idle)
     }
 }

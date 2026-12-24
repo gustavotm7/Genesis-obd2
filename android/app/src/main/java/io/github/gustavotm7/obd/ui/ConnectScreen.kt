@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,39 +129,38 @@ private fun PickerView(vm: MainViewModel, error: String?) {
     val permitted = remember(recheck) { BtPermissions.granted(context) }
     val enabled = remember(recheck) { vm.scanner.isEnabled }
 
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        recheck++
-        if (BtPermissions.granted(context) && vm.scanner.isEnabled) vm.connection.startScan()
-    }
-    val enableLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        recheck++
+    val enableLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { recheck++ }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { recheck++ }
+    // Fails on a device without Bluetooth; Wi-Fi adapters still work there.
+    val turnOn = { runCatching { enableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }; Unit }
+    // Whoever opens this wants to connect: Android's own questions come at once, each only once, and the search starts by itself.
+    var askedPermission by rememberSaveable { mutableStateOf(false) }
+    var askedToTurnOn by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(recheck) {
+        when {
+            !permitted -> if (!askedPermission) { askedPermission = true; permLauncher.launch(BtPermissions.required) }
+            !enabled -> if (!askedToTurnOn) { askedToTurnOn = true; turnOn() }
+            else -> vm.connection.startScan()
+        }
     }
 
     DisposableEffect(Unit) { onDispose { vm.connection.stopScan() } }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { Spacer(Modifier.height(4.dp)) }
-        if (error != null) {
-            item {
-                SectionCard {
-                    Text("Connection failed", color = Palette.bad, fontWeight = FontWeight.SemiBold)
-                    Text(error, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+        if (error != null) item {
+            Text("Not connected: $error", color = Palette.bad, style = MaterialTheme.typography.bodyMedium)
+        }
+        last?.takeIf { permitted && enabled || it.kind == FoundDevice.Kind.WIFI }?.let { l ->
+            item { BigButton("Reconnect ${l.name} (${l.kind.short})", vm.connection::connectLast) }
         }
         when {
             !permitted -> item {
                 SectionCard {
-                    Text("Bluetooth permission needed", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "The app needs permission to find and connect to the OBD adapter.",
-                        color = Palette.muted,
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    Text("Without the Bluetooth permission the app cannot find the adapter.")
+                    Spacer(Modifier.height(10.dp))
                     BigButton("Allow Bluetooth", { permLauncher.launch(BtPermissions.required) })
                     // Android stops asking after two refusals; then only the settings page helps.
                     TextButton(onClick = { openAppSettings(context) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nothing happens? Open the app's settings") }
@@ -169,96 +169,75 @@ private fun PickerView(vm: MainViewModel, error: String?) {
             !enabled -> item {
                 SectionCard {
                     Text("Bluetooth is off", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(12.dp))
-                    BigButton("Turn on Bluetooth", {
-                        enableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                    })
+                    Spacer(Modifier.height(10.dp))
+                    BigButton("Turn on Bluetooth", turnOn)
                 }
             }
-            else -> {
-                last?.let { l ->
-                    item {
-                        BigButton("Reconnect ${l.name} (${l.kind.short})", vm.connection::connectLast)
+            else -> item {
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (scanning) "Looking for adapters…" else "Adapters", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Palette.muted)
+                        if (!scanning) TextButton(onClick = vm.connection::startScan) { Text("Search again") }
                     }
-                }
-                item {
-                    if (scanning) {
-                        Column {
-                            BigOutlinedButton("Stop scanning", vm.connection::stopScan)
-                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
-                        }
-                    } else {
-                        BigButton(if (devices.isEmpty()) "Scan for adapters" else "Scan again", vm.connection::startScan)
+                    if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    scanError?.let { Text(it, color = Palette.bad) }
+                    devices.forEachIndexed { i, d ->
+                        if (i > 0) HorizontalDivider(color = Palette.line)
+                        DeviceRow(d) { vm.connection.connect(d) }
                     }
-                }
-                if (CompanionPairing.available(context)) {
-                    item { SystemPairCard(vm) }
-                }
-                scanError?.let { e -> item { Text(e, color = Palette.bad) } }
-                if (devices.isEmpty() && !scanning) {
-                    item {
-                        Text(
-                            "Plug the adapter into the OBD port (under the dashboard), switch the ignition on, then scan. " +
-                                "Names like OBDBLE, VEEPEAK, vLinker or OBDII are listed first." +
-                                if (Build.VERSION.SDK_INT < 31) " On this Android version, Location must be on for scanning." else "",
-                            color = Palette.muted,
-                        )
-                    }
-                }
-                if (devices.isNotEmpty()) {
-                    item {
-                        SectionCard {
-                            devices.forEachIndexed { i, d ->
-                                if (i > 0) HorizontalDivider(color = Palette.line)
-                                DeviceRow(d) { vm.connection.connect(d) }
-                            }
-                        }
-                    }
+                    if (devices.isEmpty()) Text(
+                        "Adapter in the OBD port, ignition on. It is called something like OBDBLE, VEEPEAK, vLinker or OBDII." +
+                            if (Build.VERSION.SDK_INT < 31) " On this Android version, Location must be on." else "",
+                        color = Palette.muted, style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
         }
-        item { WifiCard(vm) }
-        item {
-            val replayError by vm.connection.replayError.collectAsStateWithLifecycle()
-            val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                if (uri != null) vm.connection.replay(uri)
-            }
-            val pickRecord = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                if (uri != null) vm.connection.openRecord(uri)
-            }
-            SectionCard {
-                Label("Without a car")
-                Spacer(Modifier.height(8.dp))
-                BigOutlinedButton(if (vm.profile.generic) "Demo: Genesis Coupe" else "Demo car", { vm.connection.connectDemo() })
-                if (vm.profile.generic) {
-                    Spacer(Modifier.height(8.dp))
-                    BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
-                    Spacer(Modifier.height(8.dp))
-                    BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
-                }
-                Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("Open a car record", { pickRecord.launch(arrayOf("text/*", "*/*")) })
-                // Recorded drives are wheel-counter logs, for cars that have those mapped.
-                if (vm.profile.wheels == null) return@SectionCard
-                Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
-                Spacer(Modifier.height(16.dp))
-                Label("Recorded drives")
-                Spacer(Modifier.height(6.dp))
-                BigOutlinedButton("Highway: 3 RL faults (~6 min)", {
-                    vm.connection.replayBundled("genesis_4b1_highway_faults.csv", "highway log")
-                })
-                Spacer(Modifier.height(8.dp))
-                BigOutlinedButton("City: no faults (~6 min)", {
-                    vm.connection.replayBundled("genesis_4b1_city_clean.csv", "city log")
-                })
-                replayError?.let { Text(it, color = Palette.bad) }
-            }
-        }
+        item { Fold("Wi-Fi adapter") { WifiForm(vm) } }
+        if (permitted && enabled && CompanionPairing.available(context)) item { Fold("Connect when in range") { SystemPairing(vm) } }
+        item { Fold("Without a car: demo, records, recorded drives") { WithoutCar(vm) } }
         item { WorkflowCard(vm) }
         item { VehicleCard(vm) }
         item { HelpCard(vm) }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+/** One line that opens: for what most people never need. */
+@Composable
+private fun Fold(title: String, content: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    SectionCard {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f))
+            Text(if (open) "⌃" else "⌄", color = Palette.muted)
+        }
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun WithoutCar(vm: MainViewModel) {
+    val replayError by vm.connection.replayError.collectAsStateWithLifecycle()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.connection.replay(uri) }
+    val pickRecord = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.connection.openRecord(uri) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigOutlinedButton(if (vm.profile.generic) "Demo: Genesis Coupe" else "Demo car", { vm.connection.connectDemo() })
+        if (vm.profile.generic) {
+            BigOutlinedButton("Demo: VW-style car (11-bit)", { vm.connection.connectDemo(DemoCar.VW_11BIT) })
+            BigOutlinedButton("Demo: Honda-style car (29-bit)", { vm.connection.connectDemo(DemoCar.HONDA_29BIT) })
+        }
+        BigOutlinedButton("Open a car record", { pickRecord.launch(arrayOf("text/*", "*/*")) })
+        // Recorded drives are wheel-counter logs, for cars that have those mapped.
+        if (vm.profile.wheels != null) {
+            BigOutlinedButton("Replay a log file", { pick.launch(arrayOf("text/*", "application/octet-stream", "*/*")) })
+            BigOutlinedButton("Highway: 3 RL faults (~6 min)", { vm.connection.replayBundled("genesis_4b1_highway_faults.csv", "highway log") })
+            BigOutlinedButton("City: no faults (~6 min)", { vm.connection.replayBundled("genesis_4b1_city_clean.csv", "city log") })
+        }
+        replayError?.let { Text(it, color = Palette.bad) }
     }
 }
 
@@ -339,8 +318,8 @@ private fun WorkflowCard(vm: MainViewModel) {
     val auto by vm.connection.autoConnect.on.collectAsStateWithLifecycle()
     val scan by vm.diag.autoScan.on.collectAsStateWithLifecycle()
     SectionCard {
-        SwitchRow("Reconnect to the last adapter at launch", auto) { vm.connection.autoConnect.set(it) }
-        SwitchRow("Scan all systems when connected", scan) { vm.diag.autoScan.set(it) }
+        SwitchRow("Connect when the app starts", auto) { vm.connection.autoConnect.set(it) }
+        SwitchRow("Scan when connected", scan) { vm.diag.autoScan.set(it) }
     }
 }
 
@@ -354,65 +333,47 @@ private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit
 
 /** Wi-Fi ELM327 adapters: join the adapter's network in Android settings, then connect here. */
 @Composable
-private fun WifiCard(vm: MainViewModel) {
-    var address by rememberSaveable {
-        mutableStateOf("${WifiTransport.DEFAULT_HOST}:${WifiTransport.DEFAULT_PORT}")
-    }
+private fun WifiForm(vm: MainViewModel) = Column {
+    var address by rememberSaveable { mutableStateOf("${WifiTransport.DEFAULT_HOST}:${WifiTransport.DEFAULT_PORT}") }
     var bad by rememberSaveable { mutableStateOf(false) }
-    SectionCard {
-        Label("Wi-Fi adapter")
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Join the adapter's Wi-Fi network in Android settings first (it has no Internet; keep it connected when asked).",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            address, { address = it.trim(); bad = false },
-            label = { Text("Address") }, singleLine = true, textStyle = Mono,
-            isError = bad, modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        BigOutlinedButton("Connect over Wi-Fi", { bad = !vm.connection.connectWifi(address) })
-    }
+    Text(
+        "Join the adapter's Wi-Fi network in Android settings first (it has no Internet; keep it connected when asked).",
+        style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        address, { address = it.trim(); bad = false },
+        label = { Text("Address") }, singleLine = true, textStyle = Mono,
+        isError = bad, modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    BigOutlinedButton("Connect over Wi-Fi", { bad = !vm.connection.connectWifi(address) })
 }
 
 /** Pairing through the system picker: no location permission, and reconnects when in range. */
 @Composable
-private fun SystemPairCard(vm: MainViewModel) {
+private fun SystemPairing(vm: MainViewModel) = Column {
     val context = LocalContext.current
     val paired by vm.connection.companion.collectAsStateWithLifecycle()
     val inRange by vm.connection.connectInRange.on.collectAsStateWithLifecycle()
-    var error by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         val r = CompanionPairing.result(res.data)
         if (r != null) vm.connection.pairedWithSystem(r.first, r.second) else if (res.resultCode != Activity.RESULT_CANCELED) error = "No adapter chosen"
     }
-    SectionCard {
-        Label("System pairing")
-        Spacer(Modifier.height(4.dp))
-        Text(
-            paired?.let { "Paired: $it." } ?: "Pick the adapter in Android's own dialog. The app is then told when it comes in range.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+    Text(
+        paired?.let { "Paired: $it." } ?: "Pick the adapter once in Android's own dialog. The app is then told when it comes in range, also when it is closed.",
+        style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+    )
+    Spacer(Modifier.height(8.dp))
+    BigOutlinedButton(if (paired == null) "Pick the adapter" else "Pick another adapter", {
+        error = null
+        CompanionPairing.start(
+            context,
+            onChooser = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
+            onError = { error = it },
         )
-        Spacer(Modifier.height(8.dp))
-        BigOutlinedButton(if (paired == null) "Pair with system picker" else "Pair another adapter", {
-            error = null
-            CompanionPairing.start(
-                context,
-                onChooser = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
-                onError = { error = it },
-            )
-        })
-        if (paired != null && Build.VERSION.SDK_INT >= 31) {
-            Row(
-                Modifier.fillMaxWidth().clickable { vm.connection.connectInRange.set(!inRange) }.heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Connect when it comes in range", Modifier.weight(1f), color = Palette.ink)
-                Switch(inRange, { vm.connection.connectInRange.set(it) })
-            }
-        }
-        error?.let { Text(it, color = Palette.bad) }
-    }
+    })
+    if (paired != null && Build.VERSION.SDK_INT >= 31) SwitchRow("Connect when it comes in range", inRange) { vm.connection.connectInRange.set(it) }
+    error?.let { Text(it, color = Palette.bad) }
 }

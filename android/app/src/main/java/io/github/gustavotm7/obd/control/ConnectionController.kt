@@ -103,17 +103,25 @@ class ConnectionController(private val g: AppGraph, private val app: Application
         connect(FoundDevice(address, name, null, FoundDevice.Kind.BLE))
     }
 
-    fun connectDemo(car: DemoCar = DemoCar.GENESIS) = open(DemoTransport(scripted = true, faults = true, car = car))
+    /** The demo car now connected, whose driver plays along with the guided tests. Null for a real car, a replay or a record. */
+    @Volatile var demo: DemoTransport? = null
+        private set
+
+    /** How quickly the demo adapter answers: like a real one, or faster in tests. */
+    var demoDelayMs: Long = 25
+
+    fun connectDemo(car: DemoCar = DemoCar.GENESIS) = DemoTransport(responseDelayMs = demoDelayMs, scripted = true, faults = true, car = car).let { open(it, it) }
 
     /** A demo car standing still with the engine running, for what must not run while moving. */
-    fun connectParkedDemo() = open(DemoTransport(speedKmh = 0.0))
+    fun connectParkedDemo() = DemoTransport(speedKmh = 0.0, responseDelayMs = demoDelayMs).let { open(it, it) }
 
     fun disconnect() {
         g.scope.launch { g.session.disconnect() }
     }
 
-    private fun open(t: Transport) {
+    private fun open(t: Transport, demo: DemoTransport? = null) {
         stopScan()
+        this.demo = demo
         g.scope.launch { g.session.connect(t, g.profile) }
     }
 
@@ -128,7 +136,7 @@ class ConnectionController(private val g: AppGraph, private val app: Application
                 return@launch
             }
             _replayError.value = null
-            g.session.connect(DemoTransport(record = record), g.profile)
+            open(DemoTransport(record = record))
         }
     }
 
@@ -157,7 +165,7 @@ class ConnectionController(private val g: AppGraph, private val app: Application
             _replayError.value = null
             g.logger.log(Source.SYS, name = "replay", rawHex = name, value = raw.size.toString(), unit = "frames")
             // Joined log segments leave long gaps; shorten them so a replay does not sit idle.
-            g.session.connect(DemoTransport(replay = LogReader.compressGaps(raw), replayName = name), g.profile)
+            open(DemoTransport(replay = LogReader.compressGaps(raw), replayName = name))
         }
     }
 

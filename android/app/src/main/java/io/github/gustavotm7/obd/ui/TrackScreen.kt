@@ -66,11 +66,6 @@ fun TrackScreen(vm: MainViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            "Lap timing from the phone's GPS. Each fix goes into the session log (source GPS), so drives can be timed " +
-                "again later. Accuracy depends on the GPS rate: about ±0.1–0.3 s per lap at 1 Hz.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
         SectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -125,11 +120,6 @@ fun TrackScreen(vm: MainViewModel) {
             BigOutlinedButton("Set start/finish here", { t.setStartFinishHere(name, minLap.toDoubleOrNull() ?: 20.0) }, enabled = gps.running)
             Spacer(Modifier.height(6.dp))
             BigOutlinedButton("Add sector line here", t::addSectorHere, enabled = gps.running && st.selected != null)
-            Text(
-                "Lines are set across the road at right angles to the way you are driving, 30 m wide. Laps count only in " +
-                    "that direction, and crossings sooner than the minimum lap time are ignored.",
-                style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-            )
         }
         st.message?.let { Text(it, color = Palette.warn, style = MaterialTheme.typography.bodySmall) }
 

@@ -24,6 +24,8 @@ import java.nio.file.Files
 
 /** "Any car": protocol detection, every OBD-II ECU, module scans by maker, saved module lists. */
 class AnyCarTest {
+    private val VW = listOf("710", "712", "713", "714", "715", "7E0", "7E1")
+
     private class Rig(val session: ElmSession, val obd: ObdService, val scanner: ModuleScanner, val store: ModuleStore, val prefs: MutableMap<String, String>)
 
     private fun rig(car: DemoCar, profile: io.github.gustavotm7.obd.vehicles.VehicleProfile = Vehicles.AnyCar): Rig = runBlocking {
@@ -106,7 +108,7 @@ class AnyCarTest {
         val r = rig(DemoCar.VW_11BIT)
         // Quick scan: the VW ranges include the +0x6A pairs.
         val quick = r.scanner.scan()
-        assertTrue(quick.map { it.req }.containsAll(listOf("7E0", "7E1", "710", "713")))
+        assertEquals(VW, quick.map { it.req })
         assertEquals("quick", r.scanner.lastSummary!!.mode)
         val abs = quick.first { it.req == "713" }
         assertEquals("77D", abs.resp)
@@ -114,13 +116,56 @@ class AnyCarTest {
         assertEquals(1, abs.codes!!.codes.size)
         // Saved by VIN; untick the gateway: the next scan reads only the ticked modules, without probing.
         val vin = "WVWZZZAUZHW000001"
-        assertEquals(4, r.store.load(vin)!!.modules.size)
+        assertEquals(VW.size, r.store.load(vin)!!.modules.size)
         r.store.setSelected(vin, Address("710", "77A"), false)
         val again = r.scanner.scan()
         assertEquals("saved", r.scanner.lastSummary!!.mode)
         assertEquals(0, r.scanner.lastSummary!!.probed)
         assertFalse(again.any { it.req == "710" })
-        assertEquals(3, again.size)
+        assertEquals(VW.size - 1, again.size)
+        assertEquals("the name is kept without asking again", "ABS", again.first { it.req == "713" }.name)
+        r.session.disconnect()
+    }
+
+    /** Straight to the chosen ECUs on a car that was never scanned: no search, and no claim about the others. */
+    @Test fun onlyTheChosenEcus() = runBlocking {
+        val r = rig(DemoCar.VW_11BIT)
+        val vin = DemoCar.VW_11BIT.vin
+        val found = r.scanner.scan(pick = ModuleScanner.Pick(kinds = setOf(EcuKind.BRAKES, EcuKind.CLIMATE)))
+        assertEquals(listOf("713"), found.map { it.req })
+        assertEquals(listOf("C1012"), found.single().codes!!.codes.map { it.code })
+        val sum = r.scanner.lastSummary!!
+        assertEquals("picked", sum.mode)
+        assertEquals(setOf(EcuKind.CLIMATE), sum.absent)
+        assertTrue("two places tried, not the whole car", sum.probed <= 2)
+        val saved = r.store.load(vin)!!
+        assertEquals(1, saved.modules.size)
+        assertFalse("one ECU is not the car's list", saved.complete)
+
+        // So the next normal scan still searches, and then the list is complete.
+        assertEquals(VW, r.scanner.scan().map { it.req })
+        assertEquals("quick", r.scanner.lastSummary!!.mode)
+        assertTrue(r.store.load(vin)!!.complete)
+
+        // A known ECU is read by its address, and that does not shorten the list.
+        assertEquals(listOf("715"), r.scanner.scan(pick = ModuleScanner.Pick(modules = listOf(Address("715", "77F")))).map { it.req })
+        assertEquals(0, r.scanner.lastSummary!!.probed)
+        assertEquals(VW.size, r.store.load(vin)!!.modules.size)
+        assertTrue(r.store.load(vin)!!.complete)
+        assertEquals(800.0, r.obd.readLive(listOf(0x0C))[0x0C]!!.value, 0.0)
+        r.session.disconnect()
+    }
+
+    /** The usual places come first, so ABS and airbag codes do not wait for the whole search. */
+    @Test fun theUsualEcusAreReadFirst() = runBlocking {
+        val r = rig(DemoCar.VW_11BIT)
+        val order = mutableListOf<String>()
+        r.scanner.scan(onModule = { m -> if (m.req !in order) order += m.req })
+        assertTrue(order.toString(), order.indexOf("713") < 4)
+        val plan = ScanPlan.quick(Brand.HYUNDAI_KIA, emptySet(), include29 = false).map { it.req }
+        assertTrue(plan.take(12).containsAll(listOf("7D1", "7D2", "7D4", "7C6")))
+        assertEquals(Address("740", "760"), ScanPlan.usual(Brand.NISSAN, emptySet(), false, listOf(EcuKind.BRAKES)).single().second)
+        assertTrue(ScanPlan.usual(Brand.HYUNDAI_KIA, setOf("7d9"), false, listOf(EcuKind.BRAKES)).isEmpty()) // its reply ID is in use
         r.session.disconnect()
     }
 
@@ -129,7 +174,7 @@ class AnyCarTest {
         val phases = mutableSetOf<ScanProgress.Phase>()
         val found = r.scanner.scan(full = true, onProgress = { phases += it.phase })
         assertTrue(phases.containsAll(listOf(ScanProgress.Phase.LISTENING, ScanProgress.Phase.PROBING, ScanProgress.Phase.READING)))
-        assertEquals(setOf("7E0", "7E1", "710", "713"), found.map { it.req }.toSet())
+        assertEquals(VW, found.map { it.req })
         assertTrue(r.store.load("WVWZZZAUZHW000001")!!.fullScanDone)
         assertEquals("full", r.scanner.lastSummary!!.mode)
         // The engine still works afterwards: the adapter was put back as it was.

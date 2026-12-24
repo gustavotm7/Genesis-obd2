@@ -11,8 +11,10 @@ import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.workflows.MisfireAnalysis
 import io.github.gustavotm7.obd.workflows.MisfireCount
 import java.util.Locale
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 /** Codes from mode 03 (stored), 07 (pending) or 0A (permanent). */
 data class EngineCodes(
@@ -115,11 +117,16 @@ class ObdService(
         logger.log(Source.SYS, name = "link_tuning", rawHex = t.encode(), value = t.digit.label)
     }
 
+    /** The adapter may have restarted (a deep voltage drop while cranking does that): set it up before the next command. */
+    fun setUpAgain() {
+        setupGeneration = -1
+    }
+
     /** Forgets what was learned; the digit is tested again on the next live read. */
     fun resetTuning() {
         setTuning(LinkTuning())
         digitMisses = 0
-        setupGeneration = -1 // re-run the init so ATST goes back to the default
+        setUpAgain() // so ATST goes back to the default
     }
 
     /** Back to asking every OBD-II ECU at once. */
@@ -154,6 +161,9 @@ class ObdService(
         return profile.initCommands.map { if (it == "ATSP0") "ATSP$p" else it } + if (!isCan) listOf("ATH0") else emptyList()
     }
 
+    /** How long the adapter waits for replies at most (ATST): its default, or what the link speed test found. */
+    private fun replyWait() = "ATST%02X".format(_tuning.value.st ?: DEFAULT_ST)
+
     private suspend fun <T> withAdapter(block: suspend ElmSession.AdapterLink.() -> T): T = session.exclusive {
         val conn = session.connectionId
         if (setupConn != conn) {
@@ -169,7 +179,7 @@ class ObdService(
         }
         if (setupGeneration != session.generation || setupConn != conn) {
             for (c in initCommands()) exec(c)
-            exec("ATST%02X".format(_tuning.value.st ?: DEFAULT_ST))
+            exec(replyWait())
             setupConn = conn
         }
         if (profile.generic && detectedConn != conn) detect(this)
@@ -317,7 +327,7 @@ class ObdService(
         val ref = withAdapter { readRaw(this, todo).keys }
         suspend fun trial(label: String, t: LinkTuning): SpeedTrial = withAdapter {
             _tuning.value = t
-            exec("ATST%02X".format(t.st ?: DEFAULT_ST))
+            exec(replyWait())
             var misses = 0
             val t0 = System.nanoTime()
             repeat(rounds) { if (readRaw(this, todo).keys != ref) misses++ }
@@ -542,11 +552,26 @@ class ObdService(
         }.also { log("vehicle_info", "standard ${it.obdStandard} · fuel ${it.fuelType} · odometer ${it.odometerKm}") }
     }
 
-    /** Clears engine codes (mode 04). The caller must have asked the user to confirm. */
-    suspend fun clearCodes(): Boolean = withAdapter {
-        val m = message(exec("04", 5000))
-        m?.firstOrNull() == 0x44
-    }.also { log("clear_codes", if (it) "cleared" else "not confirmed") }
+    /** Where the engine ECU listens: 7E0, or its 29-bit address. */
+    val engineRequestId: String get() = if (is29) "18DA10F1" else "7E0"
+
+    /**
+     * Clears OBD-II codes (mode 04) in every ECU, or only in the one that listens on [request]. The
+     * caller must have asked the user to confirm.
+     */
+    suspend fun clearCodes(request: String? = null): Boolean = withAdapter {
+        try {
+            if (request != null) requestHeader(request).forEach { exec(it) }
+            // Erasing takes longer than reading: wait as long as the adapter can, about a second.
+            for (c in listOf("ATAT0", "ATSTFF")) exec(c)
+            message(exec("04", 5000), if (request != null) replyIdFor(request) else ecu)?.firstOrNull() == 0x44
+        } finally {
+            withContext(NonCancellable) {
+                if (request != null) exec(functionalHeader)
+                for (c in listOf("ATAT1", replyWait())) exec(c)
+            }
+        }
+    }.also { log("clear_codes", (request ?: "all") + if (it) " cleared" else " not confirmed") }
 
     suspend fun freezeFrame(): FreezeFrame = freezeFrames().firstOrNull() ?: FreezeFrame(null, emptyList())
 

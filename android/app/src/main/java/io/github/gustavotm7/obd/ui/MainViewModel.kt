@@ -36,7 +36,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val connection = c.connection
     val diag = c.diag
     val live = c.live
-    val gauges = c.gauges
     val capture = c.capture
     val linkTest = c.linkTest
     val monitors = c.monitors
@@ -86,7 +85,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeTool() {
         workflows.close()
+        if (_tool.value == ToolId.WHEELS) wheels.stop()
         _tool.value = null
+    }
+
+    /** Another tab was opened. Wheel speeds go on only if they record a drive: they slow down everything else. */
+    fun leaveTools() {
+        if (_tool.value == ToolId.WHEELS && !wheels.recordsDrive) wheels.stop()
     }
 
     /**

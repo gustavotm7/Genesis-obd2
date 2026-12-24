@@ -186,9 +186,11 @@ object Inspection {
     private fun monitors(d: InspectionData): List<Finding> {
         val m = d.monitors ?: return emptyList()
         val out = mutableListOf<Finding>()
-        fun limits(t: MonitorTests.Test) = "${t.tidName}: ${t.fmt(t.value)} ${t.unit}, limits ${t.fmt(t.min)}–${t.fmt(t.max)}".replace("  ", " ")
-        m.failed.forEach { out += Finding(Severity.BAD, "Monitor test failing: ${it.midName}", limits(it)) }
-        m.close.forEach { out += Finding(Severity.WARN, "Close to its limit: ${it.midName}", limits(it) + ". May set a code soon.") }
+        m.failed.forEach { out += Finding(Severity.BAD, "Monitor test failing: ${it.midName}", it.limits()) }
+        m.close.forEach { out += Finding(Severity.WARN, "Close to its limit: ${it.midName}", it.limits() + ". May set a code soon.") }
+        if (m.notRun.isNotEmpty()) {
+            out += Finding(Severity.INFO, "${plural(m.notRun.size, "self-test")} of ${m.tests.size} not run since the last code clear", "They say nothing yet.")
+        }
         m.iupr?.let { iu ->
             // The counters only reset with an ECU reset/reflash or a battery disconnect (and on some cars a code clear).
             if (iu.ignitions < 50 && (d.distanceSinceClearKm ?: Int.MAX_VALUE) > 1000) {

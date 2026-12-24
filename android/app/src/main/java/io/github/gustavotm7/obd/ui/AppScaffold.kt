@@ -7,15 +7,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +31,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -40,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,35 +82,27 @@ fun AppScaffold(vm: MainViewModel) {
     // Close the connection sheet once connected.
     LaunchedEffect(state is SessionState.Ready) { if (state is SessionState.Ready) showConnection = false }
 
+    // A phone on its side has no height to give away: there the tabs stand at the side.
+    val low = isLow()
+    val select = { t: Tab ->
+        if (t != Tab.TOOLS) vm.leaveTools()
+        tab = t
+        openedFromCar = false
+    }
     Scaffold(
         containerColor = Palette.bg,
         topBar = { TopBar(vm, state, onConnection = { showConnection = true }) },
-        bottomBar = {
-            NavigationBar(containerColor = Palette.card, tonalElevation = 0.dp) {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t,
-                        onClick = { tab = t; openedFromCar = false },
-                        icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) },
-                        label = { Text(t.label) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Palette.ink,
-                            selectedTextColor = Palette.ink,
-                            indicatorColor = Palette.accent.copy(alpha = 0.35f),
-                            unselectedIconColor = Palette.muted,
-                            unselectedTextColor = Palette.muted,
-                        ),
-                    )
-                }
-            }
-        },
+        bottomBar = { if (!low) BottomTabs(tab, select) },
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            when (tab) {
-                Tab.CAR -> CarTab(vm, onConnect = { showConnection = true }, onTool = { vm.open(it); openedFromCar = true; tab = Tab.TOOLS })
-                Tab.LIVE -> LiveScreen(vm, onConnect = { showConnection = true })
-                Tab.TOOLS -> ToolsScreen(vm, onConnect = { showConnection = true }, onClosed = { if (openedFromCar) { openedFromCar = false; tab = Tab.CAR } })
-                Tab.LOGS -> LogScreen(vm)
+        Row(Modifier.fillMaxSize().padding(pad)) {
+            if (low) SideTabs(tab, select)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                when (tab) {
+                    Tab.CAR -> CarTab(vm, onConnect = { showConnection = true }, onTool = { vm.open(it); openedFromCar = true; tab = Tab.TOOLS })
+                    Tab.LIVE -> LiveScreen(vm, onConnect = { showConnection = true })
+                    Tab.TOOLS -> ToolsScreen(vm, onConnect = { showConnection = true }, onClosed = { if (openedFromCar) { openedFromCar = false; tab = Tab.CAR } })
+                    Tab.LOGS -> LogScreen(vm)
+                }
             }
         }
     }
@@ -118,6 +120,40 @@ fun AppScaffold(vm: MainViewModel) {
     }
 }
 
+/** A window without much height, such as a phone on its side. */
+@Composable
+fun isLow(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+
+@Composable
+private fun BottomTabs(tab: Tab, onSelect: (Tab) -> Unit) {
+    NavigationBar(containerColor = Palette.card, tonalElevation = 0.dp) {
+        Tab.entries.forEach { t ->
+            NavigationBarItem(
+                selected = tab == t, onClick = { onSelect(t) }, icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) }, label = { Text(t.label) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.accent.copy(alpha = 0.35f),
+                    unselectedIconColor = Palette.muted, unselectedTextColor = Palette.muted,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SideTabs(tab: Tab, onSelect: (Tab) -> Unit) {
+    NavigationRail(containerColor = Palette.card, windowInsets = WindowInsets(0)) {
+        Tab.entries.forEach { t ->
+            NavigationRailItem(
+                selected = tab == t, onClick = { onSelect(t) }, icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) }, label = { Text(t.label) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = Palette.ink, selectedTextColor = Palette.ink, indicatorColor = Palette.accent.copy(alpha = 0.35f),
+                    unselectedIconColor = Palette.muted, unselectedTextColor = Palette.muted,
+                ),
+            )
+        }
+    }
+}
+
 /** Vehicle on the left, connection state on the right; tapping it opens the connection sheet. */
 @Composable
 private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> Unit) {
@@ -130,7 +166,7 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
     }
     val scan by vm.diag.scan.collectAsStateWithLifecycle()
     val engine by vm.diag.engine.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth().background(Palette.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(Palette.bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

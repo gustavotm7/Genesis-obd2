@@ -435,15 +435,8 @@ class ObdService(
         val o2 = mutableListOf<MonitorTests.O2Test>()
         if (isCan) {
             onProgress("Mode 06: supported monitors")
-            val mids = supportedFor(this, 0x06)
-            if (mids.isEmpty()) notes += "Mode 06: no monitors reported"
-            for (mid in mids.sorted()) {
-                onProgress("Mode 06: ${MonitorTests.midName(mid)}")
-                // Misfire monitors for cylinders the engine does not have are left out.
-                val cyl = mid - 0xA1
-                if (mid in 0xA2..0xAD && profile.cylinders != null && cyl > profile.cylinders) continue
-                message(exec("06%02X".format(mid)))?.let { tests += MonitorTests.parse06(it).filter { t -> t.mid == mid } }
-            }
+            tests += readMonitors(this, { true }) { onProgress("Mode 06: ${MonitorTests.midName(it)}") }
+            if (tests.isEmpty()) notes += "Mode 06: no monitors reported"
         } else {
             onProgress("Mode 05: O2 sensor tests")
             // Sensors present from PID 13 (bit 0 = B1S1 … bit 7 = B2S4).
@@ -470,8 +463,27 @@ class ObdService(
         if (calIds.isEmpty()) notes += "Mode 09: no calibration ID"
         MonitorTests.Report(tests, o2, calIds, cvns, name, iupr, notes)
     }.also { r ->
-        log("mode06", r.tests.joinToString(" ") { "%02X/%02X:%s".format(it.mid, it.tid, if (it.passed) "ok" else "FAIL") })
+        log("mode06", r.tests.joinToString(" ") { "%02X/%02X:%s".format(it.mid, it.tid, it.outcome) })
         log("mode09", "cal ${r.calIds} cvn ${r.cvns} ecu ${r.ecuName ?: "-"} ign ${r.iupr?.ignitions ?: "-"}")
+    }
+
+    /** The ECU's own results for the monitors that [want] accepts. Empty on cars from before CAN. */
+    suspend fun monitorTests(want: (Int) -> Boolean): List<MonitorTests.Test> = withAdapter { if (isCan) readMonitors(this, want) else emptyList() }
+        .also { t -> log("mode06", t.joinToString(" ") { "%02X/%02X:%s".format(it.mid, it.tid, it.outcome) }) }
+
+    private suspend fun readMonitors(link: ElmSession.AdapterLink, want: (Int) -> Boolean, onMonitor: (Int) -> Unit = {}): List<MonitorTests.Test> =
+        supportedFor(link, 0x06).filter(want).sorted().flatMap { mid ->
+            // Misfire monitors for cylinders the engine does not have are left out.
+            if (mid in 0xA2..0xAD && profile.cylinders != null && mid - 0xA1 > profile.cylinders) return@flatMap emptyList()
+            onMonitor(mid)
+            message(link.exec("06%02X".format(mid)))?.let { m -> MonitorTests.parse06(m).filter { it.mid == mid } }.orEmpty()
+        }
+
+    /** The oxygen sensors this engine has. */
+    suspend fun o2Sensors(): List<O2Sensors.Sensor> {
+        val supported = supportedPids()
+        suspend fun mask(pid: Int) = if (pid !in supported) null else withAdapter { message(exec("01%02X".format(pid)))?.takeIf { it.size >= 3 && it[0] == 0x41 }?.get(2) }
+        return O2Sensors.of(supported, mask(0x13), mask(0x1D)).also { s -> log("o2_sensors", s.joinToString(" ") { "${it.name}:%02X".format(it.pid) }) }
     }
 
     suspend fun readiness(): Readiness? = withAdapter {

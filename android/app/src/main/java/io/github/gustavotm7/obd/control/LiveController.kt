@@ -6,17 +6,15 @@ import io.github.gustavotm7.obd.obd.CustomPids
 import io.github.gustavotm7.obd.obd.LiveReader
 import io.github.gustavotm7.obd.obd.LiveSeries
 import io.github.gustavotm7.obd.obd.Pids
-import io.github.gustavotm7.obd.obd.Power
 import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.util.RateMeter
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** The Live tab: the values the user picked, with min/max and graphs. */
+/** The Live tab: the values the user picked, with min and max, as a list with graphs or in large numbers. */
 class LiveController(private val g: AppGraph, private val poller: Poller, private val reader: LiveReader) {
     data class State(
         val running: Boolean = false,
@@ -37,14 +35,20 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
     val state: StateFlow<State> = _state.asStateFlow()
     private val series = HashMap<Int, LiveSeries>()
 
-    val presets: List<Pair<String, List<Int>>> = listOf(
-        "Essentials" to listOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x42),
-        "Fuel" to listOf(0x0C, 0x06, 0x07, 0x24, 0x34, 0x44, 0x10, 0x04),
-        "Turbo" to listOf(0x0C, 0x0B, 0x33, Virtual.BOOST, 0x0F, 0x0E, 0x11, Virtual.POWER),
-    )
+    /** Large numbers instead of the list, for reading at a glance. */
+    val large = PrefToggle(g.prefs, "live_large", false)
 
-    /** Everything that can be selected: the PIDs the app decodes, calculated values, the user's own PIDs. */
-    val pickable: List<Int> get() = Pids.ALL.keys.sorted() + listOf(Virtual.BOOST, Virtual.POWER) + CustomPids.all.map { it.id }
+    /** Ready-made choices, with what this car has of them. */
+    val presets: List<Pair<String, List<Int>>> get() = PRESETS.map { (name, ids) -> name to ids.filter(::onThisCar) }
+
+    /** What can be selected: values the app decodes and calculates, as far as this car has them, and the user's own PIDs. */
+    fun pickable(): List<Int> = (Pids.ALL.values.filter { it.live }.map { it.pid }.sorted() + Virtual.ALL).filter(::onThisCar) + CustomPids.all.map { it.id }
+
+    /** False once the car was asked and does not have it. */
+    fun onThisCar(id: Int): Boolean {
+        val s = _state.value.supported ?: return true
+        return CustomPids.byId(id) != null || Virtual.possible(id, s, g.profile.displacementL)
+    }
 
     private fun loadSelection(): List<Int> =
         g.prefs.getString(selectionKey, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.isNotEmpty() } ?: DEFAULT
@@ -68,7 +72,7 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
         poller.start(this, onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
             _state.update { it.copy(running = true, message = null, supported = g.obd.supportedPids()) }
             val rate = RateMeter()
-            while (true) show(reader.read(_state.value.selected), rate.tick())
+            while (true) show(reader.read(_state.value.selected), rate.tick()).also { logPower() }
         }
     }
 
@@ -90,6 +94,18 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
 
     fun stop() = poller.stop(this)
 
+    private var lastPowerLog = 0L
+
+    /** The estimate is calculated here, so the log would not have it otherwise. */
+    private fun logPower() {
+        val st = _state.value
+        val cv = st.values[Virtual.POWER]?.takeIf { Virtual.POWER in st.selected } ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastPowerLog < 500) return
+        lastPowerLog = now
+        g.logger.log(Source.CALC, name = "power_estimate", value = "%.0f".format(Locale.US, cv), unit = "CV")
+    }
+
     fun newConnection() {
         resetStats()
         _state.update { it.copy(values = emptyMap(), supported = null, message = null) }
@@ -97,63 +113,11 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
 
     private companion object {
         const val MAX_GRAPHS = 4
+        val PRESETS = listOf(
+            "Essentials" to listOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x42),
+            "Fuel" to listOf(0x0C, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x10, 0x04),
+            "Turbo" to listOf(0x0C, Virtual.BOOST, 0x0B, 0x33, 0x0F, 0x0E, 0x11, 0x24, Virtual.POWER, Virtual.TORQUE),
+        )
         val DEFAULT = listOf(0x0C, 0x0D, 0x05, 0x0F, 0x0B, Virtual.BOOST, 0x0E, 0x11, 0x06, 0x07, 0x24, 0x42)
-    }
-}
-
-/** The performance gauges: a fixed small set, polled as fast as it goes, with peaks. */
-class GaugesController(private val g: AppGraph, private val poller: Poller, private val reader: LiveReader) {
-    data class State(
-        val running: Boolean = false,
-        val values: Map<Int, Double> = emptyMap(),
-        val power: Power.Estimate? = null,
-        val peakBoostBar: Double? = null,
-        val peakCv: Double? = null,
-        val minTiming: Double? = null,
-        val hz: Double = 0.0,
-        val message: String? = null,
-    )
-
-    private val _state = MutableStateFlow(State())
-    val state: StateFlow<State> = _state.asStateFlow()
-    private var lastPowerLog = 0L
-
-    fun start() {
-        poller.start(this, onEnd = { e -> _state.update { it.copy(running = false, message = e) } }) {
-            _state.update { it.copy(running = true, message = null) }
-            val rate = RateMeter()
-            while (true) {
-                val read = reader.read(Pids.DASH)
-                val hz = rate.tick()
-                _state.update { st ->
-                    val all = st.values + read
-                    val power = Power.estimate(all, g.profile.displacementL)
-                    st.copy(
-                        values = all,
-                        power = power,
-                        peakBoostBar = listOfNotNull(st.peakBoostBar, all[Virtual.BOOST]).maxOrNull(),
-                        peakCv = listOfNotNull(st.peakCv, power?.cv).maxOrNull(),
-                        minTiming = listOfNotNull(st.minTiming, all[0x0E]).minOrNull(),
-                        hz = hz,
-                    )
-                }
-                logPower()
-                delay(50)
-            }
-        }
-    }
-
-    fun stop() = poller.stop(this)
-
-    fun newConnection() = _state.update { State(running = it.running) }
-
-    fun resetPeaks() = _state.update { it.copy(peakBoostBar = null, peakCv = null, minTiming = null) }
-
-    private fun logPower() {
-        val p = _state.value.power ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastPowerLog < 500) return
-        lastPowerLog = now
-        g.logger.log(Source.CALC, name = "power_estimate", rawHex = p.method, value = "%.0f".format(Locale.US, p.cv), unit = "CV")
     }
 }

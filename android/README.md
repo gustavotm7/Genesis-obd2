@@ -23,7 +23,9 @@ a test (`TapBudgetTest`), so a new feature cannot make them longer. Counted from
 | Battery and charging | 3 |
 | Misfire test, from the code | 2 |
 | Fuel trims | 2 |
-| Live data | 1 |
+| Catalyst and oxygen sensors | 2 |
+| The ECU's own test results | 2 |
+| Live data | 1, in large numbers 2 |
 | Report a problem | 2 (connection chip → Report a problem) |
 
 **Tabs**
@@ -36,9 +38,9 @@ a test (`TapBudgetTest`), so a new feature cannot make them longer. Counted from
   - **Tap a code** for its status bits, freeze frame, part number and a web search.
   - **Car details:** protocol, adapter, readiness monitors, every ECU with part number, which ones the automatic
     scan reads, search of the whole car, recalls, own code descriptions.
-- **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated boost and power ≈;
-  value, min … max per row; up to 4 traces on one 60 s chart, each on its own scale like scope channels. Every
-  value is logged.
+- **Live:** the values you choose (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated boost, power
+  and torque ≈. As a list with min … max and up to 4 traces on one 60 s chart, each on its own scale like scope
+  channels; or in **large numbers** that fill the screen, for reading at a glance. Every value is logged.
 - **Tools:** guided tests and instruments in a grid, sorted by the part of the car they are about.
 - **Logs:** session CSVs: view, share, delete (with Undo); analyse and replay on cars with a wheel mapping.
 - **Connection** (the chip at the top right): adapters, demo and recorded drives, the two switches (connect when
@@ -136,6 +138,29 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### Instruments that start by themselves, a test for catalyst and oxygen sensors
+
+Tested on simulated cars only so far.
+
+- **Catalyst / O2** (Tools, and beside codes such as P0420, P0131, P0141): the ECU's own results first, then the
+  sensors at 2,500 rpm, then three quick throttle presses. It moves on by itself. A dead rear sensor looks as calm as
+  one behind a good catalyst; the throttle presses tell them apart. Works with narrow-band and wide-band front
+  sensors and with two banks.
+  - **Where the limits come from:** the rear signal against the front one, with 75 % as a typical limit (Ford, [OBD operation
+    summary 2020–2023](https://www.fordservicecontent.com/Ford_Content/catalog/motorcraft/OBD-Operations-Summary-Gasoline-2020-2023.pdf));
+    a front sensor changes 8 times in 10 seconds at 2,500 rpm ([Toyota manual](https://manuals.autorepairshq.com/Toyota/2004/Corolla%20L4-1.8L%20%281ZZ-FE%29/Repair%20and%20Diagnosis/Powertrain%20Management/Computers%20and%20Control%20Systems/Oxygen%20Sensor/Testing%20and%20Inspection));
+    a rear sensor moves by more than 0.2 V in three throttle presses ([Saab / GM](https://saabwisonline.com/9-5-9650/2010/2-engine/engine-management-and-fuel-system-v6/fault-diagnosis-diagnostic-trouble-codes/dtc-p0133-p013a-or-p013e-without-lf1)).
+    They were read in search results, not on the pages themselves, and a car can have its own. Behind a wide-band
+    sensor the app counts the changes of the rear sensor instead; that limit is an estimate.
+- **Gauges is now part of Live:** the **Large** button shows the chosen values as large numbers that share the whole
+  screen. Torque ≈ can be chosen too. Values this car does not have are no longer offered, power and torque only
+  with an air flow sensor or a known engine size.
+- **Wheel speeds, Monitor tests and Adapter check start when they are opened.** Wheel speeds end when you leave their
+  page. A drive that is being recorded (half a kilometre, or a fault) goes on, and its result is not overwritten.
+- **Self-tests that have not run since a code clear** are shown as "not run". Before, they counted as passed, in the
+  report too.
+- **A phone on its side:** the tabs stand at the side, and the graph beside the values.
 
 ### One car page, a grid of tools, tests that move on by themselves
 
@@ -581,13 +606,13 @@ Includes the results of real-car testing (`docs/obd_app_plan.md` has the updated
 ## What to test (Phase 1)
 
 Without the car:
-1. **Connect → Use demo adapter → Open wheel monitor → Start.** Watch one 2-minute lap: the left turn
+1. **Connect → Without a car → Demo car**, then **Tools → Wheel speeds**. Watch one 2-minute lap: the left turn
    (RL/FL drop 4 %), the crawl, two RL stalls at ~94 s, and at ~100 s an **RL fault at 105 km/h**:
    red banner, RL tile LATCHED, a notification.
 2. In the banner: **Read codes** (C1207, status E8, "range/performance"), then **Clear codes** →
    confirm. RL should move again within seconds ("resumed after code clear").
 3. **Stop → Report:** 1 RL fault at 105 km/h, 2 stalls, RL/RR ≈ 0.999 on straights.
-4. **Connect → "Highway: 3 RL faults"**, then Start on the Wheels tab: three onsets at
+4. **Connect → Without a car → "Highway: 3 RL faults"**, then **Tools → Wheel speeds**: three onsets at
    ~102 / 118 / 104 km/h, each followed by LATCHED and a resume (the replay's own code clears).
    **"City: no faults"** should stay clean.
 5. **Log → Analyse a log file** / **Connect → Replay a log file:** any CSV from this app or the web
@@ -595,7 +620,7 @@ Without the car:
 6. With the monitor running, turn the screen off for a minute: the notification keeps updating.
 
 In the car (when you can):
-1. Connect, Start, drive. Speeds should be close to the speedometer (slightly under it, as
+1. Connect, open Wheel speeds, drive. Speeds should be close to the speedometer (slightly under it, as
    speedometers read high). Calibrate with **Use phone GPS** at a steady 50–80 km/h.
 2. On the highway, if RL faults: one onset event with the speed, the banner, then read and clear.
 3. Stop → Report → Share, and Log → Share CSV.

@@ -57,14 +57,15 @@ class MonitorsController(private val g: AppGraph, private val poller: Poller) {
     val state: StateFlow<State> = _state.asStateFlow()
 
     fun read() {
-        if (_state.value.busy != null) return
         if (!poller.connected) return _state.update { it.copy(error = NOT_CONNECTED) }
-        _state.update { it.copy(busy = "Reading…", error = null) }
         poller.start(this, onEnd = { e -> _state.update { it.copy(busy = null, error = e) } }) {
+            _state.update { it.copy(busy = "Reading…", error = null) }
             val r = g.obd.monitorReport { p -> _state.update { it.copy(busy = p) } }
             _state.update { it.copy(report = r) }
         }
     }
+
+    fun stop() = poller.stop(this)
 
     fun newConnection() = _state.update { State(busy = it.busy) }
 }

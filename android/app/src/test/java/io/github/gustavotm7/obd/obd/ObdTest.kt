@@ -2,6 +2,7 @@ package io.github.gustavotm7.obd.obd
 
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
+import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.wheels.WheelMonitor
@@ -100,5 +101,36 @@ class ObdTest {
         while (mon.isRunning) delay(50)
         assertEquals(0, mon.state.value.report!!.faults.size)
         s.disconnect()
+    }
+
+    /** What a demo car says it has, it also answers: a value that can be chosen but stays empty looks broken. */
+    @Test fun demoCarsAnswerWhatTheyClaim() = runBlocking {
+        for (car in DemoCar.entries) {
+            val log = SessionLogger(Files.createTempDirectory("claims").toFile(), "AnyCar")
+            val s = ElmSession(CoroutineScope(SupervisorJob() + Dispatchers.Default), log)
+            s.connect(DemoTransport(responseDelayMs = 1, startMonitoring = false, car = car), Vehicles.AnyCar)
+            val obd = ObdService(s, log, Vehicles.AnyCar)
+            val claimed = obd.supportedPids().filter { it in Pids.ALL }.toSet()
+            assertTrue("$car: $claimed", claimed.size > 15)
+            assertEquals("$car", claimed, obd.readLive(claimed.toList()).keys)
+            s.disconnect()
+        }
+    }
+
+    /** Boost, power and torque are offered only where the car gives what they are calculated from. */
+    @Test fun calculatedValuesNeedTheirInputs() {
+        fun has(id: Int, litres: Double?, vararg pids: Int) = Virtual.possible(id, pids.toSet(), litres)
+        assertTrue(has(Virtual.BOOST, null, 0x0B, 0x33))
+        assertFalse("no barometric pressure", has(Virtual.BOOST, null, 0x0B))
+        for (id in listOf(Virtual.POWER, Virtual.TORQUE)) {
+            assertTrue("air flow", has(id, null, 0x0C, 0x10))
+            assertFalse("engine size not known", has(id, null, 0x0C, 0x0B, 0x0F, 0x43))
+            assertTrue("pressure and temperature", has(id, 2.0, 0x0C, 0x0B, 0x0F))
+            assertTrue("absolute load", has(id, 2.0, 0x0C, 0x43))
+            assertFalse("pressure alone", has(id, 2.0, 0x0C, 0x0B))
+            assertFalse("no engine speed", has(id, 2.0, 0x10))
+        }
+        assertTrue(has(0x05, null, 0x05))
+        assertFalse(has(0x05, 2.0, 0x0C))
     }
 }

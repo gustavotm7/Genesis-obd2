@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
@@ -44,7 +48,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.control.LiveController
@@ -52,6 +59,8 @@ import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.obd.Virtual
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private val TRACE = listOf(Color(0xFF4FC3F7), Color(0xFFFFB020), Color(0xFFB388FF), Color(0xFF9CCC65))
 
@@ -66,65 +75,57 @@ fun fmtLive(v: Double?, unit: String): String {
     }
 }
 
+/** Live values. Opening the tab starts reading, leaving it stops. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
     val st by vm.live.state.collectAsStateWithLifecycle()
+    val large by vm.live.large.on.collectAsStateWithLifecycle()
     val session by vm.session.state.collectAsStateWithLifecycle()
     val connected = session is SessionState.Ready
+    val shared by remember { vm.wheels.state.map { it.running }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     var picking by remember { mutableStateOf(false) }
 
-    // One tap: opening the tab starts polling, leaving it stops.
     LaunchedEffect(connected) { if (connected) vm.live.start() }
     DisposableEffect(Unit) { onDispose { vm.live.stop() } }
 
     KeepScreenOn(st.running)
 
+    val (shown, missing) = remember(st.selected, st.supported) { st.selected.partition(vm.live::onThisCar) }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                !connected -> BigButton("Connect", onConnect, Modifier.weight(1f))
-                st.running -> BigButton("Stop", vm.live::stop, Modifier.weight(1f), color = Palette.bad)
-                else -> BigButton("Start", vm.live::start, Modifier.weight(1f))
-            }
-            BigOutlinedButton("PIDs (${st.selected.size})", { picking = true }, Modifier.weight(1f))
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (st.running) "%.1f Hz · tap to graph".format(Locale.US, st.hz) else "Tap a row to graph",
+                listOfNotNull(
+                    if (st.running) "%.1f Hz".format(Locale.US, st.hz) else "Paused",
+                    if (shared) "shared with Wheel speeds" else "tap to graph".takeIf { !large },
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = vm.live::resetStats, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reset min/max") }
+            TextButton(onClick = vm.live::resetStats) { Text("Reset min/max") }
         }
         st.message?.let { Text(it, color = Palette.warn, modifier = Modifier.padding(horizontal = 16.dp)) }
 
-        if (st.graphed.isNotEmpty()) {
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Palette.card)) {
-                MultiChart(st, Modifier.fillMaxWidth().height(170.dp).padding(8.dp))
+        when {
+            large -> LargeValues(st, shown, Modifier.weight(1f))
+            // On its side a phone has the width for both, and not the height.
+            isLow() -> Row(Modifier.weight(1f).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (st.graphed.isNotEmpty()) Graph(st, Modifier.weight(1f).fillMaxHeight())
+                ValueList(vm, st, shown, missing, Modifier.weight(1f))
+            }
+            else -> Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                if (st.graphed.isNotEmpty()) Graph(st, Modifier.fillMaxWidth().height(170.dp))
+                ValueList(vm, st, shown, missing, Modifier.weight(1f))
             }
         }
 
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            items(st.selected) { id ->
-                val unsupported = st.supported?.let { sup -> Virtual.needs(id).none { it in sup } } ?: false
-                val traceIndex = st.graphed.indexOf(id)
-                LiveRow(
-                    short = Virtual.short(id),
-                    name = Virtual.name(id) + vm.customPids.warning(id),
-                    unit = Virtual.unit(id),
-                    value = st.values[id],
-                    min = st.min[id], max = st.max[id],
-                    trace = if (traceIndex >= 0) TRACE[traceIndex] else null,
-                    unsupported = unsupported,
-                    onClick = { vm.live.toggleGraph(id) },
-                )
-                HorizontalDivider(color = Palette.line)
+        ActionBar {
+            when {
+                !connected -> BarButton("Connect", onConnect, main = true)
+                st.running -> BarButton("Pause", vm.live::stop)
+                else -> BarButton("Go on", vm.live::start, main = true)
             }
-            item { Spacer(Modifier.height(12.dp)) }
+            BarButton("Values", { picking = true })
+            BarButton(if (large) "List" else "Large", { vm.live.large.set(!large) })
         }
     }
 
@@ -133,12 +134,101 @@ fun LiveScreen(vm: MainViewModel, onConnect: () -> Unit) {
             onDismissRequest = { picking = false },
             sheetState = @Suppress("DEPRECATION") rememberModalBottomSheetState(skipPartiallyExpanded = true), // the replacement API is new; this one is stable
             containerColor = Palette.bg,
-        ) { PidPicker(vm, st.selected, st.supported, onDone = { picking = false }) }
+        ) { PidPicker(vm, st.selected, onDone = { picking = false }) }
     }
 }
 
 @Composable
-private fun LiveRow(short: String, name: String, unit: String, value: Double?, min: Double?, max: Double?, trace: Color?, unsupported: Boolean, onClick: () -> Unit) {
+private fun Graph(st: LiveController.State, modifier: Modifier) =
+    MultiChart(st, modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(12.dp)).background(Palette.card).padding(8.dp))
+
+@Composable
+private fun ValueList(vm: MainViewModel, st: LiveController.State, shown: List<Int>, missing: List<Int>, modifier: Modifier) {
+    LazyColumn(modifier) {
+        items(shown) { id ->
+            val traceIndex = st.graphed.indexOf(id)
+            LiveRow(
+                short = Virtual.short(id), name = Virtual.name(id) + vm.customPids.warning(id), unit = Virtual.unit(id),
+                value = st.values[id], min = st.min[id], max = st.max[id],
+                trace = if (traceIndex >= 0) TRACE[traceIndex] else null,
+                onClick = { vm.live.toggleGraph(id) },
+            )
+            HorizontalDivider(color = Palette.line)
+        }
+        if (missing.isNotEmpty()) item {
+            Text("Not on this car: ${missing.joinToString { Virtual.short(it) }}", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+private val TILE_GAP = 6.dp
+
+/** Below this height a tile has no room for where the value has been. */
+private val WITH_RANGE = 90.dp
+
+/** Narrower tiles cut off names and ranges. */
+private val MIN_TILE = 110.dp
+
+/** What a tile needs besides the number: its name, the range and the margins. */
+private fun besides(height: Dp) = if (height >= WITH_RANGE) 48.dp else 33.dp
+
+/** Digits are 0.62 wide for a height of 1; five fit: "-0.64", "12.40". */
+private fun digits(width: Dp, count: Int = 5) = (width - 20.dp) / (count * 0.62f)
+
+internal class TileFit(val columns: Int, val width: Dp, val height: Dp, val number: Dp)
+
+/** Tiles for [n] values: as many columns as give the largest numbers, with all of them in view if they can still be read then. */
+internal fun fitTiles(n: Int, screenWidth: Dp, screenHeight: Dp): TileFit {
+    fun rows(columns: Int) = (n.coerceAtLeast(1) + columns - 1) / columns
+    fun width(columns: Int) = (screenWidth - TILE_GAP * (columns - 1)) / columns
+    return (1..6).filter { it <= 2 || width(it) >= MIN_TILE }.map { columns ->
+        val width = width(columns)
+        val height = ((screenHeight - TILE_GAP * rows(columns)) / rows(columns)).coerceAtLeast(60.dp)
+        val number = minOf(digits(width), (height - besides(height)) / 1.1f)
+        TileFit(columns, width, minOf(height, maxOf(number * 1.1f + 64.dp, 60.dp)), number)
+    }.maxWith(compareBy({ it.number }, { n - it.columns * rows(it.columns) }, { it.columns }))
+}
+
+/** The same values as large as the screen allows: to be read at a glance, by a passenger or from beside the car. */
+@Composable
+private fun LargeValues(st: LiveController.State, ids: List<Int>, modifier: Modifier) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val fit = fitTiles(ids.size, maxWidth, maxHeight)
+        LazyVerticalGrid(
+            GridCells.Fixed(fit.columns), Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(TILE_GAP), verticalArrangement = Arrangement.spacedBy(TILE_GAP),
+        ) {
+            items(ids) { id -> LargeValue(id, st.values[id], st.min[id], st.max[id], fit) }
+        }
+    }
+}
+
+@Composable
+private fun LargeValue(id: Int, value: Double?, min: Double?, max: Double?, fit: TileFit) {
+    val unit = Virtual.unit(id)
+    val text = fmtLive(value, unit)
+    // One size for all, and for every value: a number that changes its size with every digit cannot be read.
+    val size = if (text.length <= 5) fit.number else minOf(fit.number, digits(fit.width, text.length))
+    Column(Modifier.height(fit.height).clip(RoundedCornerShape(12.dp)).background(Palette.card).padding(horizontal = 10.dp, vertical = 7.dp)) {
+        Row {
+            Text(Virtual.short(id), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp), color = Palette.muted, maxLines = 1)
+            Text(unit, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp), color = Palette.muted, maxLines = 1)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                text, style = Mono.copy(fontSize = with(LocalDensity.current) { size.toSp() }, lineHeight = 1.1.em), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                color = if (id == Virtual.BOOST && (value ?: 0.0) > 0) Palette.warn else Palette.ink,
+            )
+        }
+        if (fit.height >= WITH_RANGE) {
+            Text("${fmtLive(min, unit)} … ${fmtLive(max, unit)}", style = Mono.copy(fontSize = 11.sp, lineHeight = 14.sp), color = Palette.muted, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun LiveRow(short: String, name: String, unit: String, value: Double?, min: Double?, max: Double?, trace: Color?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,14 +237,11 @@ private fun LiveRow(short: String, name: String, unit: String, value: Double?, m
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(short, style = Mono.copy(fontSize = 15.sp), fontWeight = FontWeight.Bold, color = if (unsupported) Palette.muted else Palette.ink)
+                Text(short, style = Mono.copy(fontSize = 15.sp), fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(8.dp))
-                Text(name, style = MaterialTheme.typography.labelSmall, color = Palette.muted, maxLines = 1)
+                Text(name, style = MaterialTheme.typography.labelSmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(
-                if (unsupported) "not supported by this ECU" else "${fmtLive(min, unit)} … ${fmtLive(max, unit)}",
-                style = Mono.copy(fontSize = 11.sp), color = Palette.muted,
-            )
+            Text("${fmtLive(min, unit)} … ${fmtLive(max, unit)}", style = Mono.copy(fontSize = 11.sp), color = Palette.muted)
         }
         Text(fmtLive(value, unit), style = Mono.copy(fontSize = 22.sp), fontWeight = FontWeight.SemiBold)
         Text(" $unit", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.width(44.dp))
@@ -200,36 +287,33 @@ private fun MultiChart(st: LiveController.State, modifier: Modifier) {
     }
 }
 
+/** Which values to show. A preset is one tap; ticks are applied with Done, or by closing the sheet. */
 @Composable
-private fun PidPicker(vm: MainViewModel, selected: List<Int>, supported: Set<Int>?, onDone: () -> Unit) {
+private fun PidPicker(vm: MainViewModel, selected: List<Int>, onDone: () -> Unit) {
     var sel by remember { mutableStateOf(selected) }
+    val ids = remember { vm.live.pickable() }
+    DisposableEffect(Unit) { onDispose { if (sel != selected && sel.isNotEmpty()) vm.live.select(sel) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live values", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.live.select(sel); onDone() }) { Text("Done") }
+            Text("Values", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDone) { Text("Done") }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(vm.live.presets) { (name, ids) ->
-                AssistChip(onClick = { sel = ids }, label = { Text(name) }, modifier = Modifier.heightIn(min = 44.dp))
+            items(vm.live.presets) { (name, preset) ->
+                AssistChip(onClick = { sel = preset; onDone() }, label = { Text(name) }, modifier = Modifier.heightIn(min = 44.dp))
             }
         }
-        if (supported == null) Text("Start live data once to see which PIDs this ECU supports.", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
         LazyColumn(Modifier.heightIn(max = 520.dp)) {
-            items(vm.live.pickable) { id ->
-                val ok = supported?.let { sup -> Virtual.needs(id).any { it in sup } } ?: true
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                        sel = if (id in sel) sel - id else sel + id
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = id in sel, onCheckedChange = { sel = if (it) sel + id else sel - id })
+            items(ids) { id ->
+                val toggle = { sel = if (id in sel) sel - id else sel + id }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = id in sel, onCheckedChange = { toggle() })
                     Text(
                         if (id < 0x100) "%02X".format(id) else "calc",
                         style = Mono.copy(fontSize = 12.sp), color = Palette.muted, modifier = Modifier.width(38.dp),
                     )
                     Column(Modifier.weight(1f)) {
-                        Text(Virtual.short(id), style = Mono.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold, color = if (ok) Palette.ink else Palette.muted)
+                        Text(Virtual.short(id), style = Mono.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold)
                         Text(Virtual.name(id), style = MaterialTheme.typography.labelSmall, color = Palette.muted)
                     }
                     Text(Virtual.unit(id), color = Palette.muted, style = MaterialTheme.typography.labelMedium)

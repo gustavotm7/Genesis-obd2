@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.obd.ObdService
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Above this the engine runs; the starter alone turns it at 150–300 rpm. */
+internal const val RUNNING_RPM = 400.0
 
 internal fun f0(v: Double?) = v?.let { "%.0f".format(Locale.US, it) } ?: "–"
 internal fun f1(v: Double?) = v?.let { "%.1f".format(Locale.US, it) } ?: "–"
@@ -24,7 +28,7 @@ data class Readout(val label: String, val value: String, val severity: Severity?
 data class Check(val title: String, val text: String)
 
 /** What a step asks for, in a form the demo car can act on. */
-enum class Ask { ENGINE_OFF, CRANK, IDLE, HOLD_2500, LOADS_ON, SWAP_COIL, COLD_START, PULL, DRIVE }
+enum class Ask { ENGINE_OFF, CRANK, IDLE, HOLD_2500, REV, LOADS_ON, SWAP_COIL, COLD_START, PULL, DRIVE }
 
 /** What the screen shows while a test runs. */
 data class StepView(
@@ -138,6 +142,18 @@ abstract class Workflow(
         } finally {
             waiting = null
         }
+    }
+
+    /** Waits for a running engine at 80 °C. One that does not report its temperature is taken as warm. */
+    protected suspend fun awaitWarm(obd: ObdService, index: Int) = await(
+        sample = { obd.readLive(listOf(0x0C, 0x05)).mapValues { it.value.value } },
+        seen = { v -> (v[0x0C] ?: 0.0) > RUNNING_RPM && (v[0x05] ?: 99.0) >= 80 },
+    ) { v ->
+        val off = v != null && (v[0x0C] ?: 0.0) <= RUNNING_RPM
+        StepView(
+            index, if (off) "Start the engine" else "Warming up", if (off) "" else "Goes on by itself at 80 °C.",
+            big = "${f0(v?.get(0x05))} °C", secondary = "Measure now", ask = Ask.IDLE,
+        )
     }
 
     /**

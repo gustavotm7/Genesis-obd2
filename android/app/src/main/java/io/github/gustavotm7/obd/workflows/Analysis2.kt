@@ -1,11 +1,6 @@
 package io.github.gustavotm7.obd.workflows
 
-import java.util.Locale
 import kotlin.math.abs
-
-private fun f0(v: Double) = "%.0f".format(Locale.US, v)
-private fun f1(v: Double) = "%.1f".format(Locale.US, v)
-private fun f2(v: Double) = "%.2f".format(Locale.US, v)
 
 /** Key on, engine off readings, averaged. Null = not supported or not read. */
 data class KoeoReadings(
@@ -66,6 +61,7 @@ object SensorSanity {
             else Finding(Severity.WARN, "MAF reads ${f2(it)} g/s with no air flowing", "A contaminated or failing MAF sensor reads an offset.")
         }
         if (out.isEmpty()) out += Finding(Severity.INFO, "No sensor data to compare")
+        else if (out.all { it.severity == Severity.OK }) out.add(0, Finding(Severity.OK, "The sensors agree"))
         return out.sorted()
     }
 }
@@ -117,12 +113,11 @@ data class PullSample(
 object PullAnalysis {
     fun evaluate(s: List<PullSample>): List<Finding> {
         val wot = s.filter { (it.tps ?: 0.0) >= 70 }
-        if (wot.size < 5) return listOf(Finding(Severity.WARN, "No full-throttle pull recorded", "Floor it in 3rd gear from ~2 000 rpm to near the limiter while recording."))
+        if (wot.size < 5) return listOf(Finding(Severity.WARN, "No full-throttle pull recorded", "Floor it in 3rd gear from ~2,000 rpm to near the limiter while recording."))
         val out = mutableListOf<Finding>()
         fun boost(x: PullSample) = (x.map - x.baro) / 100
         val peak = wot.maxBy { boost(it) }
         val peakBar = boost(peak)
-        out += Finding(Severity.INFO, "Peak boost ${f2(peakBar)} bar at ${f0(peak.rpm)} rpm")
         wot.firstOrNull { boost(it) >= 0.9 * peakBar }?.let { out += Finding(Severity.INFO, "90 % of peak boost by ${f0(it.rpm)} rpm") }
         val end = wot.last()
         val taper = if (peakBar > 0.2) (peakBar - boost(end)) / peakBar else 0.0
@@ -147,6 +142,8 @@ object PullAnalysis {
             out += if (rise > 15) Finding(Severity.WARN, "Intake air rose ${f0(rise)} °C during the pull", "Intercooler heat soak: let it cool and compare runs at the same IAT.")
             else Finding(Severity.OK, "Intake air ${f0(iats.first())} → ${f0(iats.last())} °C")
         }
+        val fine = out.none { it.severity == Severity.BAD || it.severity == Severity.WARN }
+        out.add(0, Finding(if (fine) Severity.OK else Severity.INFO, "Peak boost ${f2(peakBar)} bar at ${f0(peak.rpm)} rpm"))
         return out.sorted()
     }
 }
@@ -161,36 +158,6 @@ object DriveCycleHints {
         monitor.startsWith("EGR") -> "Decelerations from 70–90 km/h with the throttle closed"
         monitor.startsWith("Secondary air") -> "Cold start, idle 2–3 min"
         else -> "Normal mixed driving"
-    }
-}
-
-/** Before vs after a repair. */
-object RepairDiff {
-    fun evaluate(before: Map<String, Set<String>>, after: Map<String, Set<String>>, cleared: Boolean): List<Finding> {
-        val out = mutableListOf<Finding>()
-        val systems = (before.keys + after.keys).distinct()
-        var anyBack = false
-        var anyNew = false
-        for (sys in systems) {
-            val b = before[sys].orEmpty()
-            val a = after[sys].orEmpty()
-            val gone = b - a
-            val back = a.intersect(b)
-            val new = a - b
-            if (gone.isNotEmpty()) out += Finding(Severity.OK, "$sys: ${gone.joinToString()} gone")
-            if (back.isNotEmpty()) {
-                anyBack = true
-                out += Finding(
-                    if (cleared) Severity.BAD else Severity.WARN,
-                    "$sys: ${back.joinToString()} " + if (cleared) "came back" else "still stored (not cleared)",
-                    if (cleared) "The fault is still there: the repair did not fix it, or there is a second cause." else "",
-                )
-            }
-            if (new.isNotEmpty()) { anyNew = true; out += Finding(Severity.WARN, "$sys: new ${new.joinToString()}") }
-        }
-        if (before.values.all { it.isEmpty() } && after.values.all { it.isEmpty() }) out += Finding(Severity.OK, "No codes before or after")
-        else if (!anyBack && !anyNew) out += Finding(Severity.OK, "Repair verified: no codes returned")
-        return out.sorted()
     }
 }
 

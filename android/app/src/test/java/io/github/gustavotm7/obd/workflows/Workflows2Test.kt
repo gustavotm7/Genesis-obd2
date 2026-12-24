@@ -1,23 +1,8 @@
 package io.github.gustavotm7.obd.workflows
 
-import io.github.gustavotm7.obd.diag.AbsDiagnostics
-import io.github.gustavotm7.obd.diag.ModuleScanner
-import io.github.gustavotm7.obd.elm.ElmSession
-import io.github.gustavotm7.obd.log.SessionLogger
-import io.github.gustavotm7.obd.obd.ObdService
-import io.github.gustavotm7.obd.transport.DemoTransport
-import io.github.gustavotm7.obd.vehicles.Vehicles
-import io.github.gustavotm7.obd.wheels.WheelMonitor
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.file.Files
 
 class Analysis2Test {
     private fun top(f: List<Finding>) = f.first()
@@ -61,15 +46,6 @@ class Analysis2Test {
         assertEquals("No full-throttle pull recorded", top(PullAnalysis.evaluate(pull(0.79, false).map { it.copy(tps = 20.0) })).title)
     }
 
-    @Test fun repairDiff() {
-        val before = mapOf("Engine" to setOf("P0301", "P0171"), "ABS / ESC (7D1)" to setOf("C1513"))
-        val fixed = RepairDiff.evaluate(before, mapOf("Engine" to emptySet(), "ABS / ESC (7D1)" to emptySet()), cleared = true)
-        assertTrue(fixed.any { it.title == "Repair verified: no codes returned" })
-        val back = RepairDiff.evaluate(before, mapOf("Engine" to setOf("P0301"), "ABS / ESC (7D1)" to emptySet()), cleared = true)
-        assertEquals("Engine: P0301 came back", top(back).title)
-        assertTrue(RepairDiff.evaluate(before, mapOf("Engine" to setOf("P0420")), cleared = true).any { it.title == "Engine: new P0420" })
-    }
-
     @Test fun wheelDrive() {
         assertTrue(top(WheelDriveAnalysis.evaluate(listOf(104.0), 12.0, 20.0, emptyList())).title == "RL fault reproduced at 104 km/h")
         assertTrue(top(WheelDriveAnalysis.evaluate(emptyList(), 35.0, 25.0, emptyList())).title.startsWith("No fault in 35.0 km"))
@@ -79,79 +55,5 @@ class Analysis2Test {
     @Test fun driveCycleHints() {
         assertTrue(DriveCycleHints.hint("Evaporative system").contains("Cold start"))
         assertTrue(DriveCycleHints.hint("O2 sensor heater").contains("idle"))
-    }
-}
-
-/** The new workflows end to end on demo cars. */
-class Workflows2RunTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    private fun connect(t: DemoTransport): Pair<ElmSession, SessionLogger> = runBlocking {
-        val log = SessionLogger(Files.createTempDirectory("wf2").toFile(), "GenesisBK2")
-        val s = ElmSession(scope, log)
-        s.connect(t, Vehicles.GenesisBK2)
-        s to log
-    }
-
-    private suspend fun drive(wf: Workflow, scale: Double = 0.05, onStep: (StepView) -> UserAction = { UserAction.Primary }): List<Finding> {
-        wf.timeScale = scale
-        wf.start(scope)
-        return withTimeout(90_000) {
-            var lastPrompt: StepView? = null
-            while (!wf.state.value.done) {
-                val st = wf.state.value.step
-                if (st != null && st.primary != null && st !== lastPrompt) {
-                    lastPrompt = st
-                    wf.act(onStep(st))
-                }
-                delay(20)
-            }
-            wf.state.value.findings ?: error(wf.state.value.error ?: "no findings")
-        }
-    }
-
-    @Test fun sensorSanityNoticesTheRunningEngine() = runBlocking {
-        val (s, log) = connect(DemoTransport(responseDelayMs = 3))
-        val f = drive(SensorSanityWorkflow(ObdService(s, log, Vehicles.GenesisBK2)))
-        assertEquals("The engine is running", f.first().title) // the demo engine idles at 800 rpm
-        s.disconnect()
-    }
-
-    @Test fun afterRepairOnTheFaultedCar() = runBlocking {
-        val (s, log) = connect(DemoTransport(responseDelayMs = 3, faults = true))
-        var absCleared = false
-        val f = drive(AfterRepairWorkflow(ObdService(s, log, Vehicles.GenesisBK2), ModuleScanner(s, log, Vehicles.GenesisBK2), Vehicles.GenesisBK2) { absCleared = true })
-        assertTrue(f.map { it.title }.toString(), f.any { it.title == "Repair verified: no codes returned" })
-        assertTrue(f.any { it.title.startsWith("Engine: P0301, P0171 gone") || it.title.startsWith("Engine: P0171, P0301 gone") })
-        assertTrue(absCleared)
-        s.disconnect()
-    }
-
-    @Test fun readinessDriveStopsWithWhatIsLeft() = runBlocking {
-        val (s, log) = connect(DemoTransport(responseDelayMs = 3))
-        val f = drive(ReadinessDriveWorkflow(ObdService(s, log, Vehicles.GenesisBK2)), scale = 0.001)
-        assertTrue(f.map { it.title }.toString(), f.any { it.title == "Evaporative system still incomplete" })
-        s.disconnect()
-    }
-
-    @Test fun wheelSensorDriveWithoutFault() = runBlocking {
-        val (s, log) = connect(DemoTransport(responseDelayMs = 3, speedKmh = 110.0))
-        val wheels = WheelMonitor(scope, s, log, Vehicles.GenesisBK2, 2.0, windowMs = 700)
-        val f = drive(WheelSensorWorkflow(wheels, AbsDiagnostics(s, log, Vehicles.GenesisBK2)), scale = 0.0015)
-        assertTrue(f.map { it.title }.toString(), f.first().title.startsWith("No fault, but only"))
-        assertTrue(!wheels.isRunning)
-        s.disconnect()
-    }
-
-    @Test fun warmUpAndTurboPullRunToTheEnd() = runBlocking {
-        val (s, log) = connect(DemoTransport(responseDelayMs = 3))
-        val obd = ObdService(s, log, Vehicles.GenesisBK2)
-        // Demo coolant sits at 50 °C: recorded briefly, not warm.
-        val w = drive(WarmUpWorkflow(obd), scale = 0.004)
-        assertTrue(w.map { it.title }.toString(), w.any { it.title.startsWith("Coolant 50 → 50 °C") })
-        // The demo idles at 15 % throttle: no pull.
-        val t = drive(TurboPullWorkflow(obd, Vehicles.GenesisBK2), scale = 0.05)
-        assertEquals("No full-throttle pull recorded", t.first().title)
-        s.disconnect()
     }
 }

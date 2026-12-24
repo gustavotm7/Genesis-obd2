@@ -1,6 +1,8 @@
 package io.github.gustavotm7.obd.diag
 
 import io.github.gustavotm7.obd.elm.ElmSession
+import io.github.gustavotm7.obd.elm.LinkLostException
+import io.github.gustavotm7.obd.elm.NotConnectedException
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.obd.ObdService
@@ -8,15 +10,27 @@ import io.github.gustavotm7.obd.safety.CommandGuard
 import io.github.gustavotm7.obd.safety.GuardDecision
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
+/** Result of reading or clearing codes on a module. */
+data class DiagResult(
+    val ok: Boolean,
+    val codes: List<Dtc> = emptyList(),
+    /** "KWP" or "UDS": which service answered. */
+    val protocol: String? = null,
+    val message: String,
+    val raw: List<String> = emptyList(),
+)
+
 /**
- * Talks to one diagnostic module on 11-bit CAN by its request/response IDs (e.g. 7D1/7D9), with
- * KWP2000 first and UDS as the fallback. Read-only apart from [clearCodes], which the caller
- * must confirm with the user. Each call takes the adapter exclusively, sets headers off, CAN
- * auto formatting on, the request header and a receive filter on the response ID, and
- * re-initialises the adapter afterwards.
+ * Talks to diagnostic modules on CAN by their request/response IDs (e.g. 7D1/7D9), with KWP2000
+ * first and UDS as the fallback, or the other way round for a module known to use UDS. Read-only
+ * apart from [clearCodes], which the caller must confirm with the user. Each call takes the
+ * adapter exclusively, sets headers off, CAN auto formatting on, the request header and a receive
+ * filter on the response ID, and re-initialises the adapter afterwards. That setting up takes
+ * longer than reading codes, so several modules can share one turn.
  */
 class ModuleClient(
     private val session: ElmSession,
@@ -30,48 +44,112 @@ class ModuleClient(
     /** What one identification read returned. */
     data class Ident(val label: String, val request: String, val text: String)
 
-    private suspend fun <T> withModule(
-        req: String,
-        resp: String,
-        timeoutHex: String? = null,
-        block: suspend ElmSession.AdapterLink.() -> T,
-    ): T = session.exclusive {
-        try {
-            val setup = listOf("ATH0", "ATCAF1") + listOfNotNull(if (req.length == 8) switchTo29() else null) +
-                addressing(req, resp) + listOfNotNull(timeoutHex?.let { "ATST$it" })
-            for (c in setup) {
-                val r = exec(c)
-                if (!r.isOk) throw IOException("Setup failed: $c → ${r.text}")
+    /** A module to read, and the service it answered before ("KWP" or "UDS"): that one is tried first. */
+    data class Target(val address: Address, val protocol: String? = null)
+
+    /**
+     * The adapter, set up for modules. [address] points it at one of them.
+     *
+     * It waits [timeoutHex] (ATST, 4 ms steps) for a reply, and as long after it in case more comes.
+     * The wait is fixed unless [adaptive]: the adapter's own adaptive timing learns from the last
+     * module, and would give up too early on a slower one that comes after it.
+     */
+    private inner class Turn(private val link: ElmSession.AdapterLink, private val timeoutHex: String, private val adaptive: Boolean) {
+        private val normal = restore()
+        private var on29 = false
+        private var slow = false
+
+        suspend fun setUp(c: String) {
+            val r = link.exec(c)
+            if (!r.isOk) throw IOException("Setup failed: $c → ${r.text}")
+        }
+
+        suspend fun waitNormally() {
+            link.exec(if (adaptive) "ATAT1" else "ATAT0")
+            link.exec("ATST$timeoutHex")
+            slow = false
+        }
+
+        /** For the rest of this module only: [address] goes back to the normal wait. */
+        suspend fun waitLonger(hex: String) {
+            link.exec("ATAT0")
+            link.exec("ATST$hex")
+            slow = true
+        }
+
+        suspend fun address(a: Address) {
+            if (slow) waitNormally()
+            val sw = if (a.is29 != on29) switchTo29() else null
+            if (sw != null) {
+                // The same bus with the other frame size: ATSP7 / ATSP9, and back to the car's own protocol.
+                setUp(if (a.is29) sw else normal.last { it.startsWith("ATSP") })
+                on29 = a.is29
             }
-            block()
+            for (c in addressing(a.req, a.resp)) setUp(c)
+        }
+
+        /** The reply's bytes (null when there was none), and its text for messages. */
+        suspend fun message(cmd: String, timeoutMs: Long = 3000): Pair<List<Int>?, String> {
+            var r = link.exec(cmd, timeoutMs)
+            var msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+            if (IsoTp.isPending(msg)) {
+                // The module asked for more time than the adapter waits: ask again with the longest
+                // timeout (about 1 s). Repeating a read or a code clear does no harm.
+                waitLonger("FF")
+                r = link.exec(cmd, timeoutMs)
+                msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+            }
+            return msg to r.text.ifEmpty { r.error?.text ?: "" }
+        }
+    }
+
+    private suspend fun <T> turn(timeoutHex: String = WAIT, adaptive: Boolean = false, block: suspend Turn.() -> T): T = session.exclusive {
+        try {
+            Turn(this, timeoutHex, adaptive).run {
+                for (c in listOf("ATH0", "ATCAF1")) setUp(c)
+                waitNormally()
+                block()
+            }
         } finally {
-            // Back to the normal state (clears ATCRA, ATCP, ATST), even if the scan was stopped.
+            // Back to the normal state (ATD clears ATCRA, ATCP, ATST and ATAT), even if the scan was stopped.
             withContext(NonCancellable) { for (c in restore()) exec(c) }
         }
     }
 
+    private suspend fun <T> withModule(req: String, resp: String, timeoutHex: String = WAIT, adaptive: Boolean = false, block: suspend Turn.() -> T): T =
+        turn(timeoutHex, adaptive) { address(Address(req, resp)); block() }
+
     /**
-     * Identification, then codes, in one adapter setup (instead of one setup each), for scans.
-     * Read-only.
+     * Reads the codes of several modules in one turn of the adapter. [onStart] and [onResult] are
+     * called for each. A module that fails does not stop the others; a lost link does.
      */
-    suspend fun inspect(req: String, resp: String, readCodes: Boolean): Triple<String?, List<Ident>, DiagResult?> = withModule(req, resp) {
-        val (protocol, ident) = identifyHere(req)
-        val codes = if (readCodes) logged(req, "module_read") { readCodesHere() } else null
-        Triple(protocol ?: codes?.protocol, ident, codes)
+    suspend fun readCodes(targets: List<Target>, onStart: (Address) -> Unit = {}, onResult: (Address, DiagResult) -> Unit) {
+        turn {
+            for (t in targets) {
+                onStart(t.address)
+                onResult(t.address, logged(t.address.req, "module_read") { address(t.address); readCodesHere(t.protocol) })
+            }
+        }
     }
 
-    private suspend fun ElmSession.AdapterLink.message(cmd: String, timeoutMs: Long = 3000): Pair<List<Int>?, String> {
-        var r = exec(cmd, timeoutMs)
-        var msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
-        if (IsoTp.isPending(msg)) {
-            // The module asked for more time than the adapter waits: ask again with the longest
-            // timeout (about 1 s). Repeating a read or a code clear does no harm.
-            exec("ATSTFF")
-            r = exec(cmd, timeoutMs)
-            msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+    /** Part number, software version, name and VIN of several modules, in one turn of the adapter. */
+    suspend fun identify(targets: List<Target>, onResult: (Address, String?, List<Ident>) -> Unit) {
+        turn {
+            for (t in targets) {
+                val (protocol, ident) = try {
+                    address(t.address)
+                    identifyHere(t.address.req, t.protocol)
+                } catch (e: IOException) {
+                    if (fatal(e)) throw e
+                    null to emptyList()
+                }
+                onResult(t.address, protocol, ident)
+            }
         }
-        return msg to r.text.ifEmpty { r.error?.text ?: "" }
     }
+
+    /** The link is gone: nothing else can be read either. */
+    private fun fatal(e: Throwable) = e is LinkLostException || e is NotConnectedException || e is CancellationException
 
     /**
      * Sends read-only [requests] (services 21 and 22) one after the other. [onReply] gets the reply
@@ -79,7 +157,8 @@ class ModuleClient(
      */
     suspend fun readBlocks(req: String, resp: String, requests: List<String>, onReply: (String, List<Int>?) -> Boolean) {
         require(requests.all { it.take(2) in setOf("21", "22") && CommandGuard.check(it) is GuardDecision.Allowed }) { "Only reads (21, 22) are allowed" }
-        withModule(req, resp) {
+        // Hundreds of requests to one module: here the adapter may learn how quick it is.
+        withModule(req, resp, timeoutHex = "32", adaptive = true) {
             for (r in requests) if (!onReply(r, message(r).first)) break
         }
     }
@@ -93,50 +172,57 @@ class ModuleClient(
     }
 
     /** Part number, software version, VIN… whatever the module answers, KWP then UDS. */
-    suspend fun identify(req: String, resp: String): Pair<String?, List<Ident>> = withModule(req, resp) { identifyHere(req) }
+    suspend fun identify(req: String, resp: String): Pair<String?, List<Ident>> = withModule(req, resp) { identifyHere(req, null) }
 
-    private suspend fun ElmSession.AdapterLink.identifyHere(req: String): Pair<String?, List<Ident>> {
+    private suspend fun Turn.identifyHere(req: String, known: String?): Pair<String?, List<Ident>> {
         val out = mutableListOf<Ident>()
         var protocol: String? = null
-        for ((cmd, label) in KWP_IDS) {
-            val (m, _) = message(cmd)
-            if (m != null && m.size > 2 && m[0] == 0x5A) {
-                protocol = "KWP"
-                out += Ident(label, cmd, text(m.drop(2)))
-            }
-        }
-        if (out.isEmpty()) {
-            for ((cmd, label) in UDS_IDS) {
-                val (m, _) = message(cmd)
-                if (m != null && m.size > 3 && m[0] == 0x62) {
-                    protocol = "UDS"
-                    out += Ident(label, cmd, text(m.drop(3)))
+        suspend fun ask(service: String, ids: List<Pair<String, String>>, positive: Int, echo: Int) {
+            for ((cmd, label) in ids) {
+                val m = message(cmd).first ?: continue
+                if (m.size > echo && m[0] == positive) {
+                    protocol = service
+                    out += Ident(label, cmd, text(m.drop(echo)))
                 }
             }
         }
+        if (known != "UDS") ask("KWP", KWP_IDS, 0x5A, 2)
+        if (out.isEmpty()) ask("UDS", UDS_IDS, 0x62, 3)
+        if (out.isEmpty() && known == "UDS") ask("KWP", KWP_IDS, 0x5A, 2)
         logger.log(Source.DIAG, id = req, name = "identify", rawHex = out.joinToString(" | ") { "${it.label}: ${it.text}" }, value = protocol ?: "")
         return protocol to out
     }
 
     suspend fun readCodes(req: String, resp: String, tag: String): DiagResult = logged(req, "${tag}_read") {
-        withModule(req, resp) { readCodesHere() }
+        withModule(req, resp) { readCodesHere(null) }
     }
 
-    private suspend fun ElmSession.AdapterLink.readCodesHere(): DiagResult {
-        val (kwpMsg, kwpText) = message("18 00 FF 00")
-        Dtc.parseKwp(kwpMsg ?: emptyList())?.let {
-            return DiagResult(true, it, "KWP", if (it.isEmpty()) "No codes stored" else "${it.size} code(s)", listOf(kwpText))
+    /**
+     * KWP2000 18, then UDS 19 02; the other way round for a module that answered UDS before. A module
+     * that said nothing is asked once more with a longer wait, before it counts as not read.
+     */
+    private suspend fun Turn.readCodesHere(known: String?): DiagResult {
+        val raw = mutableListOf<String>()
+        val refusals = LinkedHashMap<String, String>()
+        for (patient in listOf(false, true)) {
+            if (patient) waitLonger(LONG_WAIT)
+            var refused = false
+            for (service in if (known == "UDS") listOf("UDS", "KWP") else listOf("KWP", "UDS")) {
+                val (msg, text) = message(if (service == "KWP") "18 00 FF 00" else "19 02 FF")
+                raw += text
+                val codes = if (service == "KWP") Dtc.parseKwp(msg ?: emptyList()) else Dtc.parseUds(msg ?: emptyList())
+                if (codes != null) return DiagResult(true, codes, service, if (codes.isEmpty()) "No codes stored" else "${codes.size} code(s)", raw)
+                refusals[service] = describe(msg, text)
+                refused = refused || msg?.firstOrNull() == 0x7F
+            }
+            if (refused) break
         }
-        val (udsMsg, udsText) = message("19 02 FF")
-        Dtc.parseUds(udsMsg ?: emptyList())?.let {
-            return DiagResult(true, it, "UDS", if (it.isEmpty()) "No codes stored" else "${it.size} code(s)", listOf(kwpText, udsText))
-        }
-        return DiagResult(false, message = "No valid reply. KWP: ${describe(kwpMsg, kwpText)} · UDS: ${describe(udsMsg, udsText)}", raw = listOf(kwpText, udsText))
+        return DiagResult(false, message = "No valid reply. " + refusals.entries.joinToString(" · ") { (service, why) -> "$service: $why" }, raw = raw)
     }
 
     /** Erases the module's codes. The caller must have asked the user to confirm. */
     suspend fun clearCodes(req: String, resp: String, tag: String): DiagResult = logged(req, "${tag}_clear") {
-        withModule(req, resp) {
+        withModule(req, resp, LONG_WAIT) {
             val (kwpMsg, kwpText) = message("14 FF 00")
             if (kwpMsg?.firstOrNull() == 0x54) return@withModule DiagResult(true, protocol = "KWP", message = "Codes cleared", raw = listOf(kwpText))
             val (udsMsg, udsText) = message("14 FF FF FF")
@@ -149,6 +235,7 @@ class ModuleClient(
         val result = try {
             block()
         } catch (e: Exception) {
+            if (fatal(e)) throw e
             DiagResult(false, message = e.message ?: e.javaClass.simpleName)
         }
         logger.log(
@@ -171,6 +258,12 @@ class ModuleClient(
     }
 
     companion object {
+        /** 100 ms. A module has 50 ms to answer, or to ask for more time (ISO 15765, ISO 14229). */
+        private const val WAIT = "19"
+
+        /** 400 ms: for a module that is slower than it may be, and for clearing. */
+        private const val LONG_WAIT = "64"
+
         /**
          * Adapter commands that address one module: 11-bit IDs directly; 29-bit IDs
          * (18DAxxF1 / 18DAF1xx) with the priority byte set separately (ATCP), as the ELM327 needs.

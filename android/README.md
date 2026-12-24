@@ -7,42 +7,46 @@ OBDCheck BLE, an ELM327 v1.5 clone). The plan for the first public version is in
 [`docs/mvp_plan.md`](../docs/mvp_plan.md).
 The web wheel tool at the repository root (`index.html`) is separate and unchanged.
 
-## MVP: how it works
+## How it works
 
-Built for people who know cars: dense screens, raw data visible, few taps.
+Built for people who know cars: dense screens, raw data visible, few taps. The taps for the everyday jobs are
+a test (`TapBudgetTest`), so a new feature cannot make them longer. Counted from the car page, connected:
 
-| Workflow | Taps |
+| Job | Taps |
 |---|---|
-| Read every code in the car | **0**: the app reconnects to the last adapter at launch and scans all systems on connect |
-| See a code's meaning, status bits, freeze frame | 1 (tap the code) |
-| Clear all codes and verify | 2 (Clear all → confirm; it re-reads automatically) |
-| Clear one system | 2 (Clear on that system → confirm) |
-| Live data | 1 (open Live: polling starts; leaving stops it) |
-| Graph a value | 1 per value (tap its row, up to 4 traces) |
-| Change the PID list | 2 (PIDs → preset or ticks → Done) |
-| Share a full health report | 1 (PDF or Text on Codes) |
+| See every code in the car | **0**: the app connects to the last adapter when it starts, and scans by itself |
+| Read only some ECUs | 1 for each, then **Scan**; or hold one to read it at once |
+| Clear all codes | 2 (Clear, and one question) |
+| Clear one ECU | 2 (the small Clear beside it, and one question) |
+| Codes before and after a repair | 3 (Clear, yes, Scan all) |
+| Report as PDF | 2 |
+| Battery and charging | 3 |
+| Misfire test, from the code | 2 |
+| Fuel trims | 2 |
+| Live data | 1 |
 | Report a problem | 2 (connection chip → Report a problem) |
 
 **Tabs**
-- **Overview:** check-engine light, code count per system, readiness, battery; Scan all systems,
-  Live data; VIN, protocol, adapter; wheel monitor verdict (Genesis).
-- **Codes:** every DTC from the engine (stored / pending / permanent) and every module found,
-  grouped by system with address and protocol. Each code shows its description (vehicle-specific,
-  then ~140 generic SAE codes, else what the code structure says), status pills (Active, Stored,
-  Pending, Lamp) and the raw status byte. Tap for the detail sheet: decoded status bits, freeze
-  frame (engine), module part number, web search.
-- **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated
-  boost and power ≈; value, min … max per row; up to 4 traces on one 60 s chart, each on its own
-  scale like scope channels. Every value is logged.
-- **Tools:** guided workflows (Check a car, Find a fault, Performance), instruments, and the
-  advanced tools (custom PIDs, terminal, CAN explorer, link speed).
-- **Logs:** session CSVs: view, share, delete; analyse and replay on cars with a wheel mapping.
-- **Connection** (the chip at the top right): adapters, demo and recorded drives, the two workflow
-  switches (reconnect at launch, scan on connect), and the vehicle.
+- **Car:** check-engine light, readiness, VIN; one tile for each ECU with its number of codes, a tick, or a "?"
+  when it could not be read; below them the codes, grouped by ECU, with the test that fits the code beside it. The
+  bar at the bottom scans, clears and opens the report.
+  - **Choosing ECUs:** tap one or more tiles, also before anything was scanned or while a scan runs. The page,
+    Scan and Clear are then only about these. On a car that was never searched the app offers the usual ones and
+    goes straight to where the car's maker puts them.
+  - **Tap a code** for its status bits, freeze frame, part number and a web search.
+  - **Car details:** protocol, adapter, readiness monitors, every ECU with part number, which ones the automatic
+    scan reads, search of the whole car, recalls, own code descriptions.
+- **Live:** your PID list (saved per vehicle), presets (Essentials, Fuel, Turbo), calculated boost and power ≈;
+  value, min … max per row; up to 4 traces on one 60 s chart, each on its own scale like scope channels. Every
+  value is logged.
+- **Tools:** guided tests and instruments in a grid, sorted by the part of the car they are about.
+- **Logs:** session CSVs: view, share, delete (with Undo); analyse and replay on cars with a wheel mapping.
+- **Connection** (the chip at the top right): adapters, demo and recorded drives, the two switches (connect when
+  the app starts, scan when connected), and the vehicle.
 
-The demo adapter now has faults to work with: engine P0301 (stored, check-engine light on, freeze
-frame) and P0171 (pending), ESC C1513, plus the RL wheel fault at 105 km/h in the lap. Clearing
-removes them like on a car. Its engine values follow the lap, so live graphs move.
+The demo adapter has faults to work with: engine P0301 (stored, check-engine light on, freeze frame) and P0171
+(pending), ESC C1513, plus the RL wheel fault at 105 km/h in the lap. Clearing removes them like on a car. Its
+engine values follow the lap, so live graphs move; in a guided test it does what the test asks for.
 
 ## Getting the APK on your phone
 
@@ -106,12 +110,15 @@ app/src/main/java/io/github/gustavotm7/obd/
   wheels/     PulseSpeedCalculator, FaultDetector (onset / latched / stall / deviation),
               DriveReport, WheelMonitor, LogAnalysis
   diag/       IsoTp (ELM multi-frame), Dtc (KWP/UDS decoding), ModuleClient (any module, KWP/UDS),
-              ModuleScanner (all-module scan), ModuleStore, DtcDescriptions, AbsDiagnostics
+              ModuleScanner (chosen, known or all modules), ModuleStore, DtcDescriptions, EcuKind (what an
+              ECU looks after, and where makers put it), Ecu (one ECU with its codes from every service),
+              ClearedCodes (what came back after clearing)
   control/    One controller per area: what the buttons do and what the screens show. Lives as long
               as the app process. AppControllers creates them and resets them on a new connection;
               Poller makes sure only one loop reads the car
-  workflows/  Guided procedures and their analysis
-  report/     Inspection report (sections, PDF)
+  workflows/  Guided tests (they move on when the car shows that a step is done) and their analysis;
+              DemoPerson does the person's part on the demo car
+  report/     Inspection (what the data means), the report as text and PDF
   support/    Crash record, problem report, removal of private data, CarRecord (a car's replies as a file)
   procedures/ Recorder and player for active procedures; simulated car only, not in the release build
   track/      Tracks, lap timer
@@ -124,10 +131,35 @@ app/src/main/java/io/github/gustavotm7/obd/
   bt/         BLE scanner, paired devices, permissions
   obd/        Pids (SAE J1979 decoders), Readiness, ObdService (live, codes, freeze frame, VIN),
               LiveReader (any mix of values in one read), CustomPid (formulas, trust), Obdb (import)
-  ui/         The screens (Compose). MainViewModel only hands them the controllers
+  ui/         The screens (Compose). MainViewModel only hands them the controllers. Symbols: one line drawing
+              for each ECU and tool; Tools: the grid's entries, and which one fits a code
 ```
 
 ## Changelog
+
+### One car page, a grid of tools, tests that move on by themselves
+
+Why and what: [docs/simplify_findings.md](../docs/simplify_findings.md). Tested on simulated cars only so far.
+
+- **Car** replaces Overview and Codes. Every ECU has a tile with its own symbol; its codes from OBD-II, KWP2000 and
+  UDS are listed once.
+- **Choose what to read:** tap ECUs and scan only those, whether or not the car was ever scanned. Hold a tile to read
+  it at once. A running scan makes way.
+- **Clear one ECU** with the small button beside it, the chosen ones, or all. One question; the codes and the freeze
+  frame go into the log first. When only the engine is chosen, the gearbox keeps its codes. Clearing does not wait
+  for a running scan, which goes on afterwards. Permanent codes are not offered for clearing.
+- **What came back:** after clearing, every scan is compared with what was there before, also days later. An ECU that
+  was not read again is named, never counted as repaired. This replaces the after-repair check.
+- **One report** replaces the health report and the pre-purchase check. It uses the scan that was just made and reads
+  only what is missing.
+- **Tools** is a grid, sorted by the part of the car. Explanations are behind "?". A code shows the test that fits it.
+- **Guided tests** start at once and move on when engine speed, voltage or pedal show that a step is done. There is a
+  button only where the car cannot tell, and Skip.
+- **First connection:** Android's question comes at once and the search starts by itself. The VIN look-up asks only the
+  first time. Deleting a log can be undone.
+- **More reliable module reads:** the adapter waits a fixed time for each ECU instead of guessing from the last one, and
+  asks a silent one again with a longer wait. The usual places are read first, so ABS and airbag codes do not wait
+  for the whole search.
 
 ### Closing the gaps, first part
 

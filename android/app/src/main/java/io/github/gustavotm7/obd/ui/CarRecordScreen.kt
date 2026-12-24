@@ -47,20 +47,8 @@ fun CarRecordScreen(vm: MainViewModel, onConnect: () -> Unit) {
         }
         SectionCard {
             Label("Car record")
-            Text(
-                if (scan.scanned) "${scan.modules.size} modules scanned" else "Scan all systems first",
-                color = if (scan.scanned) Palette.ink else Palette.warn,
-            )
-            Text(
-                "Every read-only reply of this session, as a text file. The last 6 characters of the VIN are left out.",
-                color = Palette.muted, style = MaterialTheme.typography.bodySmall,
-            )
             Spacer(Modifier.height(6.dp))
-            if (scan.scanned) {
-                BigButton("Share car record", { scope.launch { vm.records.write()?.let { shareFiles(context, listOf(it), "text/plain") } } }, enabled = idle)
-            } else {
-                BigButton("Scan all systems", { vm.diag.scan() }, enabled = idle)
-            }
+            BigButton("Share car record", { scope.launch { vm.records.write()?.let { shareFiles(context, listOf(it), "text/plain") } } }, enabled = idle)
         }
     }
 }

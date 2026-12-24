@@ -3,20 +3,18 @@ package io.github.gustavotm7.obd.diag
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.report.Inspection
+import io.github.gustavotm7.obd.report.InspectionData
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import io.github.gustavotm7.obd.workflows.Finding
-import io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow
 import io.github.gustavotm7.obd.workflows.Severity
-import io.github.gustavotm7.obd.workflows.UserAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,37 +41,33 @@ class TrustTest {
 
         init { runBlocking { session.connect(t, profile) } }
 
-        suspend fun prePurchase(): List<Finding> {
-            val wf = PrePurchaseWorkflow(obd, scanner, profile)
-            wf.start(scope)
-            return withTimeout(60_000) {
-                while (!wf.state.value.done) {
-                    if (wf.state.value.step?.primary != null) wf.act(UserAction.Primary)
-                    delay(10)
-                }
-                wf.state.value.findings ?: error(wf.state.value.error ?: "no findings")
-            }
+        /** What a report says about this car. */
+        suspend fun report(): List<Finding> {
+            val vin = obd.vin()
+            val codes = obd.codes()
+            val ecus = Ecus.of(codes, 1, scanner.scan(everyKnownModule = true), complete = true)
+            return Inspection.evaluate(InspectionData(vinEcu = vin, ecus = ecus, readiness = obd.readiness()))
         }
     }
 
-    private fun demo(car: DemoCar = DemoCar.VW_11BIT, faults: Boolean = false, unanswered: Set<String> = emptySet(), slow: Boolean = false) =
-        DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = faults, car = car, unanswered = unanswered, slowModules = slow)
+    private fun demo(car: DemoCar = DemoCar.VW_11BIT, faults: Boolean = false, unanswered: Set<String> = emptySet(), slow: Boolean = false, late: Boolean = false) =
+        DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = faults, car = car, unanswered = unanswered, slowModules = slow, lateModules = late)
 
     @Test fun engineThatDoesNotAnswerIsNotClean() = runBlocking {
-        val f = Rig(demo(DemoCar.HONDA_29BIT, unanswered = setOf("03"))).prePurchase()
-        assertFalse(f.joinToString("\n"), f.any { it.severity == Severity.OK && it.title.startsWith("No fault codes") })
-        assertTrue(f.joinToString("\n"), f.any { it.severity == Severity.WARN && it.title.contains("could not be read") && it.title.contains("Engine") })
+        val f = Rig(demo(DemoCar.HONDA_29BIT, unanswered = setOf("03"))).report()
+        assertFalse(f.joinToString("\n"), f.any { it.severity == Severity.OK && it.title.startsWith("No codes") })
+        assertTrue(f.joinToString("\n"), f.any { it.severity == Severity.WARN && it.title.startsWith("Could not be read") && it.title.contains("Engine") })
     }
 
     @Test fun unreadReadinessIsNotComplete() = runBlocking {
-        val f = Rig(demo(unanswered = setOf("0101"))).prePurchase()
+        val f = Rig(demo(unanswered = setOf("0101"))).report()
         assertFalse(f.any { it.title.startsWith("All readiness monitors complete") })
         assertTrue(f.any { it.severity == Severity.WARN && it.title.startsWith("Readiness could not be read") })
     }
 
     @Test fun moduleThatDoesNotAnswerIsNamed() = runBlocking {
-        val f = Rig(demo(DemoCar.HONDA_29BIT, unanswered = setOf("1902FF", "1800FF00"))).prePurchase()
-        assertFalse(f.any { it.severity == Severity.OK && it.title.startsWith("No fault codes") })
+        val f = Rig(demo(DemoCar.HONDA_29BIT, unanswered = setOf("1902FF", "1800FF00"))).report()
+        assertFalse(f.any { it.severity == Severity.OK && it.title.startsWith("No codes") })
         assertTrue(f.joinToString("\n"), f.any { it.severity == Severity.WARN && it.title.contains("VSA") })
     }
 
@@ -91,6 +85,16 @@ class TrustTest {
         assertTrue(r.scanner.clearCodes(abs).ok)
     }
 
+    /** A module that is slower than it should be is asked again with a longer wait, instead of being called unread. */
+    @Test fun aLateModuleGetsASecondChance() = runBlocking {
+        val r = Rig(demo(late = true))
+        val found = r.scanner.scan().associate { it.req to it.codes!! }
+        val inTime = Rig(demo()).scanner.scan().associate { it.req to it.codes!! }
+        assertEquals(inTime.mapValues { it.value.ok }, found.mapValues { it.value.ok })
+        assertEquals(listOf("C1012"), found.getValue("713").codes.map { it.code })
+        assertEquals("quick again for the engine", 800.0, r.obd.readLive(listOf(0x0C))[0x0C]!!.value, 0.0)
+    }
+
     @Test fun makerCodesKeepTheirMaker() {
         DtcDescriptions.useFor(io.github.gustavotm7.obd.vin.Brand.HYUNDAI_KIA, emptyMap())
         assertTrue(Dtc("C1207", 0xE8, Dtc.Protocol.KWP).description!!.startsWith("RL wheel speed sensor"))
@@ -104,7 +108,7 @@ class TrustTest {
         val vin = r.obd.vin()
         r.scanner.scan()
         r.store.setSelected(vin, Address("713", "77D"), false)
-        val f = r.prePurchase()
+        val f = r.report()
         assertTrue("an unticked module's code must still count", f.any { it.detail.contains("C1012") })
     }
 

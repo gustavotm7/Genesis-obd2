@@ -1,114 +1,214 @@
 package io.github.gustavotm7.obd.ui
 
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import io.github.gustavotm7.obd.MainActivity
-import org.junit.Assert.assertTrue
-import org.junit.Rule
+import androidx.compose.ui.test.performTouchInput
+import io.github.gustavotm7.obd.control.WorkflowId
+import io.github.gustavotm7.obd.diag.EcuKind
+import io.github.gustavotm7.obd.diag.Ecus
+import io.github.gustavotm7.obd.transport.DemoCar
+import io.github.gustavotm7.obd.workflows.Ask
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * The real app on a small phone (320 dp wide), no adapter connected: every tool opens from the
- * Tools tab without crashing and shows its main control. Runs on the JVM with Robolectric.
- */
+/** On a small phone (320 dp wide): every page opens and shows its main control. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w320dp-h640dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class ScreensSmokeTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
-
-    /** The app object outlives a test, so leave it as it was found: not connected, no tool open. */
-    @org.junit.After fun reset() {
-        val vm = rule.activity.let { a -> androidx.lifecycle.ViewModelProvider(a)[MainViewModel::class.java] }
-        rule.runOnUiThread { vm.openTool(null); vm.customPids.closeCandidates(); vm.connection.disconnect() }
-        rule.waitUntil(10_000) { vm.session.state.value == io.github.gustavotm7.obd.elm.SessionState.Disconnected }
-        kotlinx.coroutines.runBlocking { vm.diag.newConnection() } // and nothing scanned
-    }
-
-    private fun openTools() {
-        rule.onNodeWithText("Tools", useUnmergedTree = true).performClick()
-        rule.waitForIdle()
-    }
-
-    private fun shows(text: String) =
-        assertTrue("expected '$text'", rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty())
-
-    @Test fun everyToolOpens() {
-        openTools()
+class ScreensSmokeTest : ScreenRig() {
+    @Test fun everyToolOpensWithItsHelp() {
+        tap("Tools")
         val expected = mapOf(
-            ToolId.MONITORS to "Connect",
-            ToolId.CUSTOM_PIDS to "Add PID",
-            ToolId.CAPTURE to "Seconds before",
-            ToolId.LINK to "Response digit",
-            ToolId.TERMINAL to "Terminal ready",
-            ToolId.PERFORMANCE to "Go to Connect",
+            ToolId.MONITORS to "Connect", ToolId.CUSTOM_PIDS to "Add PID", ToolId.CAPTURE to "Seconds before",
+            ToolId.LINK to "Response digit", ToolId.TERMINAL to "Terminal ready", ToolId.PERFORMANCE to "Go to Connect",
         )
-        val vm = rule.activity.let { a -> androidx.lifecycle.ViewModelProvider(a)[MainViewModel::class.java] }
-        for (t in ToolId.shown(vm.wheels.supported)) {
-            rule.onNode(hasScrollAction()).performScrollToNode(hasText(t.title))
-            rule.onNodeWithText(t.title).performClick()
-            rule.waitForIdle()
+        for (t in vm.tools().filter { it.page != null }) {
+            tap(t.label)
             shows("‹ Tools")
-            expected[t]?.let(::shows)
-            rule.onNodeWithText("‹ Tools").performClick()
-            rule.waitForIdle()
+            expected[t.page]?.let(::shows)
+            tap("?")
+            shows(t.help.take(30))
+            tap("Close")
+            tap("‹ Tools")
         }
     }
 
+    /** The grid with every tool there is, as the Genesis profile shows it. */
+    @Test fun everyTileOpensItsTool() {
+        val opened = mutableListOf<Tool>()
+        rule.runOnUiThread { rule.activity.setContent { ObdTheme { ToolGrid(Tools.all) { opened += it } } } }
+        rule.waitForIdle()
+        shot("28-all-tools")
+        for (t in Tools.all) tap(t.label)
+        assertEquals(Tools.all, opened)
+    }
+
     @Test fun customPidDialogValidates() {
-        openTools()
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText(ToolId.CUSTOM_PIDS.title))
-        rule.onNodeWithText(ToolId.CUSTOM_PIDS.title).performClick()
-        rule.onNodeWithText("Add PID").performClick()
-        rule.onNodeWithText("Save").performClick()
+        tap("Tools")
+        tap("Custom PIDs")
+        tap("Add PID")
+        tap("Save")
         shows("Give it a name")
     }
 
-    /** A stranger's first minute: start card, demo car, scan, codes, and the way to report a problem. */
+    /** A stranger's first minute: start card, demo car, codes with the test that fits, one ECU chosen. */
     @Test fun firstRunToCodes() {
         shows("Start here")
         shot("1-first-run")
-        rule.onNodeWithText("Try a demo car").performClick()
-        rule.waitUntil(60_000) { rule.onAllNodesWithText("Last scan", substring = true).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Scanning…").fetchSemanticsNodes().isEmpty() }
+        tap("Try a demo car")
+        rule.waitUntil(60_000) { idle() }
+        rule.waitForIdle()
         shows("Demo data: not a real car")
-        shot("2-overview")
-        rule.onNodeWithText("Codes  ›").performClick()
-        rule.waitForIdle()
         shows("P0301")
-        shot("3-codes")
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText("C1012", substring = true))
-        openTools()
-        shows("CHECK A CAR")
-        shot("4-tools")
-        rule.onNodeWithText("Logs", useUnmergedTree = true).performClick()
-        rule.waitForIdle()
-        shot("5-logs")
+        shot("2-car")
+        rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("C1012", substring = true))
+        shot("3-car-scrolled")
+
+        // One ECU chosen: the page is about this one.
+        tap("ABS / ESC", whole = false)
+        shows("1 of 7 ECUs chosen")
+        assertFalse(has("P0301"))
+        shows("C1012")
+        shows("Scan ABS / ESC")
+        shot("4-chosen")
+        tap("Show all")
+        shows("P0301")
+
+        tap("P0301", whole = false)
+        shows("FREEZE FRAME")
+        shot("5-code")
+        tap("Close")
+        tap("Tools")
+        shows("Engine")
+        shot("6-tools")
+        tap("Logs")
+        shot("7-logs")
     }
 
-    /** The new tools with a scanned demo car: record, value finder, procedures. */
+    @Test fun beforeTheFirstScan() {
+        vm.diag.autoScan.set(false)
+        vm.connection.connectDemo(DemoCar.VW_11BIT)
+        rule.waitUntil(20_000) { vm.diag.scan.value.let { it.vin != null && it.busy == null } }
+        rule.waitForIdle()
+        for (k in EcuKind.USUAL) shows(k.label)
+        shows("Tap: choose")
+        shot("8-not-scanned")
+        tap("Airbag")
+        tap("Steering")
+        shows("Scan 2 ECUs")
+        shot("9-two-chosen")
+        tap("Scan 2 ECUs")
+        rule.waitUntil(20_000) { idle() }
+        rule.waitForIdle()
+        shows("No codes in Airbag, Steering")
+        assertEquals(setOf("712", "715"), vm.diag.scan.value.modules.map { it.req }.toSet())
+    }
+
+    /** Holding a tile reads this ECU at once, also while the whole car is being read. */
+    @Test fun holdingATileReadsOneEcu() {
+        vm.diag.autoScan.set(false)
+        vm.connection.connectDemo(DemoCar.VW_11BIT)
+        rule.waitUntil(20_000) { vm.diag.scan.value.let { it.vin != null && it.busy == null } }
+        tap("Scan all")
+        rule.onNodeWithText("ABS / ESC").performTouchInput { longClick() }
+        rule.waitUntil(20_000) { idle() }
+        rule.waitForIdle()
+        shows("1 of ")
+        shows("C1012")
+        shows("Scan ABS / ESC")
+        assertFalse("the engine is not on this page now", has("P0301"))
+    }
+
+    /** With the phone's text at its largest, fewer tiles stand side by side and every name can still be read. */
+    @Test fun largeText() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        rule.activityRule.scenario.recreate()
+        connected(DemoCar.VW_11BIT)
+        for (l in listOf("Engine", "Gearbox", "ABS / ESC", "Airbag")) shows(l)
+        shows("Scan all")
+        shot("25-large-car")
+        tap("Tools")
+        shows("Monitor tests")
+        shot("26-large-tools")
+        tap("Car")
+        tap("Report")
+        rule.waitUntil(60_000) { vm.reports.state.value.let { it.busy == null && it.extra != null } }
+        rule.waitForIdle()
+        shot("27-large-report")
+    }
+
+    @Test fun detailsAndReport() {
+        connected(DemoCar.VW_11BIT)
+        tap("Car details")
+        shows("VW group")
+        shot("10-details")
+        rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Search the whole car", substring = true))
+        shot("11-details-ecus")
+        tap("‹ Car")
+        tap("Report")
+        rule.waitUntil(60_000) { vm.reports.state.value.let { it.busy == null && it.extra != null } }
+        rule.waitForIdle()
+        shows("4 codes in 3 ECUs")
+        shows("Codes were cleared recently")
+        shot("12-report")
+        tap("‹ Car")
+    }
+
+    @Test fun clearingAsksOnceAndCompares() {
+        connected()
+        tap("Clear 3")
+        shows("Clear 3 codes?")
+        shows("saved in the log first")
+        shot("13-clear")
+        tap("Clear 3 codes")
+        rule.waitUntil(30_000) { vm.diag.scan.value.let { it.busy == null && it.cleared != null } }
+        rule.waitForIdle()
+        shows("nothing came back so far")
+        shot("14-cleared")
+    }
+
+    @Test fun guidedTestPages() {
+        connected()
+        vm.workflows.timeScale = 0.2
+        for ((id, ask, name) in listOf(Triple(WorkflowId.BATTERY, null, "15-battery"), Triple(WorkflowId.MISFIRE, Ask.SWAP_COIL, "16-misfire"), Triple(WorkflowId.FUEL_TRIMS, Ask.HOLD_2500, "17-trims"))) {
+            rule.runOnUiThread { vm.open(Tools.of(id)) }
+            if (id == WorkflowId.BATTERY) tap("Tools")
+            val w = vm.workflows.running.value!!.workflow
+            rule.waitUntil(60_000) { w.state.value.step.let { if (ask == null) it?.primary == "Loads are on" else it?.ask == ask } }
+            rule.waitForIdle()
+            shot(name)
+        }
+        rule.waitUntil(60_000) { vm.workflows.running.value!!.workflow.state.value.done }
+        rule.waitForIdle()
+        shows("unmetered air")
+        shot("18-result")
+    }
+
+    /** The tools for unknown values with a scanned demo car: record, value finder, procedures. */
     @Test fun carKnowledgeTools() {
-        val vm = rule.activity.let { a -> androidx.lifecycle.ViewModelProvider(a)[MainViewModel::class.java] }
-        vm.connection.connectDemo()
-        rule.waitUntil(60_000) { vm.diag.scan.value.let { it.lastScanMs != null && it.busy == null } }
-        openTools()
+        connected()
+        tap("Tools")
         fun open(t: ToolId) { rule.runOnUiThread { vm.openTool(t) }; rule.waitForIdle() }
 
         open(ToolId.CAR_RECORD)
-        rule.onNodeWithText("Check adapter").performClick()
+        tap("Check adapter")
         rule.waitUntil(30_000) { vm.records.state.value.let { it.busy == null && it.adapter.isNotEmpty() } }
         rule.waitForIdle()
         shows("Long replies")
         shows("Share car record")
-        shot("6-car-record")
+        shot("20-car-record")
 
         open(ToolId.FINDER)
         rule.runOnUiThread { vm.finder.choose(vm.diag.scan.value.modules.first { it.req == "7D1" }) }
@@ -121,16 +221,16 @@ class ScreensSmokeTest {
         rule.runOnUiThread { vm.finder.capture(false) }
         rule.waitUntil(30_000) { vm.finder.state.value.let { it.busy == null && it.b != null } }
         rule.waitForIdle()
-        shot("7-finder")
+        shot("21-finder")
 
         open(ToolId.CUSTOM_PIDS)
         rule.runOnUiThread { vm.customPids.import("""{"commands":[{"hdr":"7D1","rax":"7D9","cmd":{"21":"01"},"signals":[{"id":"S","name":"Vehicle speed (ESC)","fmt":{"bix":32,"len":8,"max":255,"unit":"kilometersPerHour"}}]}]}""") }
         rule.waitForIdle()
-        rule.onNodeWithText("Try on this car").performClick()
+        tap("Try on this car")
         rule.waitUntil(30_000) { vm.customPids.state.value.let { it.busy == null && it.candidates?.tried == true } }
         rule.waitForIdle()
         shows("Vehicle speed (ESC)")
-        shot("8-obdb")
+        shot("22-obdb")
 
         open(ToolId.PROCEDURES)
         rule.runOnUiThread { vm.procedures.choose(vm.diag.scan.value.modules.first { it.req == "7D1" }); vm.procedures.record(io.github.gustavotm7.obd.procedures.EngineState.RUNNING) }
@@ -140,25 +240,33 @@ class ScreensSmokeTest {
         rule.runOnUiThread { vm.procedures.save("Demo output") }
         rule.waitForIdle()
         shows("Demo output")
-        shot("9-procedures")
+        shot("23-procedures")
     }
 
-    @Test fun problemCanBeReported() {
-        rule.onNodeWithText("Connect", useUnmergedTree = true, substring = false)
-        rule.onAllNodesWithText("Connect")[0].performClick()
-        rule.waitForIdle()
+    @Test fun connectionSheetAndProblemReport() {
+        tap("Connect")
+        shot("24-connect")
         rule.onAllNodes(hasScrollAction())[1].performScrollToNode(hasText("Report a problem"))
         rule.onNodeWithText("Report a problem").performClick()
         rule.waitForIdle()
         shows("What did you do, and what happened?")
     }
 
-    /** Writes a picture of the screen when the PDF_OUT folder is set, to look at the layout. */
-    private fun shot(name: String) {
-        val dir = System.getProperty("pdf.out") ?: return
-        val v = rule.activity.window.decorView
-        val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
-        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
-        java.io.File(dir, "$name.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    @Test fun everyKindOfEcuHasItsOwnSymbol() {
+        assertEquals(EcuKind.entries.size, EcuKind.entries.map { it.symbol }.toSet().size)
+        assertEquals("one symbol per tool", Tools.all.size, Tools.all.map { it.symbol }.toSet().size)
+        assertEquals("one tile per page", ToolId.entries.toSet(), Tools.all.mapNotNull { it.page }.toSet())
+        assertEquals("one tile per guided test", WorkflowId.entries.toSet(), Tools.all.mapNotNull { it.test }.toSet())
+        assertEquals("Misfire", Tools.forCode("P0304")!!.label)
+        assertEquals("Fuel trims", Tools.forCode("P0171")!!.label)
+        assertEquals("Warm-up", Tools.forCode("P0128")!!.label)
+        assertEquals("Sensors", Tools.forCode("P0101")!!.label)
+        assertEquals("Wheel sensor", Tools.forCode("C1207")!!.label)
+        assertEquals("Monitor tests", Tools.forCode("P0420")!!.label)
+        assertEquals(null, Tools.forCode("P0705"))
+        assertEquals(null, Tools.forCode("U0100"))
+        assertEquals("the wheel sensor test needs the Genesis profile", null, vm.toolFor("C1207"))
+        assertEquals(EcuKind.ENGINE, Ecus.kindOf(Ecus.ENGINE))
+        assertEquals(0, rule.onAllNodesWithText("no such text").fetchSemanticsNodes().size)
     }
 }

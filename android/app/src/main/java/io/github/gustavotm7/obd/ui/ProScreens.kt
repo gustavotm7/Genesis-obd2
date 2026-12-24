@@ -86,13 +86,6 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
             KV("Timeout (ATST)", tuning.st?.let { "%02X · %d ms".format(it, it * 4) } ?: "%02X · %d ms (default)".format(ObdService.DEFAULT_ST, ObdService.DEFAULT_ST * 4))
             KV("ECUs on 0100", vm.linkTest.ecuCount?.toString() ?: "not read yet")
         }
-        Text(
-            "With one ECU answering, each request says how many replies to expect, so the adapter stops waiting " +
-                "for more. The app checks this against a plain request first and switches it off by itself if replies " +
-                "go missing. The test below also tries shorter timeouts and keeps the fastest setting that never lost a value. " +
-                "Read-only; run it with the engine idling.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
         if (connectedOrPrompt(vm, onConnect)) {
             BigButton(if (st.running) "Testing…" else "Run speed test", vm.linkTest::run, enabled = !st.running)
         }
@@ -127,11 +120,6 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
 fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
     val st by vm.monitors.state.collectAsStateWithLifecycle()
     ToolColumn {
-        Text(
-            "The engine ECU's own test results with its pass limits (Mode 06), O2 sensor tests on older protocols " +
-                "(Mode 05), and calibration and monitor counts (Mode 09). Read-only.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
         if (connectedOrPrompt(vm, onConnect)) {
             BigButton(st.busy ?: if (st.report == null) "Read monitor tests" else "Read again", vm.monitors::read, enabled = st.busy == null)
         }
@@ -192,11 +180,6 @@ fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
             r.calIds.forEachIndexed { i, c -> KV(if (r.calIds.size > 1) "Cal ID ${i + 1}" else "Cal ID", c, copy = c) }
             r.cvns.forEachIndexed { i, c -> KV(if (r.cvns.size > 1) "CVN ${i + 1}" else "CVN", c, copy = c) }
             if (r.calIds.isEmpty() && r.cvns.isEmpty() && r.ecuName == null) Text("Not reported", color = Palette.muted)
-            Text(
-                "The calibration ID names the ECU software; the CVN is its checksum. A CVN that differs from another car " +
-                    "with the same calibration ID points to modified (tuned) software.",
-                style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-            )
         }
         r.iupr?.let { iu ->
             SectionTitle("Monitor run counts (in-use performance)")
@@ -251,11 +234,6 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     KeepScreenOn(st.armed)
     ToolColumn {
-        Text(
-            "Polls your Live data selection and saves a CSV of the seconds before and after the condition — for faults " +
-                "that only show now and then. It re-arms once the value is back on the other side.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-        )
         SectionCard {
             Row(
                 Modifier.fillMaxWidth().clickable(enabled = !st.armed) { choosing = true }.heightIn(min = 48.dp),
@@ -313,10 +291,6 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
                 }
             }
         }
-        Text(
-            "Values polled: the trigger plus your Live data selection. Fewer values give a faster rate.",
-            style = MaterialTheme.typography.labelSmall, color = Palette.muted,
-        )
     }
     if (choosing) {
         AlertDialog(

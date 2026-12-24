@@ -11,6 +11,7 @@ import io.github.gustavotm7.obd.support.CarRecord
 import io.github.gustavotm7.obd.support.Scrub
 import io.github.gustavotm7.obd.util.text
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,15 +54,17 @@ class RecordController(private val g: AppGraph, private val context: Context, pr
         }
     }
 
-    /** The record of the connected car, after a scan; null (with a message) when there is nothing to record. */
+    /** The record of the connected car: reads what was not read yet, then writes it. Null (with a message) if that fails. */
     suspend fun write(): File? {
         val info = (g.session.state.value as? SessionState.Ready)?.info
-        val scan = diag.scan.value
-        if (info == null || !scan.scanned || scan.busy != null) {
-            _state.update { it.copy(message = "Connect and scan all systems first") }
+        if (info == null) {
+            _state.update { it.copy(message = NOT_CONNECTED) }
             return null
         }
-        return step("Writing the car record…") {
+        return step("Reading what is missing…") {
+            diag.readRest()
+            val scan = diag.scan.value
+            scan.message?.let { throw IOException(it) }
             val checks = _state.value.adapter.ifEmpty { check() }
             val vin = diag.engine.value.vin ?: scan.vin
             val number = g.obd.protocolNumber ?: info.protocolNumber.trim().removePrefix("A")

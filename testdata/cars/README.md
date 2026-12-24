@@ -1,6 +1,6 @@
 # Car records
 
-One `.txt` file per real car, made in the app with **Tools → Adapter check, car record → Share car record**.
+One `.txt` file per real car, made in the app with **Tools → Adapter check → Share car record**.
 Each file holds what the car answered to read-only requests. The last 6 characters of the VIN are left out.
 
 `CarRecordTest.recordsOfRealCars` replays every file here as a simulated car and checks that the scan still

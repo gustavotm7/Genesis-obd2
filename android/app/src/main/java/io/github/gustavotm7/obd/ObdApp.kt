@@ -6,7 +6,7 @@ import android.os.Build
 import io.github.gustavotm7.obd.bt.BluetoothScanner
 import io.github.gustavotm7.obd.can.CanExplorer
 import io.github.gustavotm7.obd.control.AppControllers
-import io.github.gustavotm7.obd.diag.AbsDiagnostics
+import io.github.gustavotm7.obd.diag.ClearedCodes
 import io.github.gustavotm7.obd.diag.DtcDescriptions
 import io.github.gustavotm7.obd.diag.ModuleScanner
 import io.github.gustavotm7.obd.diag.ModuleStore
@@ -54,7 +54,6 @@ class AppGraph(app: Application) {
         }
 
     val wheels = WheelMonitor(scope, session, logger, profile, circumferenceM)
-    val abs = AbsDiagnostics(session, logger, profile)
     val obd = ObdService(
         session, logger, profile,
         initialTuning = LinkTuning.decode(prefs.getString("tuning_${profile.id}", null)),
@@ -88,6 +87,15 @@ class AppGraph(app: Application) {
         prefs.edit().putString("codes_${brand.name}", DtcDescriptions.encodeList(list)).apply()
     }
 
+    private fun clearedKey(vin: String?) = "cleared_" + (vin ?: profile.id)
+
+    /** What was stored when codes were last cleared on this car. */
+    fun clearedCodes(vin: String?): ClearedCodes? = ClearedCodes.decode(prefs.getString(clearedKey(vin), null))
+
+    fun saveClearedCodes(vin: String?, c: ClearedCodes?) {
+        prefs.edit().apply { if (c == null) remove(clearedKey(vin)) else putString(clearedKey(vin), c.encode()) }.apply()
+    }
+
     /** User-defined PIDs, saved per vehicle profile. */
     var customPids: List<CustomPid>
         get() = CustomPids.all
@@ -114,7 +122,8 @@ class AppGraph(app: Application) {
     val controllers = AppControllers(this, app)
 }
 
-class ObdApp : Application() {
+/** Open so that a test can start it with another vehicle. */
+open class ObdApp : Application() {
     lateinit var graph: AppGraph
         private set
     lateinit var support: Support

@@ -164,7 +164,7 @@ object DtcDescriptions {
      * J2012. The full table is in the SAE J2012 digital annex; unlisted values show as hex.
      */
     private val FAILURE_TYPES = mapOf(
-        0x00 to "no subtype", 0x01 to "general electrical failure", 0x02 to "general signal failure",
+        0x01 to "general electrical failure", 0x02 to "general signal failure",
         0x04 to "system internal failure", 0x11 to "circuit short to ground", 0x12 to "circuit short to battery",
         0x13 to "circuit open", 0x14 to "circuit short to ground or open", 0x15 to "circuit short to battery or open",
         0x16 to "circuit voltage below threshold", 0x17 to "circuit voltage above threshold",
@@ -174,7 +174,7 @@ object DtcDescriptions {
         0x92 to "performance or incorrect operation", 0x96 to "component internal failure",
     )
 
-    fun failureType(b: Int?): String? = b?.let { FAILURE_TYPES[it] }
+    fun failureType(b: Int?): String? = b?.takeIf { it != 0 }?.let { FAILURE_TYPES[it] }
 
     /**
      * Reads a code list: one code per line, then a comma, semicolon or tab, then the text

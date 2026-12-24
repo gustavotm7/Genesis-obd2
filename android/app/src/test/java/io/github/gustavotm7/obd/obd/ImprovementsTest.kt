@@ -20,11 +20,11 @@ import java.nio.file.Files
 
 /** Link tuning, Mode 05/06/09, freeze frames, custom PIDs, triggered capture, Wi-Fi address parsing. */
 class ImprovementsTest {
-    private fun connect(faults: Boolean = true, profile: io.github.gustavotm7.obd.vehicles.VehicleProfile = Vehicles.GenesisBK2, tuning: LinkTuning = LinkTuning()):
+    private fun connect(faults: Boolean = true, profile: io.github.gustavotm7.obd.vehicles.VehicleProfile = Vehicles.GenesisBK2, tuning: LinkTuning = LinkTuning(), delayMs: Long = 2):
         Triple<ElmSession, ObdService, SessionLogger> = runBlocking {
         val log = SessionLogger(Files.createTempDirectory("t").toFile(), profile.id)
         val session = ElmSession(CoroutineScope(SupervisorJob() + Dispatchers.Default), log)
-        session.connect(DemoTransport(responseDelayMs = 2, startMonitoring = false, faults = faults), profile)
+        session.connect(DemoTransport(responseDelayMs = delayMs, startMonitoring = false, faults = faults), profile)
         Triple(session, ObdService(session, log, profile, tuning), log)
     }
 
@@ -76,7 +76,7 @@ class ImprovementsTest {
     }
 
     @Test fun speedTestKeepsAFasterCleanSetting() = runBlocking {
-        val (session, obd, _) = connect(faults = false)
+        val (session, obd, _) = connect(faults = false, delayMs = 25) // measures time: at the pace of a real adapter
         val trials = mutableListOf<SpeedTrial>()
         val kept = obd.speedTest(listOf(0x0C, 0x0D, 0x0B), rounds = 6) { trials += it }
         assertTrue(trials.size >= 4)

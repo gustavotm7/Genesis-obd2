@@ -15,7 +15,7 @@ count. "Not tried" means exactly that.
 
 ## Adding a car
 
-1. Connect, then **Tools → Adapter check, car record → Scan all systems → Share car record**.
+1. Connect, then **Tools → Adapter check → Check adapter → Share car record**. It reads what was not read yet.
 2. Read the file. It leaves out the last 6 characters of the VIN.
 3. Put it in [testdata/cars](../testdata/cars) and add a row here. From then on, every build checks that the
    app still finds the same modules on that car.

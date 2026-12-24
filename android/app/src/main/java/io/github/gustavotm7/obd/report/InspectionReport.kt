@@ -1,13 +1,9 @@
 package io.github.gustavotm7.obd.report
 
-import io.github.gustavotm7.obd.diag.Dtc
 import io.github.gustavotm7.obd.diag.DtcDescriptions
-import io.github.gustavotm7.obd.diag.ModuleInfo
-import io.github.gustavotm7.obd.obd.EngineCodes
-import io.github.gustavotm7.obd.obd.MonitorTests
+import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.obd.ObdService
-import io.github.gustavotm7.obd.obd.Readiness
-import io.github.gustavotm7.obd.obd.VehicleInfo
+import io.github.gustavotm7.obd.util.plural
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
 import io.github.gustavotm7.obd.vin.Nhtsa
@@ -17,30 +13,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Everything a report can show; any part may be missing. */
+/** A report: what was read, what it means, and how it was read. */
 data class ReportInput(
-    val title: String,
     val createdMs: Long,
     val profileName: String,
+    val data: InspectionData,
+    /** Worst first. */
+    val findings: List<Finding> = Inspection.evaluate(data),
     val appVersion: String = "",
-    val vinEcu: String? = null,
-    val vinPlate: String? = null,
-    val dashKm: Int? = null,
-    val info: VehicleInfo? = null,
     val protocol: String? = null,
     val adapter: String? = null,
-    val batteryV: Double? = null,
-    val readiness: Readiness? = null,
-    val distanceSinceClearKm: Int? = null,
-    val engine: EngineCodes? = null,
-    val modules: List<ModuleInfo> = emptyList(),
-    val monitors: MonitorTests.Report? = null,
-    /** Pre-purchase verdict, worst first. Empty for a plain health report. */
-    val findings: List<Finding> = emptyList(),
     val recalls: List<Nhtsa.Recall>? = null,
     /** Read from the demo or a replay: the report says so first. */
     val simulated: Boolean = false,
-)
+) {
+    val title: String get() = "Vehicle report"
+}
 
 /** One block of a report section. */
 sealed interface Line {
@@ -61,28 +49,13 @@ object InspectionReport {
 
     fun sections(r: ReportInput): List<Section> = listOfNotNull(
         if (r.simulated) Section("Demo data", listOf(Line.Item(Severity.WARN, "Not a real car", "Made with the demo adapter or a replay."))) else null,
-        summary(r), vehicle(r), codes(r), readiness(r), monitors(r), recalls(r),
+        Section("Verdict", r.findings.map { Line.Item(it.severity, it.title, it.detail) }),
+        vehicle(r), codes(r.data), readiness(r.data), monitors(r.data), parts(r.data), recalls(r),
     )
 
-    private fun summary(r: ReportInput): Section {
-        if (r.findings.isNotEmpty()) return Section("Verdict", r.findings.map { Line.Item(it.severity, it.title, it.detail) })
-        val engineCount = r.engine?.all?.size ?: 0
-        val moduleCount = r.modules.sumOf { it.codes?.codes?.size ?: 0 }
-        val total = engineCount + moduleCount
-        val unread = (if (r.engine?.storedRead == false) 1 else 0) + r.modules.count { it.codes?.ok != true && !it.obdEcu }
-        val systems = (if (engineCount > 0) 1 else 0) + r.modules.count { (it.codes?.codes?.size ?: 0) > 0 }
-        val line = when {
-            r.engine == null && r.modules.isEmpty() -> Line.Para("Nothing read yet.", Severity.INFO)
-            total == 0 && unread > 0 -> Line.Item(Severity.WARN, "No fault codes found, but $unread system(s) could not be read", "They are listed under Fault codes.")
-            total == 0 -> Line.Item(Severity.OK, "No fault codes", "Engine and ${r.modules.size} module(s) read.")
-            else -> Line.Item(Severity.BAD, "$total fault code(s) in $systems system(s)", "Engine and ${r.modules.size} module(s) read.")
-        }
-        val mil = r.readiness?.let { if (it.milOn) Line.Item(Severity.BAD, "Check-engine light is on") else null }
-        return Section("Summary", listOfNotNull(line, mil))
-    }
-
     private fun vehicle(r: ReportInput): Section {
-        val vin = r.vinEcu
+        val d = r.data
+        val vin = d.vinEcu
         val lines = mutableListOf<Line>()
         lines += Line.Kv("Profile", r.profileName)
         vin?.let { v ->
@@ -90,71 +63,52 @@ object InspectionReport {
             ObdService.modelYear(v)?.let { lines += Line.Kv("Model year", it.toString()) }
             lines += Line.Kv("VIN (engine ECU)", v)
         }
-        r.vinPlate?.takeIf { it.isNotBlank() }?.let { p ->
+        d.vinOnCar?.takeIf { it.isNotBlank() }?.let { p ->
             val sev = when { vin == null -> null; p.equals(vin, true) -> Severity.OK; else -> Severity.BAD }
             lines += Line.Kv("VIN (on the car)", p + when (sev) { Severity.OK -> "  ✓ matches"; Severity.BAD -> "  ≠ engine ECU"; else -> "" }, sev)
         }
         // Modules that store a VIN: list the ones that differ, count the ones that match.
-        val moduleVins = r.modules.mapNotNull { m -> m.ident.firstOrNull { it.label == "VIN" }?.text?.takeIf { it.length == 17 }?.let { m to it } }
-        moduleVins.filter { (_, mv) -> vin != null && mv != vin }.forEach { (m, mv) ->
-            lines += Line.Kv("VIN (${m.name})", "$mv  ≠ engine ECU", Severity.WARN)
+        d.moduleVins.filter { (_, mv) -> vin != null && mv != vin }.forEach { (e, mv) ->
+            lines += Line.Kv("VIN (${e.name})", "$mv  ≠ engine ECU", Severity.WARN)
         }
-        val matching = moduleVins.count { (_, mv) -> vin == null || mv == vin }
-        if (matching > 0) lines += Line.Kv("VIN in modules", "matches in $matching module(s)", Severity.OK)
-        r.dashKm?.let { lines += Line.Kv("Odometer (dash)", "${f0(it.toDouble())} km") }
-        r.info?.odometerKm?.let { lines += Line.Kv("Odometer (engine ECU)", "${f0(it)} km") }
-        r.distanceSinceClearKm?.let { lines += Line.Kv("Since codes cleared", if (it >= 65535) "65,535 km or more" else "${f0(it.toDouble())} km") }
-        r.info?.obdStandard?.let { lines += Line.Kv("OBD standard", it) }
-        r.info?.fuelType?.let { lines += Line.Kv("Fuel", it) }
+        val matching = d.moduleVins.count { (_, mv) -> vin == null || mv == vin }
+        if (matching > 0) lines += Line.Kv("VIN in modules", "matches in $matching", Severity.OK)
+        d.dashKm?.let { lines += Line.Kv("Odometer (dash)", "${f0(it.toDouble())} km") }
+        d.info?.odometerKm?.let { lines += Line.Kv("Odometer (engine ECU)", "${f0(it)} km") }
+        d.distanceSinceClearKm?.let { lines += Line.Kv("Since codes cleared", if (it >= 65535) "65,535 km or more" else "${f0(it.toDouble())} km") }
+        d.info?.obdStandard?.let { lines += Line.Kv("OBD standard", it) }
+        d.info?.fuelType?.let { lines += Line.Kv("Fuel", it) }
         r.protocol?.let { lines += Line.Kv("Protocol", it) }
-        r.batteryV?.let { lines += Line.Kv("Battery", "%.2f V".format(Locale.US, it), if (it < 12.2) Severity.WARN else null) }
+        d.batteryV?.let { lines += Line.Kv("Battery", "%.2f V".format(Locale.US, it), if (it < 12.2) Severity.WARN else null) }
         r.adapter?.let { lines += Line.Kv("Adapter", it) }
         return Section("Vehicle", lines)
     }
 
-    private fun codeLine(d: Dtc, kind: String?): Line.Code {
+    private fun codeLine(f: Ecu.Found): Line.Code {
+        val d = f.dtc
         val desc = (d.description ?: DtcDescriptions.structure(d.code)) +
             (DtcDescriptions.failureType(d.failureType)?.let { " · $it" } ?: "")
-        val tags = listOfNotNull(kind) + d.chips
-        val sev = when {
-            kind == "Pending" -> Severity.WARN
-            d.chips.any { it == "Active" || it == "Confirmed" || it == "Stored" } || kind == "Stored" || kind == "Permanent" -> Severity.BAD
-            else -> Severity.WARN
-        }
-        return Line.Code(d.code + (d.failureType?.let { "-%02X".format(it) } ?: ""), desc, tags, sev)
+        val sev = if (f.tags.any { it in setOf("Active", "Confirmed", "Stored", Ecu.PERMANENT) }) Severity.BAD else Severity.WARN
+        return Line.Code(d.code + (d.failureType?.let { "-%02X".format(it) } ?: ""), desc, f.tags, sev)
     }
 
-    private fun codes(r: ReportInput): Section? {
-        if (r.engine == null && r.modules.isEmpty()) return null
+    private fun address(e: Ecu) = listOfNotNull(e.address?.let { "${it.req}/${it.resp}" }, e.module?.protocol).joinToString(", ").let { if (it.isEmpty()) "" else " ($it)" }
+
+    private fun codes(d: InspectionData): Section? {
+        if (d.ecus.none { it.state == Ecu.State.READ || it.state == Ecu.State.UNREAD }) return null
         val lines = mutableListOf<Line>()
-        val clean = mutableListOf<String>()
-        r.engine?.let { e ->
-            val rows = e.stored.map { codeLine(it, "Stored") } + e.pending.map { codeLine(it, "Pending") } + e.permanent.map { codeLine(it, "Permanent") }
-            if (!e.storedRead) lines += Line.Item(Severity.WARN, "Engine: codes could not be read", "An empty list here does not mean there are none.")
-            if (rows.isEmpty()) { if (e.storedRead) clean += "Engine" } else { lines += Line.Para("Engine (OBD-II)", small = false); lines += rows }
-            e.others.forEach { o ->
-                val orows = o.stored.map { codeLine(it, "Stored") } + o.pending.map { codeLine(it, "Pending") } + o.permanent.map { codeLine(it, "Permanent") }
-                if (orows.isEmpty()) clean += o.name else { lines += Line.Para("${o.name} (OBD-II, ${o.ecu})"); lines += orows }
-            }
+        d.withCodes.forEach { e ->
+            lines += Line.Para(e.name + address(e))
+            lines += e.codes.map(::codeLine)
         }
-        r.modules.forEach { m ->
-            val c = m.codes
-            when {
-                (c == null || !c.ok) && m.obdEcu -> Unit // its codes were read over OBD-II, above
-                c == null || !c.ok -> lines += Line.Item(Severity.WARN, "${m.name} (${m.req}): codes could not be read", c?.message ?: "no reply")
-                c.codes.isEmpty() -> clean += m.name
-                else -> {
-                    lines += Line.Para("${m.name} (${m.req}/${m.resp}${m.protocol?.let { ", $it" } ?: ""})")
-                    lines += c.codes.map { codeLine(it, null) }
-                }
-            }
-        }
-        if (clean.isNotEmpty()) lines += Line.Item(Severity.OK, "No codes: " + clean.joinToString(", "))
+        d.unread.forEach { e -> lines += Line.Item(Severity.WARN, "${e.name}${address(e)}: codes could not be read", e.problem ?: "not asked") }
+        val clean = d.ecus.filter { it.state == Ecu.State.READ && it.codes.isEmpty() }
+        if (clean.isNotEmpty()) lines += Line.Item(Severity.OK, "No codes: " + clean.joinToString { it.name })
         return Section("Fault codes", lines)
     }
 
-    private fun readiness(r: ReportInput): Section? {
-        val rd = r.readiness ?: return null
+    private fun readiness(d: InspectionData): Section? {
+        val rd = d.readiness ?: return null
         val lines = mutableListOf<Line>()
         lines += Line.Kv("Check-engine light", if (rd.milOn) "ON" else "off", if (rd.milOn) Severity.BAD else Severity.OK)
         val done = rd.monitors.filter { it.complete }.map { it.name }
@@ -163,12 +117,12 @@ object InspectionReport {
         return Section("Emissions readiness", lines)
     }
 
-    private fun monitors(r: ReportInput): Section? {
-        val m = r.monitors ?: return null
+    private fun monitors(d: InspectionData): Section? {
+        val m = d.monitors ?: return null
         val lines = mutableListOf<Line>()
         if (m.tests.isNotEmpty() || m.o2.isNotEmpty()) {
             lines += when {
-                m.failed.isNotEmpty() -> Line.Item(Severity.BAD, "${m.failed.size} self-test(s) failing")
+                m.failed.isNotEmpty() -> Line.Item(Severity.BAD, "${plural(m.failed.size, "self-test")} failing")
                 m.close.isNotEmpty() -> Line.Item(Severity.WARN, "All passing, ${m.close.size} close to a limit")
                 else -> Line.Item(Severity.OK, "All ${m.tests.size + m.o2.size} self-test results within limits")
             }
@@ -184,6 +138,15 @@ object InspectionReport {
         m.cvns.forEach { lines += Line.Kv("CVN", it) }
         m.iupr?.let { lines += Line.Kv("Engine starts counted", "${it.ignitions}") }
         return if (lines.isEmpty()) null else Section("Self-tests and software", lines)
+    }
+
+    /** Part numbers and software of the modules that give them: a replaced module shows here. */
+    private fun parts(d: InspectionData): Section? {
+        val lines = d.ecus.mapNotNull { e ->
+            val text = e.module?.ident.orEmpty().filter { it.label != "VIN" && it.label != "System name" }.joinToString(" · ") { it.text }
+            if (text.isEmpty()) null else Line.Kv(e.name + (e.address?.let { " (${it.req})" } ?: ""), text)
+        }
+        return if (lines.isEmpty()) null else Section("Part numbers", lines)
     }
 
     private fun recalls(r: ReportInput): Section? {

@@ -143,6 +143,9 @@ class VinLookupController(private val g: AppGraph) {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** The user agreed to send VINs; asked once. */
+    val agreed = PrefToggle(g.prefs, "vin_lookup_agreed", false)
+
     /** Recalls already looked up for this very VIN, or null. */
     fun recallsFor(vin: String?): List<Nhtsa.Recall>? = _state.value.takeIf { vin != null && it.vin == vin }?.recalls
 

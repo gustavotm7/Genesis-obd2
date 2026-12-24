@@ -18,12 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,23 +47,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.R
-import io.github.gustavotm7.obd.control.WorkflowId
 import io.github.gustavotm7.obd.elm.SessionState
+import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.vin.Brand
 import io.github.gustavotm7.obd.vin.Makes
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    OVERVIEW("Overview", Icons.Filled.Home),
-    CODES("Codes", Icons.Filled.Warning),
-    LIVE("Live", Icons.AutoMirrored.Filled.List),
-    TOOLS("Tools", Icons.Filled.Build),
-    LOGS("Logs", Icons.Filled.DateRange),
+    CAR("Car", Symbols.car),
+    LIVE("Live", Symbols.live),
+    TOOLS("Tools", Symbols.tools),
+    LOGS("Logs", Symbols.logs),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(vm: MainViewModel) {
-    var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
+    var tab by rememberSaveable { mutableStateOf(Tab.CAR) }
+    // A test opened from a code leads back to the codes.
+    var openedFromCar by rememberSaveable { mutableStateOf(false) }
     var showConnection by rememberSaveable { mutableStateOf(false) }
     val state by vm.session.state.collectAsStateWithLifecycle()
 
@@ -85,8 +80,8 @@ fun AppScaffold(vm: MainViewModel) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t },
-                        icon = { Icon(t.icon, contentDescription = null) },
+                        onClick = { tab = t; openedFromCar = false },
+                        icon = { Icon(t.icon, contentDescription = null, Modifier.size(26.dp)) },
                         label = { Text(t.label) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Palette.ink,
@@ -102,22 +97,15 @@ fun AppScaffold(vm: MainViewModel) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                Tab.OVERVIEW -> OverviewScreen(
-                    vm,
-                    onConnect = { showConnection = true },
-                    onScan = { tab = Tab.CODES; vm.diag.scan() },
-                    onCodes = { tab = Tab.CODES },
-                    onLive = { tab = Tab.LIVE },
-                    onPrePurchase = { tab = Tab.TOOLS; vm.workflows.start(WorkflowId.PRE_PURCHASE) },
-                    onWheels = { tab = Tab.TOOLS; vm.openTool(ToolId.WHEELS) },
-                )
-                Tab.CODES -> CodesScreen(vm, onConnect = { showConnection = true })
+                Tab.CAR -> CarTab(vm, onConnect = { showConnection = true }, onTool = { vm.open(it); openedFromCar = true; tab = Tab.TOOLS })
                 Tab.LIVE -> LiveScreen(vm, onConnect = { showConnection = true })
-                Tab.TOOLS -> ToolsScreen(vm, onConnect = { showConnection = true })
+                Tab.TOOLS -> ToolsScreen(vm, onConnect = { showConnection = true }, onClosed = { if (openedFromCar) { openedFromCar = false; tab = Tab.CAR } })
                 Tab.LOGS -> LogScreen(vm)
             }
         }
     }
+
+    ClearDialog(vm)
 
     if (showConnection) {
         ModalBottomSheet(
@@ -137,7 +125,7 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
         SessionState.Disconnected -> Palette.muted to "Connect"
         is SessionState.Connecting -> Palette.warn to "Connecting…"
         is SessionState.Initialising -> Palette.warn to "Initialising…"
-        is SessionState.Ready -> Palette.ok to listOf(state.info.voltage, state.info.transport.substringBefore(" (")).filter { it.isNotBlank() }.joinToString(" · ")
+        is SessionState.Ready -> Palette.ok to state.info.voltage.ifBlank { "Connected" } + if (state.info.simulated) " · Demo" else ""
         is SessionState.Failed -> Palette.bad to "Not connected"
     }
     val scan by vm.diag.scan.collectAsStateWithLifecycle()
@@ -156,7 +144,8 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
                 letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             )
             val title = if (vm.profile.generic) {
-                engine.vin?.let { Makes.brand(it) }?.takeIf { it != Brand.OTHER }?.label
+                val year = engine.vin?.let(ObdService::modelYear)
+                engine.vin?.let { Makes.brand(it) }?.takeIf { it != Brand.OTHER }?.let { listOfNotNull(year?.toString(), it.label).joinToString(" ") }
                     ?: "Any OBD-II car"
             } else {
                 vm.profile.displayName
@@ -175,14 +164,14 @@ private fun TopBar(vm: MainViewModel, state: SessionState, onConnection: () -> U
         ) {
             Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(8.dp))
-            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp))
+            FitText(text, 14.sp, Modifier.widthIn(max = 120.dp))
         }
     }
     // A running module scan shows on every tab as a hairline, so it is never forgotten.
-    val p = scan.progress
+    val p = scan.fraction
     if (scan.busy != null) {
-        if (p != null && p.total > 0) {
-            LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
+        if (p != null) {
+            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
         } else {
             LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Palette.accent, trackColor = Palette.card)
         }

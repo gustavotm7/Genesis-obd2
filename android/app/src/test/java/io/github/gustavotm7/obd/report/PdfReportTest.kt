@@ -3,15 +3,14 @@ package io.github.gustavotm7.obd.report
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.obd.ObdService
+import io.github.gustavotm7.obd.diag.Ecus
+import io.github.gustavotm7.obd.diag.ModuleInfo
 import io.github.gustavotm7.obd.diag.ModuleScanner
 import io.github.gustavotm7.obd.transport.DemoTransport
 import io.github.gustavotm7.obd.vehicles.Vehicles
-import io.github.gustavotm7.obd.workflows.PrePurchaseWorkflow
-import io.github.gustavotm7.obd.workflows.UserAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.file.Files
 
-/** A real pre-purchase check on the demo car, laid out as the PDF report (Robolectric, native graphics). */
+/** A report on the demo car, laid out as the PDF report (Robolectric, native graphics). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36])
@@ -33,27 +32,21 @@ class PdfReportTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val s = ElmSession(scope, log)
         s.connect(DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = true), Vehicles.GenesisBK2)
-        val wf = PrePurchaseWorkflow(ObdService(s, log, Vehicles.GenesisBK2), ModuleScanner(s, log, Vehicles.GenesisBK2), Vehicles.GenesisBK2)
-        wf.start(scope)
-        var findings: List<io.github.gustavotm7.obd.workflows.Finding>? = null
-        repeat(600) {
-            if (findings == null) {
-                val st = wf.state.value
-                st.step?.takeIf { it.primary != null }?.let { step ->
-                    wf.input = if (step.numeric) "30" else "KMHHT6KD4EU100000"
-                    wf.act(UserAction.Primary)
-                }
-                findings = st.findings
-                delay(20)
-            }
-        }
-        val f = findings!!
-        val input = ReportInput(
-            title = "Pre-purchase inspection", createdMs = System.currentTimeMillis(), profileName = Vehicles.GenesisBK2.displayName,
-            appVersion = "test", vinEcu = wf.data?.vinEcu, vinPlate = wf.data?.vinExpected, dashKm = wf.data?.dashKm, info = wf.data?.info,
-            readiness = wf.readinessRead, engine = wf.engineCodes, modules = wf.modulesRead, monitors = wf.data?.monitors, findings = f,
-            batteryV = wf.data?.batteryV, distanceSinceClearKm = wf.data?.distanceSinceClearKm,
+        val obd = ObdService(s, log, Vehicles.GenesisBK2)
+        val scanner = ModuleScanner(s, log, Vehicles.GenesisBK2)
+        val modules = mutableListOf<ModuleInfo>()
+        scanner.identify(scanner.scan()) { modules += it }
+        val pids = obd.readLive(listOf(0x21, 0x30, 0x31, 0x4E)).mapValues { it.value.value.toInt() }
+        val data = InspectionData(
+            vinEcu = obd.vin(), vinOnCar = "KMHHT6KD4EU100000", dashKm = 30, ecus = Ecus.of(obd.codes(), 1, modules, complete = true), readiness = obd.readiness(),
+            distanceSinceClearKm = pids[0x31], warmupsSinceClear = pids[0x30], minutesSinceClear = pids[0x4E], distanceWithMilKm = pids[0x21],
+            batteryV = obd.voltage(), monitors = obd.monitorReport(), info = obd.vehicleInfo(),
         )
+        val input = ReportInput(createdMs = System.currentTimeMillis(), profileName = Vehicles.GenesisBK2.displayName, data = data, appVersion = "test")
+        val titles = input.findings.map { it.title }
+        // The demo car counted 42 km since its code clear: more than the 30 km typed for the dash.
+        assertTrue(titles.toString(), titles.any { it.startsWith("Impossible: 42 km since codes were cleared") })
+        assertTrue(titles.toString(), titles.containsAll(listOf("Codes were cleared recently", "Check-engine light is on", "VIN matches the engine ECU", "3 codes in 2 ECUs")))
         // Robolectric has no PDF engine, so the same drawing goes onto bitmaps (A4 at 2×).
         val outDir = File(System.getProperty("pdf.out") ?: Files.createTempDirectory("pdfout").toString())
         val pages = mutableListOf<android.graphics.Bitmap>()

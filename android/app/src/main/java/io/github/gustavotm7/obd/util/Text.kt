@@ -4,6 +4,9 @@ package io.github.gustavotm7.obd.util
 
 fun Iterable<Int>.hex(separator: String = " "): String = joinToString(separator) { "%02X".format(it) }
 
+/** "1 code", "3 codes". */
+fun plural(n: Int, one: String, many: String = one + "s"): String = "$n ${if (n == 1) one else many}"
+
 /** What to show the user for an exception. */
 val Throwable.text: String get() = message ?: javaClass.simpleName
 

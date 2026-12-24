@@ -1,7 +1,8 @@
 # Findings: making OBD Bench simpler
 
 2026-12-24. Result of steps 1 to 5 of [the research plan](simplify_plan.md). Before-and-after pictures are on a
-separate page for the owner; building starts after the four choices at the end. Step 6, watching testers, is open.
+separate page for the owner. The owner chose on the same day, and it is built (sections 6 to 8). Step 6, watching
+testers, is open.
 
 ## 1. Baseline and target
 
@@ -93,12 +94,46 @@ manuals, so exact screen counts are missing and details can differ per model.
 
 ## 6. Choices for the owner
 
-1. Home: **A** tidied, still two pages; **B** one car page (recommended).
-2. Tools: **A** short list; **B** grid (recommended).
-3. Tests that move on by themselves: yes (recommended) or no.
-4. One report page: yes (recommended) or no.
+1. Home: **A** tidied, still two pages; **B** one car page. Chosen: **B**.
+2. Tools: **A** short list; **B** grid. Chosen: **B**, with a simple line symbol on every tile, maybe one for each
+   ECU, and names that are easy to read.
+3. Tests that move on by themselves. Chosen: **yes**.
+4. One report page. Chosen: **yes**.
+
+Added by the owner: choose some ECUs and read only those, without waiting for a scan; and a small button beside
+each ECU that clears only its codes.
 
 ## 7. Build order
 
 1. Car page with clear, rescan and comparison. 2. Report page. 3. Workflows that move on by themselves.
 4. Tools and help texts. 5. First connection. Each with a maximum number of taps as a test.
+
+## 8. What was built
+
+| Job | Before | Target | Built |
+|---|---|---|---|
+| See the codes | 1 | 0 | 0 |
+| Clear all codes | 3 | 2 | 2 |
+| Clear one ECU | 3 (counted) | – | 2 |
+| Read two chosen ECUs, car not scanned yet | not possible | – | 3 |
+| Report as PDF | 4 | 2 | 2 |
+| Codes before and after a repair | 5 | 3 | 3 |
+| Battery and charging | 6 | 3 | 3 |
+| Misfire, coil swap | 5 | 3 | 2, from the code's own button |
+| Fuel trims | 4 | 2 | 2 |
+| Wheel sensor (C1207) | 6, plus Finish | 3, plus Finish | 3, plus Finish |
+| First connection, new phone | 4 | 3 | 3 (counted, not run) |
+
+The others are run by `TapBudgetTest` and `GenesisProfileTest` on the demo car with every build.
+
+**Different from section 4:**
+
+- The Clear button stays beside each ECU, as the owner asked. Read for one ECU is a long press on its tile.
+- The scan still starts by itself on connecting, because it brings the engine's codes within seconds and nothing has
+  to wait for it: choosing ECUs or clearing codes interrupts it. "Scan when connected" on the connection sheet turns
+  it off; then only the VIN is read.
+- The ECUs offered before the first scan come from where makers usually put them. If one does not answer there, the
+  app says so and does not call it missing.
+
+**Still open:** switching the vehicle profile without a restart; a try-out with real testers; everything above on a
+real car.

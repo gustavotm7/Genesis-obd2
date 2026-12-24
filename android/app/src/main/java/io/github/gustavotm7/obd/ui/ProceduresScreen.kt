@@ -36,8 +36,8 @@ fun ProceduresScreen(vm: MainViewModel, onConnect: () -> Unit) {
         if (st.running != null) BigButton("STOP", vm.procedures::stopPlaying, color = Palette.bad)
         val idle = !st.busy && scan.busy == null
         if (scan.modules.isEmpty()) {
-            Text("Scan all systems first: the list of modules comes from there.", color = Palette.muted)
-            BigButton("Scan all systems", { vm.diag.scan() }, enabled = idle)
+            Text("The list of ECUs comes from a scan.", color = Palette.muted)
+            BigButton("Scan all", { vm.diag.scan() }, enabled = idle)
             return@ToolColumn
         }
         SectionCard {

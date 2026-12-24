@@ -67,7 +67,7 @@ class ProcedureController(private val g: AppGraph, context: Context, private val
 
     /** Listens until [stopRecording] or two minutes. Nothing is sent to the car. */
     fun record(engine: EngineState) = task {
-        val m = _state.value.module ?: return@task
+        val m = diag.identified(_state.value.module ?: return@task)
         val vin = diag.engine.value.vin ?: diag.scan.value.vin
         require(!g.wheels.isRunning) { "Stop the wheel monitor first: both listen to the bus." }
         require(m.req.length == 3 && m.req.take(2) == m.resp.take(2)) { "Recording works on 11-bit modules with neighbouring IDs only" }

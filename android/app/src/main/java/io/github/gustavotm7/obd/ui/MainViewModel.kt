@@ -78,6 +78,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val tool: StateFlow<ToolId?> = _tool.asStateFlow()
     fun openTool(t: ToolId?) { _tool.value = t }
 
+    /** Opens an instrument, or starts a guided test. */
+    fun open(t: Tool) {
+        closeTool()
+        if (t.test != null) workflows.start(t.test) else _tool.value = t.page
+    }
+
+    fun closeTool() {
+        workflows.close()
+        _tool.value = null
+    }
+
     /**
      * Switches vehicle. The session CSV is named after the vehicle and created at app start, so a
      * new vehicle means a new session: the choice is saved and the app restarts.

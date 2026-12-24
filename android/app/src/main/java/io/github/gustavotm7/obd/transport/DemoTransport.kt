@@ -46,6 +46,8 @@ class DemoTransport(
     private val unanswered: Set<String> = emptySet(),
     /** UDS modules answer "response pending" (7F xx 78) first, and the result only within a long timeout. */
     private val slowModules: Boolean = false,
+    /** Modules answer code requests only after 150 ms, later than they may: a short wait gets NO DATA. */
+    private val lateModules: Boolean = false,
     /** Answer exactly what a real car answered (see [CarRecord]), instead of [car]. */
     private val record: CarRecord? = null,
 ) : Transport {
@@ -98,6 +100,7 @@ class DemoTransport(
     private var owedRl = 0.0 // RL pulses held back to simulate a one-frame stall
     private var rlLatched = false // ABS module froze the RL counter after a fault
     private var c1207Stored = false
+    private var p0715Stored = true // the separate gearbox ECU of the other demo cars
     private var c1513Stored = faults
     private val engineStored = if (faults) mutableListOf(0x0301) else mutableListOf()
     private val enginePending = if (faults) mutableListOf(0x0171) else mutableListOf()
@@ -119,6 +122,10 @@ class DemoTransport(
 
     /** Tests: the car is moving after all. Null: [speedKmh] or the scripted lap. */
     @Volatile var demoSpeed: Double? = null
+
+    /** What the person in the demo car does to it: engine off, revs held … Live values as raw bytes, by PID; and the battery. */
+    @Volatile var demoPids: Map<Int, List<Int>> = emptyMap()
+    @Volatile var demoVolts: Double? = null
 
     /** The demo ESC's brake switch and steering angle in degrees, for tests of the value finder. */
     @Volatile var demoBrake = false
@@ -197,8 +204,11 @@ class DemoTransport(
         }
     }
 
-    /** How long the simulated adapter listens for more replies after the last one. */
-    private fun endWaitMs(): Long = if (adaptive == 0) st * 4L else minOf(st * 4L, 45L)
+    /**
+     * How long the simulated adapter listens for more replies after the last one. With a smaller
+     * [responseDelayMs] than the real one (tests), the whole adapter runs faster by the same factor.
+     */
+    private fun endWaitMs(): Long = ((if (adaptive == 0) st * 4L else minOf(st * 4L, 45L)) * minOf(1.0, responseDelayMs / 25.0)).toLong()
 
     /** Returns the full output including the prompt, or null if the adapter stays silent. */
     private fun handle(cmd: String): String? {
@@ -226,7 +236,9 @@ class DemoTransport(
         }
         val replies = ecuReplies(bytes)
         if (replies.isEmpty()) return searching + reply("NO DATA")
-        val pending = slowModules && replies.none { (id, _) -> id == "7E8" || id == "7E9" } && bytes[0] in listOf(0x14, 0x19)
+        val module = replies.none { (id, _) -> id == "7E8" || id == "7E9" } && bytes[0] in listOf(0x14, 0x18, 0x19)
+        if (lateModules && module && st * 4 < 150) return searching + reply("NO DATA")
+        val pending = slowModules && module && bytes[0] != 0x18
         val lines = replies.flatMap { (rxId, payload) ->
             val wait = if (pending) formatIsoTp(rxId, listOf(0x7F, bytes[0], 0x78)) else emptyList()
             wait + if (pending && st < 0x80) emptyList() else formatIsoTp(rxId, payload)
@@ -269,7 +281,7 @@ class DemoTransport(
             a == "Z" || a == "WS" -> { defaults(); "${eol()}${eol()}ELM327 v1.5${eol()}${eol()}>" }
             a == "I" -> reply("ELM327 v1.5")
             a == "@1" -> reply("OBDII to RS232 Interpreter")
-            a == "RV" -> reply("12.4V")
+            a == "RV" -> reply("%.1fV".format(java.util.Locale.US, demoVolts ?: 12.4))
             a == "DP" -> reply((if (auto) "AUTO, " else "") + when (protocol) { "1" -> "SAE J1850 PWM"; "2" -> "SAE J1850 VPW"; "4", "5" -> "ISO 14230-4 (KWP)"; "8" -> "ISO 15765-4 (CAN 11/250)"; "9" -> "ISO 15765-4 (CAN 29/250)"; "6" -> "ISO 15765-4 (CAN 11/500)"; "7" -> "ISO 15765-4 (CAN 29/500)"; "3" -> "ISO 9141-2"; else -> "AUTO" })
             a == "DPN" -> reply(when (protocol) { "0" -> "A0"; else -> (if (auto) "A" else "") + protocol })
             a.startsWith("CP") && a.length == 4 -> { priority = a.substring(2); ok() }
@@ -324,6 +336,9 @@ class DemoTransport(
                     udsModule(it, "5Q0907379", name = "ABS", dtcs = listOf(0x50, 0x12, 0x00, 0x2F, 0x50, 0x13, 0x00, 0x50))
                 },
                 Ecu("710", "77A", false) { udsModule(it, "5Q0907530", name = "Gateway") },
+                Ecu("712", "77C", false) { udsModule(it, "5Q1909144", name = "Steering") },
+                Ecu("715", "77F", false) { udsModule(it, "5Q0959655", name = "Airbag") },
+                Ecu("714", "77E", false) { udsModule(it, "5G1920740", name = "Instrument cluster") },
             )
             // Honda-style 29-bit car: everything on 18DAxxF1 / 18DAF1xx.
             DemoCar.HONDA_29BIT -> listOf(
@@ -342,15 +357,22 @@ class DemoTransport(
         return ecus.filter { e -> (e.req.length == 8) == is29 }
             .filter { e -> if (functional) e.obd else e.req == txHeader }
             .mapNotNull { e -> e.reply(req)?.let { e.resp to it } }
+            .filter { (id, _) -> passes(id) }
+    }
+
+    /** The receive filter (ATCRA), where X stands for any digit. */
+    private fun passes(id: String): Boolean {
+        val f = filter ?: return true
+        return f.length == id.length && f.indices.all { f[it] == 'X' || f[it] == id[it] }
     }
 
     /** A separate transmission ECU: supports PID 00 only, one stored code (P0715). */
     private fun tcmReply(req: List<Int>): List<Int>? = when {
         req == listOf(0x01, 0x00) -> listOf(0x41, 0x00, 0x80, 0x00, 0x00, 0x00)
-        req == listOf(0x03) -> listOf(0x43, 0x01, 0x07, 0x15)
+        req == listOf(0x03) -> if (p0715Stored) listOf(0x43, 0x01, 0x07, 0x15) else listOf(0x43, 0x00)
         req == listOf(0x07) -> listOf(0x47, 0x00)
         req == listOf(0x0A) -> listOf(0x4A, 0x00)
-        req == listOf(0x04) -> listOf(0x44)
+        req == listOf(0x04) -> { p0715Stored = false; listOf(0x44) }
         req[0] == 0x3E -> listOf(0x7E) + req.drop(1)
         else -> null // silent for everything else, like a real TCM on a functional request
     }
@@ -548,7 +570,7 @@ class DemoTransport(
         }
     }
 
-    private fun pid(p: Int): List<Int>? = (if (scripted) scriptedPid(p) else null) ?: when (p) {
+    private fun pid(p: Int): List<Int>? = demoPids[p] ?: (if (scripted) scriptedPid(p) else null) ?: when (p) {
         0x00 -> listOf(0xBE, 0x3F, 0xA8, 0x13)
         0x13 -> listOf(0x03)                 // O2 sensors present: B1S1, B1S2
         // MIL and code count from the stored codes; evap monitor not complete.

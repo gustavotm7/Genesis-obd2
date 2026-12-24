@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.diag
 
+import io.github.gustavotm7.obd.report.InspectionData
 import io.github.gustavotm7.obd.report.InspectionReport
 import io.github.gustavotm7.obd.report.ReportInput
 import io.github.gustavotm7.obd.elm.ElmSession
@@ -59,7 +60,7 @@ class ModuleScanTest {
         val s = session()
         val scanner = ModuleScanner(s, log, Vehicles.GenesisBK2)
         val found = scanner.scan(broadcastIds = Vehicles.GenesisBK2.busIds)
-        assertEquals(listOf("7C6", "7D1", "7D2", "7E0"), found.map { it.req })
+        assertEquals(listOf("7C6", "7D1", "7D2", "7E0"), found.map { it.req }) // sorted, whatever the order of the search
         val byReq = found.associateBy { it.req }
         assertEquals("ABS / ESC", byReq.getValue("7D1").name)
         assertEquals("58920-2M300", byReq.getValue("7D1").partNumber)
@@ -86,7 +87,7 @@ class ModuleScanTest {
             DiagResult(true, Dtc.parseKwp(listOf(0x58, 0x01, 0x52, 0x07, 0xE8))!!, "KWP", "1 code(s)"),
         )
         val airbag = ModuleInfo("7D2", "7DA", "Airbag (SRS)", NameSource.LIKELY, "KWP", emptyList(), DiagResult(true, emptyList(), "KWP", "No codes stored"))
-        val r = InspectionReport.text(ReportInput("Vehicle health report", 0, "Genesis", modules = listOf(esc, airbag)))
+        val r = InspectionReport.text(ReportInput(0, "Genesis", InspectionData(ecus = Ecus.of(null, null, listOf(esc, airbag), complete = true))))
         assertTrue(r, r.contains("C1207"))
         assertTrue(r, r.contains("RL wheel speed sensor: range/performance"))
     }

@@ -5,7 +5,7 @@ import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.control.WorkflowId
 
 /** Instruments with a page of their own. */
-enum class ToolId { MONITORS, WHEELS, PERFORMANCE, TRACK, CAPTURE, CUSTOM_PIDS, FINDER, EXPLORER, TERMINAL, PROCEDURES, CAR_RECORD, LINK }
+enum class ToolId { MONITORS, WHEELS, TRACK, CAPTURE, CUSTOM_PIDS, FINDER, EXPLORER, TERMINAL, PROCEDURES, CAR_RECORD, LINK }
 
 /** The part of the car a tool is about; the grid is sorted by it. */
 enum class ToolGroup(val title: String, val symbol: ImageVector) {
@@ -36,6 +36,12 @@ object Tools {
                 "warm engine. Lean only at idle points to a vacuum leak; lean everywhere to fuel pressure or the air flow sensor.",
         ),
         test(
+            WorkflowId.CATALYST, "Catalyst / O2", Symbols.catalyst, ToolGroup.ENGINE,
+            "For catalyst codes (P0420, P0430) and oxygen sensor codes (P0130 to P0167, and their heaters). First the ECU's own results. Then the warm engine at " +
+                "2,500 rpm: in front of the catalyst the mixture swings, behind a good one the sensor stays calm. Three quick throttle presses show whether the " +
+                "sensors react at all. In neutral or park, with the handbrake on.",
+        ),
+        test(
             WorkflowId.SENSORS, "Sensors", Symbols.sensors, ToolGroup.ENGINE,
             "Ignition on, engine off: sensors that must agree are compared with each other. Manifold pressure with barometric pressure, the temperature " +
                 "sensors among themselves, throttle and air flow at rest. Best after the car has stood for 6 hours.",
@@ -45,14 +51,14 @@ object Tools {
             "Records the coolant temperature from a cold start until 88 °C, at most 25 minutes. A thermostat that is stuck open (P0128) shows as a " +
                 "temperature that stops rising too early.",
         ),
+        test(
+            WorkflowId.READINESS, "Readiness", Symbols.road, ToolGroup.ENGINE,
+            "Watches the emission monitors that are not complete while you drive, with a hint for each. Makers' exact drive cycles differ.",
+        ),
         page(
             ToolId.MONITORS, "Monitor tests", Symbols.limits, ToolGroup.ENGINE,
             "The engine ECU's own test results with their limits (Mode 06; Mode 05 on older protocols), its software (calibration ID and CVN), and how often " +
                 "each monitor ran (Mode 09). A CVN that differs from another car with the same calibration ID means modified software.",
-        ),
-        test(
-            WorkflowId.READINESS, "Readiness", Symbols.road, ToolGroup.ENGINE,
-            "Watches the emission monitors that are not complete while you drive, with a hint for each. Makers' exact drive cycles differ.",
         ),
         test(
             WorkflowId.WHEEL_SENSOR, "Wheel sensor", Symbols.toneRing, ToolGroup.BRAKES,
@@ -60,17 +66,14 @@ object Tools {
         ),
         page(
             ToolId.WHEELS, "Wheel speeds", Symbols.wheel, ToolGroup.BRAKES,
-            "The four wheel speeds from the counters on the CAN bus, with dropouts, a drive report, and the calibration of the tyre size.",
+            "The four wheel speeds from the counters on the CAN bus, with dropouts, a drive report, and the calibration of the tyre size. Runs while this page is " +
+                "open, also with the screen off. After half a kilometre, or a fault, it counts as a drive: then it goes on while you look at another tab, and " +
+                "the result stays until you start a new one.",
         ),
         test(
             WorkflowId.BATTERY, "Battery", Symbols.battery, ToolGroup.ELECTRICAL,
             "Voltage at rest, the lowest while cranking, charging at idle and with loads on. Measured by the adapter at the OBD socket: cheap adapters can be " +
                 "0.1–0.3 V off, so compare once with a multimeter.",
-        ),
-        page(
-            ToolId.PERFORMANCE, "Gauges", Symbols.gauge, ToolGroup.DRIVE,
-            "Boost is manifold pressure minus barometric pressure. Power is an estimate from the air flow, with 30 % thermal efficiency: good for comparing " +
-                "runs, not a dyno figure. 1 CV = 735.5 W.",
         ),
         test(
             WorkflowId.TURBO_PULL, "Turbo pull", Symbols.turbo, ToolGroup.DRIVE,
@@ -123,6 +126,9 @@ object Tools {
     fun of(test: WorkflowId) = all.first { it.test == test }
     fun of(page: ToolId) = all.first { it.page == page }
 
+    /** Oxygen sensor codes outside the P0 range: signal stuck lean or rich, or biased. */
+    private val O2_CODES = setOf("P2195", "P2196", "P2197", "P2198", "P2270", "P2271", "P2272", "P2273", "P2A00", "P2A01", "P2A03", "P2A04")
+
     /** What helps with [code], by the usual meaning of the code. The wheel sensor codes are Hyundai's. */
     fun forCode(code: String): Tool? {
         val p0 = if (code.startsWith("P0")) code.drop(2).toIntOrNull() ?: -1 else -1
@@ -134,7 +140,8 @@ object Tools {
             p0 == 68 || p0 in 100..124 -> of(WorkflowId.SENSORS)
             p0 in 234..238 || p0 == 299 -> of(WorkflowId.TURBO_PULL)
             p0 in 560..563 || p0 in 620..622 -> of(WorkflowId.BATTERY)
-            p0 in 130..161 || p0 in 400..409 || p0 in 420..434 || p0 in 440..459 -> of(ToolId.MONITORS)
+            p0 in 130..167 || p0 in 420..434 || p0 in 30..38 || p0 in 50..58 || code in O2_CODES -> of(WorkflowId.CATALYST)
+            p0 in 400..409 || p0 in 440..459 -> of(ToolId.MONITORS)
             c12 in 6..8 -> of(WorkflowId.WHEEL_SENSOR)
             c12 in 0..11 -> of(ToolId.WHEELS)
             else -> null

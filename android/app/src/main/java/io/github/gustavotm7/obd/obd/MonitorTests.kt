@@ -28,8 +28,18 @@ object MonitorTests {
         val max get() = scale(rawMax)
         val unit get() = scaling?.unit ?: ""
 
-        /** Pass/fail is judged on the raw numbers, so it holds even for an unknown unit. */
-        val passed: Boolean get() = s(rawValue) in s(rawMin)..s(rawMax)
+        /** Value and limits all zero: the test has not run since the codes were cleared (SAE J1979). */
+        val ran: Boolean get() = rawValue != 0 || rawMin != 0 || rawMax != 0
+
+        /** Judged on the raw numbers, so it holds even for an unknown unit. A test that did not run has neither passed nor failed. */
+        val passed: Boolean get() = ran && s(rawValue) in s(rawMin)..s(rawMax)
+        val failed: Boolean get() = ran && !passed
+
+        /** For the log. */
+        val outcome: String get() = if (passed) "ok" else if (ran) "FAIL" else "not run"
+
+        /** Passed, but within 10 % of a limit. */
+        val close: Boolean get() = passed && !informational && (margin ?: 1.0) < 0.10
 
         /**
          * How far inside the limits the value sits: 0 at a limit, 1 at the far end, negative
@@ -68,6 +78,9 @@ object MonitorTests {
             }
             return "%.${digits}f".format(Locale.US, x)
         }
+
+        /** "Minimum voltage in test: 0.20 V, limits 0.00–0.40". */
+        fun limits(): String = "$tidName: ${fmt(value)} $unit, limits ${fmt(min)}–${fmt(max)}".replace("  ", " ").replace(" ,", ",")
 
         val midName get() = midName(mid)
         val tidName get() = tidName(mid, tid)
@@ -238,8 +251,8 @@ object MonitorTests {
         val iupr: Iupr? = null,
         val notes: List<String> = emptyList(),
     ) {
-        val failed: List<Test> get() = tests.filter { !it.passed }
-        /** Passing tests within 10 % of a limit, excluding values reported without a test. */
-        val close: List<Test> get() = tests.filter { t -> t.passed && !t.informational && (t.margin ?: 1.0) < 0.10 }
+        val failed: List<Test> get() = tests.filter { it.failed }
+        val close: List<Test> get() = tests.filter { it.close }
+        val notRun: List<Test> get() = tests.filter { !it.ran }
     }
 }

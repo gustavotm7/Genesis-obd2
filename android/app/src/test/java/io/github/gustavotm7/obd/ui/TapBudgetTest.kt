@@ -140,6 +140,53 @@ class TapBudgetTest : ScreenRig() {
         budget(2)
     }
 
+    @Test fun catalystAndOxygenSensors() {
+        connected()
+        vm.workflows.timeScale = 0.05
+        tap("Tools")
+        tap("Catalyst / O2")
+        finished()
+        shows("The catalyst works")
+        budget(2)
+        shot("e-catalyst-result")
+    }
+
+    /** The page is not empty with a button on it: it reads when it opens. */
+    @Test fun monitorTests() {
+        connected()
+        tap("Tools")
+        tap("Monitor tests")
+        rule.waitUntil(30_000) { vm.monitors.state.value.let { it.busy == null && it.report != null } }
+        rule.waitForIdle()
+        shows("1 test failing")
+        budget(2)
+        shot("f-monitors")
+    }
+
+    @Test fun liveInLargeNumbers() {
+        connected()
+        tap("Live")
+        tap("Large")
+        rule.waitUntil(20_000) { vm.live.state.value.values.isNotEmpty() }
+        rule.waitForIdle()
+        shows("BOOST")
+        budget(2)
+        shot("g-live-large")
+    }
+
+    @Test fun otherLiveValues() {
+        connected()
+        tap("Live")
+        tap("Values")
+        shot("i-live-values")
+        tap("Fuel")
+        rule.waitUntil(20_000) { 0x15 in vm.live.state.value.values }
+        rule.waitForIdle()
+        shows("STFT B1")
+        budget(3)
+        shot("h-live-fuel")
+    }
+
     @Test fun liveData() {
         connected()
         tap("Live")

@@ -70,8 +70,9 @@ class WheelService : Service() {
         watch?.cancel()
         watch = scope.launch {
             wheels.state.collectLatest { st ->
-                // The monitor sets running=true a moment after start(); go by its job until then.
-                if (!st.running && !wheels.isRunning) {
+                if (!st.running) {
+                    // About to start, or at its very end. A start shows as a new state, which cancels this.
+                    wheels.join()
                     ServiceCompat.stopForeground(this@WheelService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@collectLatest

@@ -29,6 +29,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,10 +87,28 @@ fun WheelsScreen(vm: MainViewModel, onGoConnect: () -> Unit) {
         }
         return
     }
+
+    // It runs whatever the answer is; without the permission only the notification is hidden.
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    fun start() {
+        vm.startWheels()
+        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    // Runs while the page is open, also with the screen off; leaving the page ends it, unless a drive
+    // is being recorded. A finished drive stays on the page until a new one is started by hand.
+    val connected = session is SessionState.Ready
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(connected) {
+        if (!connected || opened) return@LaunchedEffect
+        vm.wheels.awaitStopped()
+        opened = true
+        if (!vm.wheels.isRunning && vm.wheels.state.value.report?.worthKeeping != true) start()
+    }
+
     BackHandler(enabled = view != WheelView.LIVE) { view = WheelView.LIVE }
     when (view) {
         WheelView.LIVE -> LiveView(
-            vm, st, connected = session is SessionState.Ready, onGoConnect,
+            vm, st, connected, onGoConnect, onStart = ::start,
             onReport = { view = WheelView.REPORT }, onCalibrate = { view = WheelView.CALIBRATE },
         )
         WheelView.REPORT -> ReportView(st, onBack = { view = WheelView.LIVE })
@@ -103,85 +122,75 @@ private fun LiveView(
     st: WheelState,
     connected: Boolean,
     onGoConnect: () -> Unit,
+    onStart: () -> Unit,
     onReport: () -> Unit,
     onCalibrate: () -> Unit,
 ) {
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        vm.startWheels() // runs either way; without the permission the notification is just hidden
-    }
-    fun start() {
-        if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.startWheels()
-    }
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                st.error?.let { "⚠ $it" } ?: st.status,
+                color = if (st.error != null) Palette.bad else Palette.muted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Spacer(Modifier.height(4.dp))
-        when {
-            st.running -> BigButton(if (st.stopping) "Stopping…" else "Stop", vm.wheels::stop, enabled = !st.stopping, color = Palette.bad)
-            connected -> BigButton("Start wheel monitor", ::start)
-            else -> SectionCard {
-                Text("Not connected", style = MaterialTheme.typography.titleMedium)
-                Text("Connect to the adapter or the demo first.", color = Palette.muted)
-                Spacer(Modifier.height(12.dp))
-                BigButton("Go to Connect", onGoConnect)
+            st.promptAbs?.let { FaultBanner(vm, it.message) }
+
+            WheelGrid(st)
+
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("Last 30 s (km/h)")
+                    Spacer(Modifier.weight(1f))
+                    WHEELS.forEachIndexed { i, w ->
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(WHEEL_COLORS[i]))
+                        Text(" $w  ", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                SpeedChart(st.history, st.nowMs, Modifier.fillMaxWidth().height(200.dp))
             }
-        }
-        Text(
-            st.error?.let { "⚠ $it" } ?: st.status,
-            color = if (st.error != null) Palette.bad else Palette.muted,
-            style = MaterialTheme.typography.bodyMedium,
-        )
 
-        st.promptAbs?.let { FaultBanner(vm, it.message) }
-
-        WheelGrid(st)
-
-        SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("Last 30 s (km/h)")
-                Spacer(Modifier.weight(1f))
-                WHEELS.forEachIndexed { i, w ->
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(WHEEL_COLORS[i]))
-                    Text(" $w  ", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
+            SectionCard {
+                Label("Events")
+                if (st.events.isEmpty()) {
+                    Text("None", color = Palette.muted)
+                } else {
+                    val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+                    st.events.take(10).forEach { e ->
+                        Text(
+                            "${fmt.format(Date(e.wallMs))}  ${e.message}",
+                            style = Mono,
+                            color = when (e.type) {
+                                EventType.FAULT_ONSET -> Palette.bad
+                                EventType.STALL, EventType.DEVIATION -> Palette.warn
+                                EventType.RESUMED -> Palette.ok
+                            },
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            SpeedChart(st.history, st.nowMs, Modifier.fillMaxWidth().height(200.dp))
-        }
 
-        SectionCard {
-            Label("Events")
-            if (st.events.isEmpty()) {
-                Text("None", color = Palette.muted)
-            } else {
-                val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
-                st.events.take(10).forEach { e ->
-                    Text(
-                        "${fmt.format(Date(e.wallMs))}  ${e.message}",
-                        style = Mono,
-                        color = when (e.type) {
-                            EventType.FAULT_ONSET -> Palette.bad
-                            EventType.STALL, EventType.DEVIATION -> Palette.warn
-                            EventType.RESUMED -> Palette.ok
-                        },
-                    )
-                }
+            AbsCard(vm)
+
+            Text(
+                "Circumference %.3f m · 92 / 94 pulses per rev (2 per tooth) · ${st.windows} windows".format(Locale.US, st.circumferenceM),
+                color = Palette.muted, style = MaterialTheme.typography.labelMedium,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        ActionBar {
+            when {
+                st.running -> BarButton(if (st.stopping) "Stopping…" else "Stop", vm.wheels::stop, main = true, enabled = !st.stopping, color = Palette.line)
+                connected -> BarButton("Start", onStart, main = true)
+                else -> BarButton("Connect", onGoConnect, main = true)
             }
+            BarButton("Report", onReport, enabled = st.report != null)
+            BarButton("Calibrate", onCalibrate)
         }
-
-        AbsCard(vm)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigOutlinedButton("Report", onReport, Modifier.weight(1f), enabled = st.report != null)
-            BigOutlinedButton("Calibrate", onCalibrate, Modifier.weight(1f))
-        }
-        Text(
-            "Circumference %.3f m · 92 / 94 pulses per rev (2 per tooth) · ${st.windows} windows".format(Locale.US, st.circumferenceM),
-            color = Palette.muted, style = MaterialTheme.typography.labelMedium,
-        )
-        Spacer(Modifier.height(12.dp))
     }
 }
 

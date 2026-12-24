@@ -6,6 +6,7 @@ import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.workflows.AbsAccess
 import io.github.gustavotm7.obd.workflows.BatteryWorkflow
+import io.github.gustavotm7.obd.workflows.CatalystWorkflow
 import io.github.gustavotm7.obd.workflows.DemoPerson
 import io.github.gustavotm7.obd.workflows.FuelTrimWorkflow
 import io.github.gustavotm7.obd.workflows.MisfireWorkflow
@@ -23,7 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** The guided tests. */
-enum class WorkflowId { MISFIRE, FUEL_TRIMS, SENSORS, WARM_UP, READINESS, BATTERY, WHEEL_SENSOR, TURBO_PULL }
+enum class WorkflowId { MISFIRE, FUEL_TRIMS, CATALYST, SENSORS, WARM_UP, READINESS, BATTERY, WHEEL_SENSOR, TURBO_PULL }
 
 /** Runs one guided test at a time and logs its result. */
 class WorkflowController(
@@ -72,6 +73,7 @@ class WorkflowController(
     private fun create(id: WorkflowId): Workflow = when (id) {
         WorkflowId.BATTERY -> BatteryWorkflow(g.obd)
         WorkflowId.FUEL_TRIMS -> FuelTrimWorkflow(g.obd)
+        WorkflowId.CATALYST -> CatalystWorkflow(g.obd)
         WorkflowId.MISFIRE -> MisfireWorkflow(g.obd, g.profile.cylinders) { diag.clearNow(setOf(Ecus.ENGINE)) }
         WorkflowId.SENSORS -> SensorSanityWorkflow(g.obd)
         WorkflowId.WARM_UP -> WarmUpWorkflow(g.obd)

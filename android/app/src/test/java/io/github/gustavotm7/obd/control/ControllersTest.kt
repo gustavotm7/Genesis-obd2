@@ -7,6 +7,7 @@ import io.github.gustavotm7.obd.diag.Ecu
 import io.github.gustavotm7.obd.diag.EcuKind
 import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.graph
+import io.github.gustavotm7.obd.obd.Virtual
 import io.github.gustavotm7.obd.report.Inspection
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
@@ -60,7 +61,7 @@ class ControllersTest {
         try {
             withTimeout(30_000) { while (!condition()) delay(10) }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-            throw AssertionError("Never happened: $what. Live ${c.live.state.value.let { "${it.running} ${it.message}" }}, gauges ${c.gauges.state.value}, engine ${c.diag.engine.value}, scan ${c.diag.scan.value}")
+            throw AssertionError("Never happened: $what. Live ${c.live.state.value.let { "${it.running} ${it.message}" }}, engine ${c.diag.engine.value}, scan ${c.diag.scan.value}")
         }
     }
 
@@ -102,12 +103,45 @@ class ControllersTest {
         connect(DemoCar.GENESIS)
         c.live.start()
         until("live data runs") { c.live.state.value.running && c.live.state.value.values.containsKey(0x0C) }
-        c.gauges.start()
-        until("gauges run, live data stopped") { c.gauges.state.value.running && !c.live.state.value.running }
-        until("the gauges read boost") { c.gauges.state.value.peakBoostBar != null }
-        c.gauges.stop()
-        until("gauges stopped") { !c.gauges.state.value.running }
-        assertNull("stopping is not an error", c.gauges.state.value.message)
+        c.monitors.read()
+        until("the monitor tests are read, live data stopped") { c.monitors.state.value.report != null && !c.live.state.value.running }
+        c.live.start()
+        until("live data runs again") { c.live.state.value.running }
+        c.capture.arm()
+        until("the capture runs, live data stopped") { c.capture.state.value.armed && !c.live.state.value.running }
+        assertNull("being replaced is not an error", c.live.state.value.message)
+        c.capture.disarm()
+    }
+
+    /** Boost, power and torque are calculated from what was read; min and max stay until they are reset. */
+    @Test fun calculatedLiveValues() = runBlocking {
+        c.diag.autoScan.set(false)
+        met(DemoCar.GENESIS)
+        c.live.select(listOf(0x0C, Virtual.BOOST, Virtual.POWER, Virtual.TORQUE))
+        c.live.start()
+        until("all values") { c.live.state.value.values.keys.containsAll(Virtual.ALL) }
+        val st = c.live.state.value
+        val (cv, nm, rpm) = listOf(Virtual.POWER, Virtual.TORQUE, 0x0C).map { st.values.getValue(it) }
+        assertEquals("torque, power and speed belong together", cv * 735.5, nm * rpm * 2 * Math.PI / 60, cv * 735.5 * 0.05)
+        assertTrue(st.values.getValue(Virtual.BOOST) in -1.0..1.5)
+        assertTrue(st.min.getValue(Virtual.BOOST) <= st.max.getValue(Virtual.BOOST))
+        c.live.stop()
+        assertFalse("only what this car has can be chosen", 0x14 in c.live.pickable())
+        assertTrue(0x15 in c.live.pickable())
+        assertFalse("the app's own reading is not a live value", 0x03 in c.live.pickable())
+        assertTrue(c.live.pickable().containsAll(Virtual.ALL))
+    }
+
+    /** Turning the phone ends the page and opens it again in the same moment: the results must still come. */
+    @Test fun monitorTestsReadAgainAtOnce() = runBlocking {
+        c.diag.autoScan.set(false)
+        connect(DemoCar.GENESIS)
+        c.monitors.read()
+        until("reading") { c.monitors.state.value.busy?.startsWith("Mode 06") == true }
+        c.monitors.stop()
+        c.monitors.read()
+        until("the results") { c.monitors.state.value.let { it.report != null && it.busy == null } }
+        assertNull(c.monitors.state.value.error)
     }
 
     /** Leaving the Live tab and coming straight back, or arming and disarming at once. */

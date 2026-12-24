@@ -35,6 +35,9 @@ data class DriveReport(
 ) {
     val onsets: IntArray get() = IntArray(4) { w -> faults.count { it.wheel == w } }
 
+    /** A real drive, or one with a fault: opening the page again must not start over and lose it. */
+    val worthKeeping: Boolean get() = distanceKm >= 0.5 || faults.isNotEmpty()
+
     fun lines(): List<Pair<String, String>> {
         fun r(v: Double?) = v?.let { "%.4f".format(Locale.US, it) } ?: "—"
         fun perWheel(a: IntArray) = WHEELS.indices.joinToString("  ") { "${WHEELS[it]} ${a[it]}" }

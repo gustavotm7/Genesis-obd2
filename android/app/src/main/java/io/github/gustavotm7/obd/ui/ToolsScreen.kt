@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,7 +59,6 @@ fun ToolsScreen(vm: MainViewModel, onConnect: () -> Unit, onClosed: () -> Unit) 
 @Composable
 private fun ToolPage(id: ToolId, vm: MainViewModel, onConnect: () -> Unit) = when (id) {
     ToolId.WHEELS -> WheelsScreen(vm, onGoConnect = onConnect)
-    ToolId.PERFORMANCE -> PerformanceScreen(vm, onGoConnect = onConnect)
     ToolId.TERMINAL -> TerminalScreen(vm)
     ToolId.EXPLORER -> ExplorerScreen(vm)
     ToolId.MONITORS -> MonitorTestsScreen(vm, onConnect)
@@ -81,36 +80,33 @@ internal fun ToolGrid(tools: List<Tool>, onOpen: (Tool) -> Unit) {
         val columns = tileColumns(maxWidth - 32.dp, 116.dp, atLeast = 3, atMost = 6)
         val width = (maxWidth - 32.dp - GAP * (columns - 1)) / columns
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-            for (line in sideBySide(tools.groupBy { it.group }.toList(), columns)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(GAP)) { line.forEach { (group, list) -> Group(group, list, columns, width, onOpen) } }
+            val first = tools.distinctBy { it.group }.toSet()
+            for (line in gridLines(tools, columns)) {
+                if (line.any { it in first }) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                    line.forEach { t -> Box(Modifier.width(width)) { if (t in first) GroupName(t.group) } }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(GAP)) { line.forEach { t -> ToolTile(t, Modifier.width(width)) { onOpen(t) } } }
             }
             Spacer(Modifier.height(8.dp))
         }
     }
 }
 
-/** Small groups share a line, so that no line is left half empty. */
-private fun sideBySide(groups: List<Pair<ToolGroup, List<Tool>>>, columns: Int): List<List<Pair<ToolGroup, List<Tool>>>> {
-    val lines = mutableListOf<MutableList<Pair<ToolGroup, List<Tool>>>>()
-    for (g in groups) {
-        val line = lines.lastOrNull()
-        if (line != null && line.sumOf { it.second.size } + g.second.size <= columns) line += g else lines += mutableListOf(g)
+/** The tools in lines. A group starts in the rest of a line if all of it fits there, else on a new one. */
+internal fun gridLines(tools: List<Tool>, columns: Int): List<List<Tool>> {
+    val lines = mutableListOf<MutableList<Tool>>()
+    for (group in tools.groupBy { it.group }.values) {
+        val free = lines.lastOrNull()?.let { columns - it.size } ?: 0
+        if (group.size <= free) lines.last() += group else group.chunked(columns).mapTo(lines) { it.toMutableList() }
     }
     return lines
 }
 
 @Composable
-private fun Group(group: ToolGroup, tools: List<Tool>, columns: Int, width: Dp, onOpen: (Tool) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(group.symbol, null, Modifier.size(16.dp), tint = Palette.muted)
-            Spacer(Modifier.width(6.dp))
-            Text(group.title, style = MaterialTheme.typography.labelMedium, color = Palette.muted)
-        }
-        tools.chunked(columns).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(GAP)) { row.forEach { t -> ToolTile(t, Modifier.width(width)) { onOpen(t) } } }
-        }
-    }
+private fun GroupName(group: ToolGroup) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(group.symbol, null, Modifier.size(16.dp), tint = Palette.muted)
+    Spacer(Modifier.width(6.dp))
+    Text(group.title, style = MaterialTheme.typography.labelMedium, color = Palette.muted, maxLines = 1)
 }
 
 @Composable

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import io.github.gustavotm7.obd.control.WorkflowId
 import io.github.gustavotm7.obd.diag.EcuKind
 import io.github.gustavotm7.obd.diag.Ecus
@@ -16,6 +17,7 @@ import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.workflows.Ask
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,7 +34,7 @@ class ScreensSmokeTest : ScreenRig() {
         tap("Tools")
         val expected = mapOf(
             ToolId.MONITORS to "Connect", ToolId.CUSTOM_PIDS to "Add PID", ToolId.CAPTURE to "Seconds before",
-            ToolId.LINK to "Response digit", ToolId.TERMINAL to "Terminal ready", ToolId.PERFORMANCE to "Go to Connect",
+            ToolId.LINK to "Response digit", ToolId.TERMINAL to "Terminal ready", ToolId.CAR_RECORD to "Connect",
         )
         for (t in vm.tools().filter { it.page != null }) {
             tap(t.label)
@@ -53,6 +55,31 @@ class ScreensSmokeTest : ScreenRig() {
         shot("28-all-tools")
         for (t in Tools.all) tap(t.label)
         assertEquals(Tools.all, opened)
+    }
+
+    /** Small groups fill the rest of a line; a group that does not fit there starts a new one. */
+    @Test fun gridLinesAreFilled() {
+        val lines = gridLines(Tools.all, 3).map { l -> l.map { it.label } }
+        assertEquals(Tools.all.map { it.label }, lines.flatten())
+        assertEquals(listOf("Monitor tests", "Wheel sensor", "Wheel speeds"), lines[2])
+        assertTrue(lines.toString(), lines.count { it.size < 3 } <= 1)
+        assertEquals("nothing is split without need", 2, gridLines(Tools.all.filter { it.group == ToolGroup.ANY }, 3).size)
+    }
+
+    /** Large numbers: a phone upright and on its side, a tablet, very few and very many values. */
+    @Test fun largeNumbersUseTheScreen() {
+        fun columns(n: Int, w: Int, h: Int) = fitTiles(n, w.dp, h.dp).columns
+        assertEquals(2, columns(12, 328, 512))
+        for (h in listOf(200, 218)) assertEquals(4, columns(12, 628, h))
+        assertEquals(2, columns(12, 768, 1040))
+        assertEquals(1, columns(2, 328, 512))
+        assertEquals("they scroll, so more of them side by side", 2, columns(30, 328, 512))
+        for ((n, w, h) in listOf(Triple(12, 328, 512), Triple(12, 628, 218), Triple(12, 768, 1040), Triple(2, 328, 512), Triple(1, 328, 512))) {
+            val f = fitTiles(n, w.dp, h.dp)
+            val rows = (n + f.columns - 1) / f.columns
+            assertTrue("$n on $w × $h: all in view", (f.height + 6.dp) * rows <= h.dp + 1.dp)
+            assertTrue("the number fits its tile", f.number * 1.1f <= f.height - 32.dp)
+        }
     }
 
     @Test fun customPidDialogValidates() {
@@ -203,7 +230,6 @@ class ScreensSmokeTest : ScreenRig() {
         fun open(t: ToolId) { rule.runOnUiThread { vm.openTool(t) }; rule.waitForIdle() }
 
         open(ToolId.CAR_RECORD)
-        tap("Check adapter")
         rule.waitUntil(30_000) { vm.records.state.value.let { it.busy == null && it.adapter.isNotEmpty() } }
         rule.waitForIdle()
         shows("Long replies")
@@ -262,7 +288,8 @@ class ScreensSmokeTest : ScreenRig() {
         assertEquals("Warm-up", Tools.forCode("P0128")!!.label)
         assertEquals("Sensors", Tools.forCode("P0101")!!.label)
         assertEquals("Wheel sensor", Tools.forCode("C1207")!!.label)
-        assertEquals("Monitor tests", Tools.forCode("P0420")!!.label)
+        assertEquals("Monitor tests", Tools.forCode("P0442")!!.label)
+        for (code in listOf("P0420", "P0430", "P0131", "P0141", "P0161", "P0037", "P2196", "P2A00")) assertEquals(code, "Catalyst / O2", Tools.forCode(code)!!.label)
         assertEquals(null, Tools.forCode("P0705"))
         assertEquals(null, Tools.forCode("U0100"))
         assertEquals("the wheel sensor test needs the Genesis profile", null, vm.toolFor("C1207"))

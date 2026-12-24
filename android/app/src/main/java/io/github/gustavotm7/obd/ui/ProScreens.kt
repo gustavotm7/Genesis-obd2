@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -28,6 +29,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,14 +48,15 @@ import io.github.gustavotm7.obd.obd.DigitMode
 import io.github.gustavotm7.obd.obd.MonitorTests
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.obd.Virtual
+import io.github.gustavotm7.obd.util.plural
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-internal fun ToolColumn(content: @Composable () -> Unit) {
+internal fun ToolColumn(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         content()
@@ -119,29 +123,48 @@ fun LinkSpeedScreen(vm: MainViewModel, onConnect: () -> Unit) {
 @Composable
 fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
     val st by vm.monitors.state.collectAsStateWithLifecycle()
-    ToolColumn {
-        if (connectedOrPrompt(vm, onConnect)) {
-            BigButton(st.busy ?: if (st.report == null) "Read monitor tests" else "Read again", vm.monitors::read, enabled = st.busy == null)
+    val session by vm.session.state.collectAsStateWithLifecycle()
+    val connected = session is SessionState.Ready
+    // Read each time the page opens: a drive changes the results, and a code clear starts them over.
+    LaunchedEffect(connected) { if (connected) vm.monitors.read() }
+    DisposableEffect(Unit) { onDispose { vm.monitors.stop() } }
+    Column(Modifier.fillMaxSize()) {
+        ToolColumn(Modifier.weight(1f)) {
+            st.busy?.let {
+                Text(it, color = Palette.muted, style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            st.error?.let { Text(it, color = Palette.bad) }
+            st.report?.let { MonitorResults(it) }
         }
-        st.error?.let { Text(it, color = Palette.bad) }
-        val r = st.report ?: return@ToolColumn
+        ActionBar {
+            if (connected) BarButton("Read again", vm.monitors::read, enabled = st.busy == null) else BarButton("Connect", onConnect, main = true)
+        }
+    }
+}
+
+@Composable
+private fun MonitorResults(r: MonitorTests.Report) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionCard {
-            val fails = r.failed.size
-            val close = r.close.size
+            val ran = r.tests.count { it.ran }
+            val notRun = r.notRun.size
             Text(
                 when {
-                    fails > 0 -> "$fails test(s) failing"
-                    close > 0 -> "All passing, $close close to a limit"
+                    r.failed.isNotEmpty() -> "${plural(r.failed.size, "test")} failing"
+                    r.close.isNotEmpty() -> "None failing, ${r.close.size} close to a limit"
                     r.tests.isEmpty() && r.o2.isEmpty() -> "No test results"
-                    else -> "All ${r.tests.size + r.o2.size} results within limits"
+                    ran == 0 && r.o2.isEmpty() -> "No test has run since the last code clear"
+                    else -> "All ${ran + r.o2.size} results within their limits"
                 },
-                color = when { fails > 0 -> Palette.bad; close > 0 -> Palette.warn; else -> Palette.ok },
+                color = when { r.failed.isNotEmpty() -> Palette.bad; r.close.isNotEmpty() || (ran == 0 && r.o2.isEmpty()) -> Palette.warn; else -> Palette.ok },
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
             )
+            if (notRun > 0 && ran > 0) Text("$notRun not run since the last code clear", color = Palette.warn, style = MaterialTheme.typography.bodySmall)
             (r.failed + r.close).forEach { t ->
                 Text(
-                    "${if (t.passed) "Near limit" else "Fail"}: ${t.midName} · ${t.tidName}",
-                    color = if (t.passed) Palette.warn else Palette.bad, style = MaterialTheme.typography.bodySmall,
+                    "${if (t.failed) "Fail" else "Near limit"}: ${t.midName} · ${t.tidName}",
+                    color = if (t.failed) Palette.bad else Palette.warn, style = MaterialTheme.typography.bodySmall,
                 )
             }
             r.notes.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
@@ -201,23 +224,19 @@ fun MonitorTestsScreen(vm: MainViewModel, onConnect: () -> Unit) {
 
 @Composable
 private fun TestRow(t: MonitorTests.Test) {
-    val color = when {
-        !t.passed -> Palette.bad
-        !t.informational && (t.margin ?: 1.0) < 0.10 -> Palette.warn
-        else -> Palette.ok
-    }
+    val color = when { !t.ran -> Palette.muted; t.failed -> Palette.bad; t.close -> Palette.warn; else -> Palette.ok }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t.tidName, Modifier.weight(1f), color = Palette.ink, style = MaterialTheme.typography.bodyMedium)
-            Pill(if (t.passed) "PASS" else "FAIL", if (t.passed) Palette.ok else Palette.bad)
+            Pill(if (!t.ran) "NOT RUN" else if (t.passed) "PASS" else "FAIL", if (!t.ran) Palette.muted else if (t.passed) Palette.ok else Palette.bad)
         }
-        Text(
+        if (t.ran) Text(
             "${t.fmt(t.value)} ${t.unit}".trim() + "   limits ${t.fmt(t.min)} – ${t.fmt(t.max)}" +
                 if (t.scaling == null) "  (unit %02X)".format(t.uasid) else "",
             style = Mono.copy(fontSize = 13.sp), color = Palette.muted,
         )
         val m = t.margin
-        if (m != null && !t.informational) {
+        if (t.ran && m != null && !t.informational) {
             Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.line)) {
                 Box(Modifier.fillMaxWidth((m.coerceIn(0.0, 0.5) * 2).toFloat().coerceAtLeast(0.02f)).height(4.dp).background(color))
             }
@@ -299,7 +318,7 @@ fun CaptureScreen(vm: MainViewModel, onConnect: () -> Unit) {
             title = { Text("Trigger on") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    vm.live.pickable.forEach { id ->
+                    vm.live.pickable().forEach { id ->
                         Text(
                             "${Virtual.name(id)} (${Virtual.unit(id).ifEmpty { "—" }})",
                             Modifier.fillMaxWidth().clickable {

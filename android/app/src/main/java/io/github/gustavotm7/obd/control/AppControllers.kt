@@ -19,7 +19,6 @@ class AppControllers(private val g: AppGraph, app: Application) {
     val explorer = ExplorerController(g)
     val diag = DiagnosticsController(g, busIds = { explorer.state.value.seen.map { it.id }.toSet() })
     val live = LiveController(g, poller, reader)
-    val gauges = GaugesController(g, poller, reader)
     val capture = CaptureController(g, poller, reader) { live.state.value.selected }
     val linkTest = LinkTestController(g, poller)
     val monitors = MonitorsController(g, poller)
@@ -46,7 +45,6 @@ class AppControllers(private val g: AppGraph, app: Application) {
                 explorer.newConnection()
                 monitors.newConnection()
                 live.newConnection()
-                gauges.newConnection()
                 records.newConnection()
                 reports.newConnection()
                 customPids.newConnection()

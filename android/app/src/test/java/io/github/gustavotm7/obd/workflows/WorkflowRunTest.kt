@@ -101,6 +101,27 @@ class WorkflowRunTest {
         assertTrue(titles(f), f.any { it.title.startsWith("2,500 rpm:") })
     }
 
+    @Test fun catalystAndSensorsNeedNoTap() {
+        val r = Rig(DemoTransport(responseDelayMs = 3, faults = true))
+        val w = CatalystWorkflow(r.obd)
+        val (f, taps) = r.run(w, scale = 0.1)
+        assertEquals(0, taps)
+        // The demo's rear heater fails the ECU's own test, and the catalyst is close to its limit there; its rear sensor is calm.
+        assertEquals(titles(f), "The ECU's own test failed: O2 sensor heater B1S2", f.first().title)
+        for (t in listOf("The ECU's own test is close to its limit: Catalyst bank 1", "The catalyst works", "The rear sensor works", "The front sensor works")) {
+            assertTrue("$t\n${titles(f)}", f.any { it.title.startsWith(t) })
+        }
+        assertEquals("3 of 3", w.state.value.results[2])
+    }
+
+    /** Someone who only holds the revs gets a result that says what was left out. */
+    @Test fun catalystWithoutTheThrottlePresses() {
+        val r = Rig(DemoTransport(responseDelayMs = 3))
+        val (f, taps) = r.run(CatalystWorkflow(r.obd), scale = 0.1) { if (it.title.startsWith("Press the throttle")) UserAction.SECONDARY else null }
+        assertEquals(1, taps)
+        assertTrue(titles(f), f.first { it.title.startsWith("The catalyst works") }.detail.contains("was not checked"))
+    }
+
     @Test fun misfireStaysAfterTheCoilSwap() {
         val r = Rig(DemoTransport(responseDelayMs = 3, faults = true))
         var cleared = 0

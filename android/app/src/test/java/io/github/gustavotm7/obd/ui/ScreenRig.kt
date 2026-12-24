@@ -15,6 +15,7 @@ import io.github.gustavotm7.obd.MainActivity
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.transport.DemoCar
 import java.io.File
+import java.lang.reflect.Modifier
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -29,7 +30,10 @@ abstract class ScreenRig {
     /** Taps so far, and where. */
     protected val path = mutableListOf<String>()
 
-    /** The app object outlives a test, so leave it as it was found: not connected, nothing open, nothing known. */
+    /**
+     * Ends what the test started, then lets go of its app: Android's ViewModel factory keeps the first
+     * application object it sees for the whole process, so the next test would get this one.
+     */
     @After fun reset() {
         rule.runOnUiThread { vm.closeTool(); vm.customPids.closeCandidates(); vm.connection.disconnect() }
         vm.workflows.timeScale = 1.0
@@ -37,13 +41,21 @@ abstract class ScreenRig {
         vm.diag.forgetModules()
         vm.diag.forgetCleared()
         vm.diag.autoScan.set(true)
+        vm.live.large.set(false)
+        vm.live.select(liveValues)
         runBlocking { vm.diag.newConnection() }
+        ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
+            .single { Modifier.isStatic(it.modifiers) && it.type == ViewModelProvider.AndroidViewModelFactory::class.java }
+            .apply { isAccessible = true }.set(null, null)
     }
 
     /** The simulated adapter answers faster than a real one: what is tested here is the app. */
     @Before fun quickAdapter() {
         vm.connection.demoDelayMs = 2
+        liveValues = vm.live.state.value.selected
     }
+
+    private lateinit var liveValues: List<Int>
 
     protected fun idle() = vm.diag.scan.value.let { it.lastScanMs != null && it.busy == null }
 
@@ -68,7 +80,9 @@ abstract class ScreenRig {
 
     private fun scrollTo(label: String, whole: Boolean): Boolean {
         val lists = rule.onAllNodes(hasScrollAction())
-        return lists.fetchSemanticsNodes().indices.any { i -> runCatching { lists[i].performScrollToNode(button(label, whole)) }.isSuccess && exists(label, whole) }
+        // Scrolling a list without any height never ends: such a list is a fault of the page.
+        val high = lists.fetchSemanticsNodes().withIndex().filter { it.value.boundsInWindow.height > 1 }.map { it.index }
+        return high.any { i -> runCatching { lists[i].performScrollToNode(button(label, whole)) }.isSuccess && exists(label, whole) }
     }
 
     protected fun has(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()

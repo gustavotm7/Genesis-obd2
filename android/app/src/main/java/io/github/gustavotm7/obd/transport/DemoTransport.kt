@@ -579,6 +579,8 @@ class DemoTransport(
         0x40 -> listOf(0x54, 0x0C, 0x00, 0x10) // 42, 44, 46 · 4D, 4E · 5C
         0x06 -> listOf(0x80)                 // STFT 0 %
         0x07 -> listOf(0x82)                 // LTFT +1.6 %
+        0x03 -> listOf(0x02, 0x00)           // closed loop
+        0x15 -> listOf(0x8C, 0xFF)           // rear O2 sensor 0.70 V
         0x24 -> listOf(0x80, 0x00, 0x66, 0x66) // lambda 1.000
         0x3C -> listOf(0x15, 0x18)           // catalyst 500 °C
         0x44 -> listOf(0x80, 0x00)           // commanded lambda 1.000
@@ -596,6 +598,7 @@ class DemoTransport(
         0x0D -> listOf(currentKmh().toInt()) // speed
         0x0E -> listOf(0x94)                 // timing 10°
         0x0F -> listOf(0x41)                 // IAT 25 °C
+        0x10 -> listOf(0x01, 0x36)           // air flow 3.1 g/s
         0x11 -> listOf(0x26)                 // throttle 15 %
         0x33 -> listOf(0x65)                 // baro 101 kPa
         0x42 -> listOf(0x30, 0x70)           // 12.4 V
@@ -718,7 +721,7 @@ class DemoTransport(
         val now = System.nanoTime()
         val dt = if (lastWheelNs == 0L) 0.020 else ((now - lastWheelNs) / 1e9).coerceAtMost(1.0)
         lastWheelNs = now
-        val p = if (scripted) DemoDrive.at((now - t0) / 1e9) else DemoDrive.Point(speedKmh, 0.0, 0.999, false)
+        val p = if (scripted && demoSpeed == null) DemoDrive.at((now - t0) / 1e9) else DemoDrive.Point(demoSpeed ?: speedKmh, 0.0, 0.999, false)
         val rev = p.kmh / 3.6 / 2.0 * dt
         // Inner wheels turn slower: a left turn (turn < 0) slows FL and RL.
         val k = p.turn * 0.04

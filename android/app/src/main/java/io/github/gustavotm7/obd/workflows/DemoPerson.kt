@@ -1,6 +1,8 @@
 package io.github.gustavotm7.obd.workflows
 
 import io.github.gustavotm7.obd.transport.DemoTransport
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +30,8 @@ class DemoPerson(private val car: DemoTransport) {
 
     private fun rpm(v: Double) = 0x0C to word(v * 4)
     private fun celsius(pid: Int, v: Double) = pid to listOf((v + 40).toInt().coerceIn(0, 255))
+    private fun lambda(v: Double) = 0x24 to word(v * 32768) + listOf(0x66, 0x66)
+    private fun rearO2(volts: Double) = 0x15 to listOf((volts * 200).toInt().coerceIn(0, 255), 0xFF)
     private fun trim(pid: Int, v: Double) = pid to listOf((v * 1.28 + 128).toInt().coerceIn(0, 255))
 
     /** Follows [w] until it ends, then leaves the car as it was. */
@@ -67,6 +71,26 @@ class DemoPerson(private val car: DemoTransport) {
             Ask.HOLD_2500 -> {
                 wait(1.5)
                 set(rpm(2500.0), trim(0x06, 1.5), trim(0x07, 3.0), 0x10 to word(1150.0))
+                // The mixture swings about once a second; behind the catalyst hardly anything of it is left.
+                var t = 0.0
+                while (true) {
+                    set(lambda(1 + 0.02 * sin(2 * PI * t)), rearO2(0.68 + 0.05 * sin(2 * PI * t / 7)))
+                    wait(0.1)
+                    t += 0.1
+                }
+            }
+            Ask.REV -> {
+                set(rpm(800.0), lambda(1.0), rearO2(0.7))
+                wait(1.5)
+                repeat(3) {
+                    set(rpm(2600.0), lambda(0.9)); wait(0.2)
+                    set(rpm(4100.0), lambda(0.86), rearO2(0.84)); wait(0.5)
+                    // Foot off: the fuel is cut, and only air goes through the exhaust.
+                    set(rpm(2900.0), lambda(1.9)); wait(0.4)
+                    set(rpm(1700.0), rearO2(0.08)); wait(0.6)
+                    set(rpm(800.0), lambda(1.0)); wait(0.8)
+                    set(rearO2(0.7)); wait(1.0)
+                }
             }
             Ask.LOADS_ON -> car.demoVolts = 13.9
             Ask.SWAP_COIL -> set(rpm(0.0))

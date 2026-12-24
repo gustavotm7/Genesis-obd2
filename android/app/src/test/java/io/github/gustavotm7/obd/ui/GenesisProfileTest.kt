@@ -5,6 +5,7 @@ import io.github.gustavotm7.obd.ObdApp
 import io.github.gustavotm7.obd.vehicles.Vehicles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,8 +19,10 @@ import org.robolectric.annotation.GraphicsMode
 class GenesisProfileTest : ScreenRig() {
     class App : ObdApp() {
         override fun onCreate() {
-            getSharedPreferences("obd", Context.MODE_PRIVATE).edit().putString("vehicle", Vehicles.GenesisBK2.id).commit()
+            val prefs = getSharedPreferences("obd", Context.MODE_PRIVATE)
+            prefs.edit().putString("vehicle", Vehicles.GenesisBK2.id).commit()
             super.onCreate()
+            prefs.edit().remove("vehicle").commit() // the storage may be shared with the next test class
         }
     }
 
@@ -47,6 +50,52 @@ class GenesisProfileTest : ScreenRig() {
         rule.waitForIdle()
         shows("C1513")
         assertEquals(listOf("7D1"), vm.diag.scan.value.modules.map { it.req })
+    }
+
+    /** Wheel speeds run while their page is open, and end with it: running on unseen, they would slow down everything else. */
+    @Test fun wheelSpeedsStartAndStopByThemselves() {
+        connected()
+        tap("Tools")
+        tap("Wheel speeds")
+        rule.waitUntil(20_000) { vm.wheels.state.value.speeds != null }
+        rule.waitForIdle()
+        shot("g-wheels")
+        assertFalse("nothing was driven", vm.wheels.recordsDrive)
+        tap("Live")
+        rule.waitUntil(20_000) { !vm.wheels.isRunning }
+        rule.waitUntil(20_000) { vm.live.state.value.hz > 5 }
+
+        // The page is still open there, so it starts over. Also when it was closed only a moment ago.
+        tap("Tools")
+        rule.waitUntil(20_000) { vm.wheels.isRunning }
+        tap("‹ Tools")
+        tap("Wheel speeds")
+        rule.waitUntil(20_000) { vm.wheels.state.value.let { it.running && !it.stopping && it.speeds != null } }
+        tap("‹ Tools")
+        rule.waitUntil(20_000) { !vm.wheels.isRunning }
+    }
+
+    /** A drive that is being recorded goes on, whatever else is looked at, and stays on the page when it ends. */
+    @Test fun aRecordedDriveIsNotLost() {
+        connected()
+        tap("Tools")
+        tap("Wheel speeds")
+        rule.waitUntil(20_000) { vm.wheels.state.value.speeds != null }
+        (vm.connection.demo ?: error("no demo car")).demoSpeed = 240.0
+        rule.waitUntil(40_000) { vm.wheels.recordsDrive } // half a kilometre
+        tap("Live")
+        rule.waitUntil(20_000) { vm.live.state.value.values.isNotEmpty() }
+        rule.waitForIdle()
+        shows("shared with Wheel speeds")
+        assertTrue(vm.wheels.isRunning)
+        tap("Tools")
+        tap("‹ Tools")
+        rule.waitUntil(20_000) { !vm.wheels.isRunning }
+        val km = vm.wheels.state.value.report!!.distanceKm
+        tap("Wheel speeds")
+        shows("Start")
+        assertFalse(vm.wheels.isRunning)
+        assertEquals(km, vm.wheels.state.value.report!!.distanceKm, 0.0)
     }
 
     /** C1207: the checklist, clearing and the drive are 3 taps from the car page, and Finish. */

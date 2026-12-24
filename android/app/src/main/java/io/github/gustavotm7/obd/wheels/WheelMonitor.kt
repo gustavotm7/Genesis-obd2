@@ -92,6 +92,15 @@ class WheelMonitor(
 
     val isRunning get() = job?.isActive == true
 
+    /** Running, and with something in it that must not be lost. */
+    val recordsDrive get() = isRunning && _state.value.report?.worthKeeping == true
+
+    /** Waits for the end of the run, if there is one. */
+    suspend fun join() { job?.join() }
+
+    /** Waits for a run that was told to stop; it ends with its current window. */
+    suspend fun awaitStopped() { if (!keepRunning) join() }
+
     fun setCircumference(m: Double) {
         calc.circumferenceM = m
         _state.value = _state.value.copy(circumferenceM = m)

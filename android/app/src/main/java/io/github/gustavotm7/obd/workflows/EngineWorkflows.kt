@@ -3,9 +3,6 @@ package io.github.gustavotm7.obd.workflows
 import io.github.gustavotm7.obd.obd.ObdService
 import java.io.IOException
 
-/** Above this the engine runs; the starter alone turns it at 150–300 rpm. */
-private const val RUNNING_RPM = 400.0
-
 /** Resting voltage, cranking dip, charging at idle and under load, from the adapter's voltage. */
 class BatteryWorkflow(private val obd: ObdService) :
     Workflow("Battery and charging", listOf("Resting", "Cranking, lowest", "Charging at idle", "Charging with loads")) {
@@ -132,11 +129,7 @@ class FuelTrimWorkflow(private val obd: ObdService) : Workflow("Fuel trims", lis
     )
 
     override suspend fun run(): List<Finding> {
-        // An engine that does not report its temperature is taken as warm.
-        await(::sample, seen = { it.rpm > RUNNING_RPM && (it.ect ?: 99.0) >= 80 }) { s ->
-            if (s != null && s.rpm <= RUNNING_RPM) StepView(0, "Start the engine", big = "${f0(s.ect)} °C", secondary = "Measure now", ask = Ask.IDLE)
-            else StepView(0, "Warming up", "Goes on by itself at 80 °C.", big = "${f0(s?.ect)} °C", secondary = "Measure now", ask = Ask.IDLE)
-        }
+        awaitWarm(obd, 0)
         val idle = trims(
             collect(30.0, ::sample, { it.rpm in RUNNING_RPM..IDLE_MAX }) { s, p ->
                 val high = s != null && s.rpm > IDLE_MAX
@@ -176,7 +169,7 @@ class MisfireWorkflow(
     private class S(val rpm: Double, val counts: List<MisfireCount>)
 
     private suspend fun rpm() = obd.readLive(listOf(0x0C))[0x0C]?.value ?: 0.0
-    private suspend fun sample(): S = S(rpm(), obd.misfireCounts().filter { cylinders == null || it.cylinder <= cylinders })
+    private suspend fun sample(): S = S(rpm(), MisfireAnalysis.fitted(obd.misfireCounts(), cylinders))
 
     private fun values(c: List<MisfireCount>?) =
         c.orEmpty().map { Readout("Cylinder ${it.cylinder}, average ${it.average ?: "–"}", "${it.current ?: "–"}", if ((it.current ?: 0) >= 5) Severity.BAD else null) }

@@ -11,7 +11,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
- * The one loop that may poll the car: live data, the gauges, a triggered capture, the link test.
+ * The one loop that may poll the car: live data, a triggered capture, the link test.
  * Starting one ends the one before it, so two screens never fight over the adapter. The Bluetooth
  * link is held in its fast mode while a loop runs.
  */

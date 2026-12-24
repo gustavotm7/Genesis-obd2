@@ -23,6 +23,10 @@ object Power {
 
     data class Estimate(val cv: Double, val torqueNm: Double?, val airGs: Double, val method: String)
 
+    /** Whether a car with these [pids] can give an estimate. */
+    fun possible(pids: Set<Int>, displacementL: Double?): Boolean =
+        0x0C in pids && (0x10 in pids || displacementL != null && (0x43 in pids || 0x0B in pids && 0x0F in pids))
+
     fun estimate(v: Map<Int, Double>, displacementL: Double?, efficiency: Double = 0.30): Estimate? {
         val rpm = v[0x0C] ?: return null
         val (air, method) = when {

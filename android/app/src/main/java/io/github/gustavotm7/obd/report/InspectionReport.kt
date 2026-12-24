@@ -121,11 +121,14 @@ object InspectionReport {
         val m = d.monitors ?: return null
         val lines = mutableListOf<Line>()
         if (m.tests.isNotEmpty() || m.o2.isNotEmpty()) {
+            val ran = m.tests.size - m.notRun.size + m.o2.size
             lines += when {
                 m.failed.isNotEmpty() -> Line.Item(Severity.BAD, "${plural(m.failed.size, "self-test")} failing")
-                m.close.isNotEmpty() -> Line.Item(Severity.WARN, "All passing, ${m.close.size} close to a limit")
-                else -> Line.Item(Severity.OK, "All ${m.tests.size + m.o2.size} self-test results within limits")
+                m.close.isNotEmpty() -> Line.Item(Severity.WARN, "None failing, ${m.close.size} close to a limit")
+                ran == 0 -> Line.Item(Severity.WARN, "No self-test has run since the last code clear")
+                else -> Line.Item(Severity.OK, "All $ran self-test results within limits")
             }
+            if (m.notRun.isNotEmpty() && ran > 0) lines += Line.Item(Severity.INFO, "${m.notRun.size} not run since the last code clear")
             (m.failed + m.close).forEach { t ->
                 lines += Line.Item(
                     if (t.passed) Severity.WARN else Severity.BAD, "${t.midName}: ${t.tidName}",

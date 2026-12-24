@@ -5,7 +5,6 @@ import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
 import io.github.gustavotm7.obd.log.Source
 import io.github.gustavotm7.obd.vehicles.VehicleProfile
-import java.io.IOException
 
 /** An ID seen on the bus during discovery. */
 data class SeenId(val id: String, val frames: Int, val lastData: String, val dlc: Int)
@@ -45,14 +44,7 @@ class CanExplorer(
                 val lines = LineBuffer { line ->
                     ElmParser.parseFrame(line)?.let { f -> seen.getOrPut(f.id) { mutableListOf() } += f.rawData }
                 }
-                writeRaw("ATMA\r")
-                if (readUntilPrompt(burstMs, lines::feed) == null) {
-                    writeRaw("X")
-                    if (readUntilPrompt(2500, lines::feed) == null) {
-                        writeRaw("X")
-                        readUntilPrompt(2500, lines::feed) ?: throw IOException("Adapter did not stop monitoring")
-                    }
-                }
+                monitor(burstMs, onText = lines::feed)
                 lines.flush()
             }
             onProgress(n + 1)

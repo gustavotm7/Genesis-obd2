@@ -160,6 +160,9 @@ Why and what: [docs/simplify_findings.md](../docs/simplify_findings.md). Tested 
 - **More reliable module reads:** the adapter waits a fixed time for each ECU instead of guessing from the last one, and
   asks a silent one again with a longer wait. The usual places are read first, so ABS and airbag codes do not wait
   for the whole search.
+- **Fixed, adapter link:** a reply that arrived in the very moment its wait ended could vanish, and with it the prompt
+  the app waits for ("Adapter did not stop monitoring"). Leaving the CAN explorer in the middle of a listening window
+  left the adapter listening, and the next command got the wrong reply.
 
 ### Closing the gaps, first part
 

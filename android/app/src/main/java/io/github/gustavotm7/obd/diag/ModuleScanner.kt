@@ -331,32 +331,15 @@ class ModuleScanner(
         val seen = mutableSetOf<String>()
         repeat(bursts) {
             session.exclusive {
-                var monitoring = false
                 try {
                     for (c in restore() + listOf("ATH1", "ATCAF0")) exec(c)
                     val lines = LineBuffer { line ->
                         ElmParser.parseFrame(line)?.let { seen += it.id.uppercase() }
                     }
-                    monitoring = true
-                    writeRaw("ATMA\r")
-                    if (readUntilPrompt(burstMs, lines::feed) == null) {
-                        writeRaw("X") // one character, no CR, stops monitoring
-                        if (readUntilPrompt(2500, lines::feed) == null) {
-                            writeRaw("X")
-                            readUntilPrompt(2500, lines::feed)
-                        }
-                    }
-                    monitoring = false
+                    monitor(burstMs, onText = lines::feed)
                     lines.flush()
                 } finally {
-                    withContext(NonCancellable) {
-                        if (monitoring) {
-                            // Stopped mid-window: end the monitor before anything else is sent.
-                            writeRaw("X")
-                            readUntilPrompt(2500)
-                        }
-                        for (c in restore()) exec(c)
-                    }
+                    withContext(NonCancellable) { for (c in restore()) exec(c) }
                 }
             }
         }

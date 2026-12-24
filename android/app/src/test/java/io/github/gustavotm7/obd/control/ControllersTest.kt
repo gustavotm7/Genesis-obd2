@@ -258,6 +258,56 @@ class ControllersTest {
         until("read again") { c.reports.state.value.let { it.busy == null && it.extra?.distanceSinceClearKm == 0 } }
     }
 
+    /** Stop ends the scan and what waits behind it (here the report's own reading); nothing stays "busy". */
+    @Test fun stopEndsTheRunningScanToo() = runBlocking {
+        connect(DemoCar.VW_11BIT)
+        until("scanning") { c.diag.scan.value.reading != null }
+        c.reports.read() // waits for the scan
+        delay(30)
+        c.diag.stopScan()
+        until("stopped") { c.diag.scan.value.busy == null }
+        val read = c.diag.scan.value.modules.size
+        delay(300)
+        assertNull("still stopped", c.diag.scan.value.busy)
+        assertEquals("and nothing goes on in the background", read, c.diag.scan.value.modules.size)
+        assertFalse(c.diag.scan.value.searched)
+        until("the report is done with what there is") { c.reports.state.value.let { it.busy == null && it.extra != null } }
+        c.diag.scan()
+        scanned(DemoCar.VW_11BIT)
+        assertEquals(7, c.diag.ecus().size)
+    }
+
+    /** Fast fingers: tasks that are replaced or stopped before they even started leave nothing behind. */
+    @Test fun manyTapsInARow() = runBlocking {
+        met(DemoCar.VW_11BIT)
+        repeat(40) { i ->
+            c.diag.readNow(Ecus.keyOf(EcuKind.BRAKES))
+            c.diag.scan()
+            if (i % 2 == 0) c.diag.stopScan()
+        }
+        c.diag.stopScan()
+        until("quiet") { c.diag.scan.value.busy == null }
+        c.diag.readNow(Ecus.keyOf(EcuKind.BRAKES))
+        until("one read is still one read") { c.diag.scan.value.busy == null && codes(EcuKind.BRAKES) == listOf("C1012") }
+        assertEquals(setOf("713"), c.diag.scan.value.picked)
+    }
+
+    /** A new car while one task runs and another waits: neither may write into the new car's data. */
+    @Test fun aNewConnectionEndsEverythingThatWaits() = runBlocking {
+        connect(DemoCar.HONDA_29BIT)
+        until("scanning") { c.diag.scan.value.reading != null }
+        c.reports.read()
+        delay(30)
+        c.diag.autoScan.set(false)
+        connect(DemoCar.VW_11BIT, faults = false)
+        until("the new car is known") { c.diag.scan.value.let { it.vin == DemoCar.VW_11BIT.vin && it.busy == null } }
+        delay(300)
+        assertTrue(c.diag.scan.value.modules.toString(), c.diag.scan.value.modules.isEmpty())
+        assertNull(c.diag.engine.value.codes)
+        assertNull(c.diag.scan.value.busy)
+        assertNull(c.reports.state.value.extra)
+    }
+
     @Test fun reportOnACarThatWasNeverScanned() = runBlocking {
         met(DemoCar.VW_11BIT)
         c.reports.read()

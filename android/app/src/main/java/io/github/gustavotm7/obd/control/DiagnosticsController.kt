@@ -26,12 +26,13 @@ import io.github.gustavotm7.obd.vin.Makes
 import io.github.gustavotm7.obd.vin.Vin
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /** Everything read from the connected car: the engine's OBD-II codes and facts, and every module's codes. */
@@ -111,46 +112,52 @@ class DiagnosticsController(
 
     // ---------------------------------------------------------------- one task at a time
 
-    private var job: Job? = null
-    private var ticket = 0
-    @Volatile private var clearing = false
+    /** A task that runs or waits for its turn. One that [clears] codes is never cut short. */
+    private class Task(val job: Job, val clears: Boolean)
+
+    /** Oldest first: the first one runs, the others wait. */
+    private val tasks = mutableListOf<Task>()
 
     /**
      * Runs [block] with its progress in [scan]. A new task takes the place of a running scan, or
-     * waits for it ([after]); clearing codes is never cut short.
+     * waits for its turn ([after]). [asked]: the ECUs it is about, if not the whole car.
      */
     @Synchronized
-    private fun work(label: String, after: Boolean = false, clears: Boolean = false, block: suspend () -> Unit): Job {
-        val previous = job
-        val cut = !after && !clearing
-        val mine = ++ticket
-        clearing = clears
-        _scan.update { it.copy(busy = label, fraction = null, reading = null, asked = null, message = null) }
-        return g.scope.launch {
-            if (cut) previous?.cancelAndJoin() else previous?.join()
-            _scan.update { it.copy(busy = label, fraction = null, reading = null) } // the previous task's progress is over
+    private fun work(
+        label: String, after: Boolean = false, clears: Boolean = false, asked: Set<String>? = null, keepMessage: Boolean = false, block: suspend () -> Unit,
+    ): Job {
+        fun begin() = _scan.update { it.copy(busy = label, fraction = null, reading = null, asked = asked, message = if (keepMessage) it.message else null) }
+        if (!after) stopScan()
+        val before = tasks.map { it.job }
+        if (!after || before.isEmpty()) begin()
+        val job = g.scope.launch(start = CoroutineStart.LAZY) {
             try {
+                before.joinAll()
+                begin() // again: the last task's progress is over
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _scan.update { it.copy(message = "Not finished: ${e.text}") }
-            } finally {
-                synchronized(this@DiagnosticsController) {
-                    // If something else was started meanwhile, the progress is already its own.
-                    if (ticket == mine) {
-                        clearing = false
-                        _scan.update { it.copy(busy = null, fraction = null, reading = null) }
-                    }
-                }
             }
-        }.also { job = it }
+        }
+        tasks += Task(job, clears)
+        // Not in a "finally": a task that is stopped before it started never gets there.
+        job.invokeOnCompletion { ended(job) }
+        job.start()
+        return job
     }
 
-    /** Stops a scan after the current command. What was read stays. */
-    fun stopScan() {
-        if (!clearing) job?.cancel()
+    @Synchronized
+    private fun ended(job: Job) {
+        tasks.removeAll { it.job === job }
+        // What still runs shows its own progress.
+        if (tasks.isEmpty()) _scan.update { it.copy(busy = null, fraction = null, reading = null) }
     }
+
+    /** Stops a scan after the current command, and whatever waits behind it. What was read stays. */
+    @Synchronized
+    fun stopScan() = tasks.filter { !it.clears }.forEach { it.job.cancel() }
 
     // ---------------------------------------------------------------- the car
 
@@ -159,7 +166,7 @@ class DiagnosticsController(
      * plate VIN stays if it was scanned since the last connection: it is for the car now connected.
      */
     suspend fun newConnection() {
-        job?.cancelAndJoin()
+        synchronized(this) { tasks.map { it.job } }.onEach { it.cancel() }.joinAll()
         connections++
         _engine.value = Engine()
         _scan.update { Scan(descriptions = it.descriptions) }
@@ -227,8 +234,10 @@ class DiagnosticsController(
     }
 
     /** Reads only these ECUs, whether or not the car was ever scanned. Takes the place of a running scan. */
-    fun scanOnly(keys: Set<String>) = work("Reading codes") {
-        _scan.update { it.copy(asked = keys) }
+    fun scanOnly(keys: Set<String>) = scanOnly(keys, resumed = false)
+
+    /** [resumed]: goes on after codes were cleared, whose message must stay. */
+    private fun scanOnly(keys: Set<String>, resumed: Boolean) = work("Reading codes", after = resumed, asked = keys, keepMessage = resumed) {
         meetCar()
         // Now that the car is known, a chosen kind may turn out to have a known address.
         val kinds = keys.mapNotNull(Ecus::kindOf).toSet()
@@ -260,9 +269,9 @@ class DiagnosticsController(
      * Reads what an inspection still needs: ECUs not read in the last [FRESH_MS], also those left out
      * of automatic scans, and who each module says it is. Waits for a running scan first.
      */
-    suspend fun readRest() = rest().join()
+    suspend fun readRest() = readRest(resumed = false).join()
 
-    private fun rest() = work("Reading codes", after = true) {
+    private fun readRest(resumed: Boolean) = work("Reading codes", after = true, keepMessage = resumed) {
         val since = System.currentTimeMillis() - FRESH_MS
         val e = _engine.value
         if ((e.readAt ?: 0) < since || e.codes?.storedRead != true || e.readiness == null) readEngine()
@@ -359,14 +368,10 @@ class DiagnosticsController(
         val st = _scan.value
         val keys = st.confirm ?: return
         cancelClear()
-        val cut = st.busy != null && !clearing
+        val cut = synchronized(this) { tasks.any { !it.clears } }
         work("Clearing codes", clears = true) {
             clearCodes(keys)
-            if (cut) {
-                val said = _scan.value.message // about an ECU that did not confirm: must not disappear
-                if (st.asked != null) scanOnly(st.asked) else rest()
-                _scan.update { it.copy(message = said) }
-            }
+            if (cut) { if (st.asked != null) scanOnly(st.asked, resumed = true) else readRest(resumed = true) }
         }
     }
 

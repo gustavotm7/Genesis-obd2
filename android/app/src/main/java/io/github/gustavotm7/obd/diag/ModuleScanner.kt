@@ -76,7 +76,8 @@ data class ScanSummary(
 class ModuleScanner(
     private val session: ElmSession,
     private val logger: SessionLogger,
-    private val profile: VehicleProfile,
+    /** The car, as far as it is known; changes when its VIN is read. */
+    @Volatile var profile: VehicleProfile,
     /** Commands that put the adapter back to normal (the detected protocol for "any car"). */
     private val restore: () -> List<String> = { profile.initCommands },
     /** (CAN, 29-bit) for the connected car. */

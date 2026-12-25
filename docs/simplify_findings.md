@@ -139,5 +139,6 @@ The others are run by `TapBudgetTest` and `GenesisProfileTest` on the demo car w
 tests, Wheel speeds and Adapter check start when they are opened (3 taps before, 2 now). Gauges showed the same values
 as Live on a page of its own, with a Start button; it is a view of Live now.
 
-**Still open:** switching the vehicle profile without a restart; a try-out with real testers; everything above on a
-real car.
+The vehicle profile follows the VIN now, without a tap or a restart (it was one tap and a restart).
+
+**Still open:** a try-out with real testers; everything above on a real car.

@@ -5,7 +5,7 @@ package io.github.gustavotm7.obd.obd
  * calculated from them (boost, power, torque). Live data and triggered capture both use this, so
  * they agree with each other.
  */
-class LiveReader(private val obd: ObdService, private val displacementL: Double?) {
+class LiveReader(private val obd: ObdService, private val displacementL: () -> Double?) {
     /** Values for [ids] (and the PIDs they are calculated from), by ID. Missing values are left out. */
     suspend fun read(ids: Collection<Int>): Map<Int, Double> {
         val supported = obd.supportedPids()
@@ -15,7 +15,7 @@ class LiveReader(private val obd: ObdService, private val displacementL: Double?
         obd.readLive(pids).forEach { (pid, v) -> out[pid] = v.value }
         out += obd.readCustom(custom)
         boostBar(out)?.let { out[Virtual.BOOST] = it }
-        Power.estimate(out, displacementL)?.let { p ->
+        Power.estimate(out, displacementL())?.let { p ->
             out[Virtual.POWER] = p.cv
             p.torqueNm?.let { out[Virtual.TORQUE] = it }
         }

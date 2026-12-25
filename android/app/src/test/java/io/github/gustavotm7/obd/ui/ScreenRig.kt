@@ -66,7 +66,8 @@ abstract class ScreenRig {
 
     protected fun connected(car: DemoCar = DemoCar.GENESIS) {
         vm.connection.connectDemo(car)
-        rule.waitUntil(60_000) { idle() }
+        // Idle, and no longer with what the last car said.
+        rule.waitUntil(60_000) { idle() && vm.diag.scan.value.vin == car.vin }
         rule.waitForIdle()
     }
 

@@ -30,7 +30,7 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
         val message: String? = null,
     )
 
-    private val selectionKey = "live_${g.profile.id}"
+    private val selectionKey get() = "live_${g.profile.id}"
     private val _state = MutableStateFlow(State(selected = loadSelection(), graphed = listOf(0x0C)))
     val state: StateFlow<State> = _state.asStateFlow()
     private val series = HashMap<Int, LiveSeries>()
@@ -52,6 +52,8 @@ class LiveController(private val g: AppGraph, private val poller: Poller, privat
 
     private fun loadSelection(): List<Int> =
         g.prefs.getString(selectionKey, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.isNotEmpty() } ?: DEFAULT
+
+    fun vehicleChanged() = _state.update { st -> loadSelection().let { ids -> st.copy(selected = ids, graphed = st.graphed.filter { it in ids }) } }
 
     fun select(ids: List<Int>) {
         g.prefs.edit().putString(selectionKey, ids.joinToString(",")).apply()

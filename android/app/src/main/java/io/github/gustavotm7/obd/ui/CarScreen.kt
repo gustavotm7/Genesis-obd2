@@ -44,11 +44,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gustavotm7.obd.control.DiagnosticsController
 import io.github.gustavotm7.obd.diag.DtcDescriptions
 import io.github.gustavotm7.obd.diag.Ecu
-import io.github.gustavotm7.obd.diag.Ecus
 import io.github.gustavotm7.obd.elm.SessionState
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.util.plural
-import io.github.gustavotm7.obd.vehicles.Vehicles
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,12 +94,13 @@ private fun CarScreen(vm: MainViewModel, onConnect: () -> Unit, onDetails: () ->
             (session as? SessionState.Failed)?.let { item { Text(it.message, Modifier.padding(bottom = 6.dp), color = Palette.warn, style = MaterialTheme.typography.bodyMedium) } }
             if (info?.simulated == true) item { Text("Demo data: not a real car", Modifier.padding(bottom = 4.dp), color = Palette.warn, style = MaterialTheme.typography.labelMedium) }
             // The adapter works but the car is silent: the one thing people hit first.
-            if (info != null && !info.vehicleResponds && !info.simulated && engine.codes?.storedRead != true && scan.busy == null) item { SilentCar(info.voltage, vm.connection::connectLast) }
+            if (info != null && !info.vehicleResponds && !info.simulated && engine.codes?.storedRead != true && vm.diag.detectedProtocol() == null) {
+                item { SilentCar(info.voltage, searching = scan.busy != null, vm.connection::connectLast) }
+            }
 
             if (connected || scan.scanned) {
                 item { StatusStrip(engine, scan, onDetails) }
                 item { VinRow(vm, engine.vin, onDetails) }
-                item { ProfileHint(vm, engine.vin) }
                 item {
                     TileHeader(scan, ecus, onNone = vm.diag::pickNone)
                     EcuTiles(ecus, scan.picked, scan.reading, enabled = connected, onPick = vm.diag::pick, onRead = vm.diag::readNow)
@@ -289,33 +288,11 @@ private fun CodeRow(f: Ecu.Found, tool: Tool?, onTool: (Tool) -> Unit, onClick: 
 }
 
 @Composable
-private fun SilentCar(voltage: String, onRetry: () -> Unit) {
+private fun SilentCar(voltage: String, searching: Boolean, onRetry: () -> Unit) {
     SectionCard {
         Text("The car does not answer", style = MaterialTheme.typography.titleMedium, color = Palette.warn)
         Text("The adapter is connected ($voltage). Switch the ignition on (the engine can stay off) and check that the plug is fully in.", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(10.dp))
-        BigButton("Try again", onRetry)
+        if (searching) Text("Trying every protocol, up to 20 seconds…", color = Palette.muted, style = MaterialTheme.typography.bodyMedium) else BigButton("Try again", onRetry)
     }
-}
-
-/**
- * Suggests the car's own profile when "any car" is connected to a car the app knows (wheel
- * monitor, ABS address), and warns when a car-specific profile is used on a different car.
- */
-@Composable
-private fun ProfileHint(vm: MainViewModel, vin: String?) {
-    vin ?: return
-    val context = LocalContext.current
-    val match = Vehicles.forVin(vin)
-    val restart = { restartApp(context) }
-    val (text, target, color) = when {
-        vm.profile.generic && match != null -> Triple("This car has its own profile: more tools", match.id, Palette.accent)
-        !vm.profile.generic && vm.profile.vinPrefixes.isNotEmpty() && match?.id != vm.profile.id ->
-            Triple("Not a ${vm.profile.displayName}. Use the profile for any car", Vehicles.AnyCar.id, Palette.warn)
-        else -> return
-    }
-    Text(
-        "$text ›", color = color, style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.fillMaxWidth().clickable { vm.selectVehicle(target, restart) }.heightIn(min = 44.dp).padding(vertical = 12.dp),
-    )
 }

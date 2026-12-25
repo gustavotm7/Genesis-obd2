@@ -80,10 +80,18 @@ data class SpeedTrial(val label: String, val tuning: LinkTuning, val hz: Double,
 class ObdService(
     private val session: ElmSession,
     private val logger: SessionLogger,
-    private val profile: VehicleProfile,
+    profile: VehicleProfile,
     initialTuning: LinkTuning = LinkTuning(),
     private val saveTuning: (LinkTuning) -> Unit = {},
+    /** Told the protocol of each car that answered. */
+    private val foundProtocol: (String) -> Unit = {},
 ) {
+    /** How to connect; the same as given to [ElmSession.connect]. */
+    @Volatile var link: VehicleProfile = profile
+
+    /** Of the car, if known: data for cylinders that it does not have is left out. */
+    @Volatile var cylinders: Int? = profile.cylinders
+
     private var setupGeneration = -1L
     private var supported: Set<Int>? = null
 
@@ -122,6 +130,17 @@ class ObdService(
         setupGeneration = -1
     }
 
+    /** Whether the car answers at all; looks for its protocol if that is not known yet. */
+    suspend fun carAnswers(): Boolean = withAdapter { !link.generic || protocolNumber != null }
+
+    /** What was learned about this very car before. */
+    fun restoreTuning(t: LinkTuning) {
+        if (t == _tuning.value) return
+        _tuning.value = t
+        digitMisses = 0
+        setUpAgain()
+    }
+
     /** Forgets what was learned; the digit is tested again on the next live read. */
     fun resetTuning() {
         setTuning(LinkTuning())
@@ -157,8 +176,8 @@ class ObdService(
     /** The profile's init; for "any car" once detected, with the found protocol instead of a new search. */
     private fun initCommands(): List<String> {
         val p = protocolNumber
-        if (!profile.generic || p == null || detectedConn != session.connectionId) return profile.initCommands
-        return profile.initCommands.map { if (it == "ATSP0") "ATSP$p" else it } + if (!isCan) listOf("ATH0") else emptyList()
+        if (!link.generic || p == null || detectedConn != session.connectionId) return link.initCommands
+        return link.initCommands.map { if (it.startsWith("ATSP")) "ATSP$p" else it } + if (!isCan) listOf("ATH0") else emptyList()
     }
 
     /** How long the adapter waits for replies at most (ATST): its default, or what the link speed test found. */
@@ -171,18 +190,18 @@ class ObdService(
             // learned about the last one.
             supported = null
             ecuCount = null
-            multiPidWorks = if (profile.can) null else false
+            multiPidWorks = if (link.can) null else false
             protocolNumber = null
-            isCan = profile.can
+            isCan = link.can
             is29 = false
-            if (profile.generic && _tuning.value.digit != DigitMode.UNTESTED) _tuning.value = _tuning.value.copy(digit = DigitMode.UNTESTED)
+            if (link.generic && _tuning.value.digit != DigitMode.UNTESTED) _tuning.value = _tuning.value.copy(digit = DigitMode.UNTESTED)
         }
         if (setupGeneration != session.generation || setupConn != conn) {
             for (c in initCommands()) exec(c)
             exec(replyWait())
             setupConn = conn
         }
-        if (profile.generic && detectedConn != conn) detect(this)
+        if (link.generic && detectedConn != conn) detect(this)
         // Remember the generation after this block's own commands too: otherwise every call
         // would see its own previous commands as "someone else used the adapter" and redo the
         // whole init (ATD and six more commands) before each live-data read.
@@ -190,12 +209,18 @@ class ObdService(
     }
 
     /**
-     * Finds the protocol (ATSP0 searches on the first request), then whether it is CAN and
-     * 29-bit. On a non-CAN car headers are switched off, as the K-line parsing expects.
+     * Finds the protocol, then whether it is CAN and 29-bit. If the likely one gets no answer, ATSP0
+     * searches all of them on the next request. On a non-CAN car headers are switched off, as the
+     * K-line parsing expects.
      */
-    private suspend fun detect(link: ElmSession.AdapterLink) {
-        val r = link.exec("0100", 20_000) // a K-line search can take several seconds
-        val dpn = link.exec("ATDPN").text.trim().uppercase().removePrefix("A").take(1)
+    private suspend fun detect(adapter: ElmSession.AdapterLink) {
+        var r = adapter.exec("0100", 20_000) // a K-line search can take several seconds
+        if (r.error != null && "ATSP0" !in link.initCommands) {
+            log("protocol", "not the usual one (${r.error.text})")
+            adapter.exec("ATSP0")
+            r = adapter.exec("0100", 20_000)
+        }
+        val dpn = adapter.exec("ATDPN").text.trim().uppercase().removePrefix("A").take(1)
         if (dpn.isEmpty() || dpn == "0" || r.error != null) {
             log("protocol", "not found yet (${r.error?.text ?: dpn})")
             return
@@ -204,8 +229,9 @@ class ObdService(
         isCan = dpn in setOf("6", "7", "8", "9")
         is29 = dpn == "7" || dpn == "9"
         multiPidWorks = if (isCan) null else false
-        if (!isCan) link.exec("ATH0")
+        if (!isCan) adapter.exec("ATH0")
         detectedConn = session.connectionId
+        foundProtocol(dpn)
         log("protocol", "ATSP$dpn ${PROTOCOLS[dpn] ?: ""}".trim() + if (is29) " (29-bit)" else "")
     }
 
@@ -474,7 +500,7 @@ class ObdService(
     private suspend fun readMonitors(link: ElmSession.AdapterLink, want: (Int) -> Boolean, onMonitor: (Int) -> Unit = {}): List<MonitorTests.Test> =
         supportedFor(link, 0x06).filter(want).sorted().flatMap { mid ->
             // Misfire monitors for cylinders the engine does not have are left out.
-            if (mid in 0xA2..0xAD && profile.cylinders != null && mid - 0xA1 > profile.cylinders) return@flatMap emptyList()
+            if (mid in 0xA2..0xAD && mid - 0xA1 > (cylinders ?: 12)) return@flatMap emptyList()
             onMonitor(mid)
             message(link.exec("06%02X".format(mid)))?.let { m -> MonitorTests.parse06(m).filter { it.mid == mid } }.orEmpty()
         }

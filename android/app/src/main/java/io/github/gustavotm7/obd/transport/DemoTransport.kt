@@ -221,7 +221,8 @@ class DemoTransport(
             protocol == "3" && !searched -> { searched = true; "BUS INIT: ...OK${eol()}" }
             else -> ""
         }
-        if (cmd in unanswered) return searching + reply("NO DATA")
+        // A 29-bit car does not hear 11-bit requests.
+        if (cmd in unanswered || protocol == "6" && car.protocol == "7") return searching + reply("NO DATA")
         val bytes = cmd.chunked(2).map { it.toInt(16) }
         if (protocol == "3") {
             // K-line (ISO 9141-2): one PID per request, no headers/PCI, codes 3 per line.

@@ -30,15 +30,17 @@ object Source {
 }
 
 /**
- * One CSV file per app session, created when the app starts and used until it closes:
+ * One CSV file per app session, created when the app starts and used until it closes, or until
+ * another car is connected:
  * `OBD_<vehicle>_<YYYYMMDD_HHMMSS>.csv` with columns
  * `timestamp_ms, source, id, name, raw_hex, value, unit`.
  *
  * Writes go through one background thread, so callers on any thread never block on disk.
  */
 class SessionLogger(dir: File, vehicleId: String, now: Date = Date()) {
-    val file: File
-    private val writer: BufferedWriter
+    @Volatile var file: File
+        private set
+    private var writer: BufferedWriter
     private val io = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "session-log").apply { isDaemon = true }
     }
@@ -49,10 +51,7 @@ class SessionLogger(dir: File, vehicleId: String, now: Date = Date()) {
     init {
         dir.mkdirs()
         file = File(dir, fileName(vehicleId, now))
-        writer = file.bufferedWriter()
-        writer.write(HEADER)
-        writer.newLine()
-        writer.flush()
+        writer = open(file)
         io.scheduleWithFixedDelay({ runCatching { writer.flush() } }, 1, 1, TimeUnit.SECONDS)
     }
 
@@ -70,6 +69,33 @@ class SessionLogger(dir: File, vehicleId: String, now: Date = Date()) {
         io.execute { runCatching { writer.write(line); writer.newLine() } }
     }
 
+    private fun open(f: File) = f.bufferedWriter().apply { write(HEADER); newLine(); flush() }
+
+    /**
+     * It is known now which car this is. If the file is only about that car ([sameFile]) it gets the
+     * car's name. Otherwise a new one starts, with the rows of this connection: they are about the new car.
+     */
+    fun vehicle(id: String, sameFile: Boolean) {
+        runCatching {
+            io.submit {
+                writer.flush()
+                val old = file
+                val time = if (sameFile) old.name.removePrefix("OBD_").substringAfter("_") else "${fileStamp(System.currentTimeMillis())}.csv"
+                val f = File(old.parentFile, "OBD_${safe(id)}_$time")
+                if (sameFile) {
+                    if (old.renameTo(f)) file = f
+                } else {
+                    val rows = old.readLines().drop(1)
+                    val next = open(f)
+                    rows.drop(rows.indexOfLast { it.contains(",${Source.SYS},,connect,") }.coerceAtLeast(0)).forEach { next.write(it); next.newLine() }
+                    writer.close()
+                    writer = next
+                    file = f
+                }
+            }.get(5, TimeUnit.SECONDS)
+        }
+    }
+
     /** Writes everything queued so far to disk; call before sharing the file. */
     fun flush() {
         runCatching { io.submit { writer.flush() }.get(2, TimeUnit.SECONDS) }
@@ -85,10 +111,10 @@ class SessionLogger(dir: File, vehicleId: String, now: Date = Date()) {
         const val HEADER = "timestamp_ms,source,id,name,raw_hex,value,unit"
 
         fun fileName(vehicleId: String, now: Date): String {
-            val stamp = fileStamp(now.time)
-            val safe = vehicleId.filter { it.isLetterOrDigit() }.ifEmpty { "Unknown" }
-            return "OBD_${safe}_$stamp.csv"
+            return "OBD_${safe(vehicleId)}_${fileStamp(now.time)}.csv"
         }
+
+        private fun safe(vehicleId: String) = vehicleId.filter { it.isLetterOrDigit() }.ifEmpty { "Unknown" }
 
         fun formatRow(
             timestampMs: Long, source: String, id: String, name: String,

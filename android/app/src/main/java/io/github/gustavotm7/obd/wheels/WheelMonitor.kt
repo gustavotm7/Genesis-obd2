@@ -52,17 +52,19 @@ class WheelMonitor(
     private val scope: CoroutineScope,
     private val session: ElmSession,
     private val logger: SessionLogger,
-    private val profile: VehicleProfile,
+    private var profile: VehicleProfile,
     circumferenceM: Double,
     private val monoClock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val windowMs: Long = 1500,
+    /** Commands that put the adapter back to normal. */
+    private val restore: () -> List<String> = { profile.initCommands },
 ) {
     /** False for vehicles without a wheel-counter mapping; then nothing can be started. */
-    val supported = profile.wheels != null
-    private val cfg = profile.wheels ?: WheelConfig("000", listOf(0, 1, 2, 3), listOf(1, 1, 1, 1), 1, 2.0)
+    val supported get() = profile.wheels != null
+    private var cfg = config()
     private val canMonitor = CanMonitor(session, logger, monoClock)
-    private val calc = PulseSpeedCalculator(cfg.pulsesPerRev.toIntArray(), circumferenceM)
+    private var calc = PulseSpeedCalculator(cfg.pulsesPerRev.toIntArray(), circumferenceM)
 
     private val _state = MutableStateFlow(WheelState(circumferenceM = circumferenceM))
     val state: StateFlow<WheelState> = _state.asStateFlow()
@@ -100,6 +102,19 @@ class WheelMonitor(
 
     /** Waits for a run that was told to stop; it ends with its current window. */
     suspend fun awaitStopped() { if (!keepRunning) join() }
+
+    private fun config() = profile.wheels ?: WheelConfig("000", listOf(0, 1, 2, 3), listOf(1, 1, 1, 1), 1, 2.0)
+
+    /** Another car. A run on the last one ends first. */
+    suspend fun use(p: VehicleProfile, circumferenceM: Double) {
+        stop()
+        join()
+        profile = p
+        cfg = config()
+        calc = PulseSpeedCalculator(cfg.pulsesPerRev.toIntArray(), circumferenceM)
+        resetRun(0)
+        _state.value = WheelState(circumferenceM = circumferenceM)
+    }
 
     fun setCircumference(m: Double) {
         calc.circumferenceM = m
@@ -175,7 +190,7 @@ class WheelMonitor(
 
         // Clear the ATCRA filter and CAF0 so the terminal and OBD work normally again.
         if (session.state.value is SessionState.Ready) {
-            runCatching { for (c in profile.initCommands) session.command(c) }
+            runCatching { for (c in restore()) session.command(c) }
         }
         val final = report.build()
         logReport(final)

@@ -34,6 +34,11 @@ class ExplorerController(private val g: AppGraph) {
     private val _state = MutableStateFlow(State(mappings = g.mappings))
     val state: StateFlow<State> = _state.asStateFlow()
 
+    fun vehicleChanged() {
+        stopWatch()
+        _state.update { it.copy(mappings = g.mappings) }
+    }
+
     /** The wheel monitor also uses the adapter's monitor mode, so only one of them can run. */
     private fun busFree(): Boolean {
         if (!g.wheels.isRunning) return true

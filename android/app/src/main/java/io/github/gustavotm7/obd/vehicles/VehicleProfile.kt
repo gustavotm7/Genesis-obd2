@@ -1,5 +1,8 @@
 package io.github.gustavotm7.obd.vehicles
 
+import io.github.gustavotm7.obd.vin.Brand
+import io.github.gustavotm7.obd.vin.Makes
+
 /**
  * What the app needs to know about one car. Phase 0 uses only the id and the init sequence;
  * wheel mapping and module addresses are filled in by later phases.
@@ -8,7 +11,7 @@ data class VehicleProfile(
     /** Used in the session CSV filename, so letters and digits only. */
     val id: String,
     val displayName: String,
-    /** Adapter init, run after the stop-and-drain on every connect. */
+    /** Adapter init, run after the stop-and-drain on every connect. The app connects as [Vehicles.AnyCar] and only starts with the protocol named here. */
     val initCommands: List<String>,
     /** ABS/ESC module request and response CAN IDs, if known. */
     val absRequestId: String? = null,
@@ -29,8 +32,9 @@ data class VehicleProfile(
     val busIds: Set<String> = emptySet(),
     /** Detects the protocol on connect and adapts (any OBD-II car) instead of assuming one. */
     val generic: Boolean = false,
-    /** VIN prefixes of the cars this profile is for, to suggest it (or flag a mismatch). */
+    /** VIN prefixes of the cars this profile is for. */
     val vinPrefixes: List<String> = emptyList(),
+    val make: Brand = Brand.OTHER,
 )
 
 /**
@@ -53,6 +57,7 @@ object Vehicles {
     val GenesisBK2 = VehicleProfile(
         id = "GenesisBK2",
         vinPrefixes = listOf("KMHHT", "KMHHU"),
+        make = Brand.HYUNDAI_KIA,
         displayName = "2014 Genesis Coupe 2.0T (BK2)",
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP6", "ATAT1"),
         absRequestId = "7D1",
@@ -78,6 +83,7 @@ object Vehicles {
     val S2000 = VehicleProfile(
         id = "S2000",
         vinPrefixes = listOf("JHMAP1"),
+        make = Brand.HONDA,
         displayName = "2000 Honda S2000 (AP1)",
         // K-line: headers off (they would be 3-byte K-line headers plus a checksum).
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP3", "ATAT1"),
@@ -92,6 +98,7 @@ object Vehicles {
     val CivicSiFA5 = VehicleProfile(
         id = "CivicSiFA5",
         displayName = "Honda Civic Si (FA5)",
+        make = Brand.HONDA,
         displacementL = 1.998,
         cylinders = 4,
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP0", "ATAT1"),
@@ -104,6 +111,7 @@ object Vehicles {
     val E46_330i = VehicleProfile(
         id = "E46330i",
         displayName = "BMW 330i (E46)",
+        make = Brand.BMW,
         displacementL = 2.979,
         cylinders = 6,
         initCommands = listOf("ATD", "ATE0", "ATL0", "ATS1", "ATH0", "ATSP0", "ATAT1"),
@@ -133,6 +141,19 @@ object Vehicles {
     /** The specific profile whose VIN prefix matches, if any. */
     fun forVin(vin: String?): VehicleProfile? =
         vin?.let { v -> all.firstOrNull { p -> p.vinPrefixes.any { v.uppercase().startsWith(it) } } }
+
+    /**
+     * The profile for the car that is connected. Its VIN decides; what the user has [chosen] counts for
+     * a car that reports none, or one that this app cannot tell from others of the same make.
+     */
+    fun forCar(chosen: VehicleProfile, vin: String?): VehicleProfile = when {
+        vin == null -> chosen
+        else -> forVin(vin) ?: chosen.takeIf { it.vinPrefixes.isEmpty() && it.make != Brand.OTHER && it.make == Makes.brand(vin) } ?: AnyCar
+    }
+
+    /** How to connect: any protocol, but [first] the one that is likely, which is much faster than a search. */
+    fun link(first: String?): VehicleProfile =
+        if (first == null) AnyCar else AnyCar.copy(initCommands = AnyCar.initCommands.map { if (it == "ATSP0") "ATSP$first" else it })
 
     fun byId(id: String?): VehicleProfile = all.firstOrNull { it.id == id } ?: default
 }

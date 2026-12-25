@@ -56,7 +56,7 @@ class ControllersTest {
     }
 
     private suspend fun connect(car: DemoCar, faults: Boolean = true, unanswered: Set<String> = emptySet()) =
-        g.session.connect(DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = faults, car = car, unanswered = unanswered), g.profile)
+        g.connect(DemoTransport(responseDelayMs = 1, startMonitoring = false, faults = faults, car = car, unanswered = unanswered))
 
     private suspend fun until(what: String, condition: () -> Boolean) {
         try {
@@ -140,7 +140,7 @@ class ControllersTest {
         c.capture.set { it.copy(channel = 0x05, threshold = "100") } // 38 °C
         val car = DemoTransport(responseDelayMs = 1, startMonitoring = false)
         car.demoPids = mapOf(0x05 to listOf(70)) // 30 °C
-        g.session.connect(car, g.profile)
+        g.connect(car)
         c.capture.arm()
         until("below the trigger") { c.capture.state.value.current == 30.0 }
         assertFalse(c.capture.state.value.triggered)
@@ -403,7 +403,9 @@ class ControllersTest {
     @Test fun obdbFileToConfirmedValue() = runBlocking {
         c.diag.autoScan.set(false)
         g.customPids = emptyList()
-        g.session.connect(DemoTransport(speedKmh = 20.0, responseDelayMs = 1, startMonitoring = false), g.profile)
+        g.connect(DemoTransport(speedKmh = 20.0, responseDelayMs = 1, startMonitoring = false))
+        // Own values are kept for each car, so it has to be known which one this is.
+        until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
         c.customPids.import("""{"commands":[
             {"hdr":"7D1","rax":"7D9","cmd":{"21":"01"},"signals":[
               {"id":"S","name":"Speed","fmt":{"bix":32,"len":8,"max":255,"unit":"kilometersPerHour"}},
@@ -419,7 +421,6 @@ class ControllersTest {
         c.customPids.saveTicked()
         val p = g.customPids.single()
         assertEquals("reported by others", p.trustLabel(c.customPids.car))
-        until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
         assertEquals(" · not confirmed", c.customPids.warning(p.id))
         assertNull(c.customPids.save(p, confirmed = true))
         assertEquals("", c.customPids.warning(p.id))
@@ -431,7 +432,7 @@ class ControllersTest {
     @Test fun findsTheBrakeSwitch() = runBlocking {
         val demo = DemoTransport(speedKmh = 0.0, responseDelayMs = 1, startMonitoring = false)
         c.diag.autoScan.set(false)
-        g.session.connect(demo, g.profile)
+        g.connect(demo)
         until("the VIN is known") { c.diag.scan.value.vin == DemoCar.GENESIS.vin }
         c.diag.scan()
         scanned(DemoCar.GENESIS)

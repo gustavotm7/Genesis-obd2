@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  */
 class AppControllers(private val g: AppGraph, app: Application) {
     private val poller = Poller(g.scope, g.session)
-    private val reader = LiveReader(g.obd, g.profile.displacementL)
+    private val reader = LiveReader(g.obd) { g.profile.displacementL }
 
     val connection = ConnectionController(g, app)
     val explorer = ExplorerController(g)
@@ -40,6 +40,13 @@ class AppControllers(private val g: AppGraph, app: Application) {
         g.saveUnits(to)
         capture.unitsChanged(from, to)
         reports.unitsChanged(from, to)
+    }
+
+    /** Another car: show what was saved for it. */
+    fun vehicleChanged() {
+        live.vehicleChanged()
+        explorer.vehicleChanged()
+        customPids.vehicleChanged()
     }
 
     init {

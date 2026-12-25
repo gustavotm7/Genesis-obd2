@@ -139,6 +139,23 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Nothing false with bad adapters
+
+Cheap adapters lose characters and whole lines, print errors, answer late or start again. A simulated one that does all
+of this found 379 false statements in the app: ECUs missing without a word, a pending code left out, a made-up code in
+the freeze frame, 2.4 V. Now there are none, in about 8,000 faults on four simulated cars (`BadAdapterTest`).
+
+- **Each reply must be whole.** On CAN every line now says who sent it and how long it is, for all ECUs and not only the
+  engine. A damaged reply is asked for again; if it stays damaged, the page says "could not be read" and why.
+- **Pending and permanent codes** that could not be read are said, too. A gearbox that answered before and now says
+  nothing is shown as not read.
+- **K-line cars:** a garbled reply no longer counts as "no codes". The number of codes that the car reports has to fit the
+  list. The VIN is read on K-line cars that have it.
+- **An adapter that started again** (cranking, loose plug) is noticed and set up again. Before, the app could take the
+  engine's answer for the ABS's.
+- **A hung adapter** is noticed after two unanswered commands, and the app says to unplug it.
+- **ABS, airbag and the other usual ECUs are asked twice** in the first search, in case one was asleep.
+
 ### The app knows which car it is
 
 - **The vehicle profile follows the VIN**, at once and without a restart. The Genesis has its wheel, ABS and turbo tools

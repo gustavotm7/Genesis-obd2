@@ -85,8 +85,7 @@ class BatteryWorkflow(private val obd: ObdService) :
             await(
                 sample = {
                     val v = obd.voltage()
-                    // Below 5 V no adapter works: a number like that is a garbled reply.
-                    if (v != null && v > 5.0 && v < low) low = v
+                    if (v != null && v < low) low = v
                     if (low < rest - DIP) dippedAt = dippedAt ?: System.nanoTime()
                     // With a dead alternator the voltage never rises: ask the engine instead.
                     val waited = dippedAt?.let { (System.nanoTime() - it) / 1e9 > 3 * timeScale } ?: false

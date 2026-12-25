@@ -1,66 +1,107 @@
 package io.github.gustavotm7.obd.diag
 
 /**
- * Rebuilds one diagnostic message from the lines an ELM327 prints with CAN auto-formatting on
- * (ATCAF1) and headers off (ATH0):
- * - single frame: `58 01 52 07 E8` (no PCI byte);
- * - multi frame: a length line `00A`, then `0: 58 02 52 07 E8 55`, `1: 13 E8 00 00 00 00 00` …
- * With headers on (`7D9 05 58 01 52 07 E8`) or CAF off, the PCI bytes are decoded instead.
- * Returns null if the lines hold no message.
+ * Rebuilds diagnostic messages from the lines an ELM327 prints. Cheap adapters lose characters and
+ * whole lines, so a message counts only when its length and its line numbers are right.
+ *
+ * With headers on (ATH1), as the app reads everything on CAN, each line has the sender, the length
+ * and the data: `7D9 05 58 01 52 07 E8`, or with 29-bit IDs `18 DA F1 28 05 …`.
+ *
+ * With headers off and auto formatting on, a single frame is only its data (`58 01 52 07 E8`), and a
+ * longer message has a length line `00A` and numbered lines `0: 58 02 …`, `1: 13 E8 …`.
  */
 object IsoTp {
-    private val HEX_BYTES = Regex("^(?:[0-9A-F]{2}\\s*)+$", RegexOption.IGNORE_CASE)
     private val LENGTH = Regex("^[0-9A-F]{3}$", RegexOption.IGNORE_CASE)
-    private val INDEXED = Regex("^([0-9A-F]):\\s*((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
-    private val WITH_ID = Regex("^([0-9A-F]{3}|[0-9A-F]{8})\\s+((?:[0-9A-F]{2}\\s*)+)$", RegexOption.IGNORE_CASE)
-
-    private val PENDING = Regex(
-        "^(?:(?:[0-9A-F]{3}|[0-9A-F]{8})\\s+)?(?:03\\s+)?7F\\s+[0-9A-F]{2}\\s+78(?:\\s+[0-9A-F]{2})*$", RegexOption.IGNORE_CASE,
-    )
-
+    private val INDEXED = Regex("^([0-9A-F]):\\s*(.+)$", RegexOption.IGNORE_CASE)
+    private val WITH_ID = Regex("^([0-9A-F]{3}|[0-9A-F]{8})\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val SPACED = Regex("^[0-9A-F]{2}(?:\\s+[0-9A-F]{2})*$", RegexOption.IGNORE_CASE)
+    private val PACKED = Regex("^(?:[0-9A-F]{2})+$", RegexOption.IGNORE_CASE)
     private val ID29 = Regex("^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ", RegexOption.IGNORE_CASE)
+
+    /** A CAN frame as printed with headers on. */
+    data class Frame(val id: String, val data: List<Int>)
 
     /** With 29-bit headers the adapter prints "18 DA F1 10 …": joins the ID into one token. */
     fun joinId29(line: String): String = ID29.replace(line.trim(), "$1$2$3$4 ")
 
+    /** The bytes of "58 01 52" or "580152". Null when a character is missing or does not belong there. */
+    fun bytes(s: String): List<Int>? {
+        val t = s.trim()
+        return when {
+            SPACED.matches(t) -> t.split(Regex("\\s+"))
+            PACKED.matches(t) -> t.chunked(2)
+            else -> return null
+        }.map { it.toInt(16) }
+    }
+
+    /**
+     * A line with a header, or null if it is damaged. An 8-digit ID must be one that a car's ECU
+     * answers with (18DAF1xx), or [from]: a damaged short one can look like it.
+     */
+    fun frame(line: String, from: String? = null): Frame? {
+        val m = WITH_ID.matchEntire(joinId29(line)) ?: return null
+        val id = m.groupValues[1].uppercase()
+        if (id.length == 8 && !id.startsWith("18DAF1") && id != from) return null
+        return bytes(m.groupValues[2])?.takeIf { it.size <= 8 }?.let { Frame(id, it) }
+    }
+
+    /** Every line is whole and belongs to a complete message. Headers on. */
+    fun complete(lines: List<String>): Boolean {
+        val frames = lines.map { frame(it) ?: return false }
+        return frames.isNotEmpty() && frames.groupBy { it.id }.values.all { fromPci(answer(it)) != null }
+    }
+
+    /** The message from [from], with headers on; null if it is not there or not complete. */
+    fun reassemble(lines: List<String>, from: String): List<Int>? {
+        val own = lines.mapNotNull { frame(it, from) }.filter { it.id == from.uppercase() }
+        return if (own.isEmpty()) null else fromPci(answer(own))
+    }
+
+    /** "Response pending" (7F xx 78) only says that the real answer is still coming: use that answer. */
+    private fun answer(frames: List<Frame>): List<List<Int>> = frames.map { it.data }.let { all ->
+        all.filterNot { it.size >= 4 && it[0] == 0x03 && it[1] == 0x7F && it[3] == 0x78 }.ifEmpty { all.take(1) }
+    }
+
     /** True for a reply that is only "response pending": the module needs more time. */
     fun isPending(msg: List<Int>?): Boolean = msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78
 
-    private fun bytes(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.toInt(16) }
-
+    /** The message in lines whose format is not known: headers on or off. */
     fun reassemble(lines: List<String>): List<Int>? {
         val all = lines.map { it.trim() }.filter { it.isNotEmpty() }
-        if (all.isEmpty()) return null
-        // "Response pending" (7F xx 78) only says the real answer is still coming: use that answer.
-        val clean = all.filterNot { PENDING.matches(it) }.ifEmpty { all.take(1) }
+        val framed = all.mapNotNull { l -> WITH_ID.matchEntire(l)?.let { m -> bytes(m.groupValues[2])?.let { Frame(m.groupValues[1], it) } } }
+        if (framed.isNotEmpty()) return fromPci(answer(framed))
 
-        // CAF1 + H0 multi-frame
-        val lenLine = clean.firstOrNull { LENGTH.matches(it) && !HEX_BYTES.matches(it) }
+        val clean = all.filterNot { isPending(bytes(it)?.takeIf { b -> b.size == 3 }) }.ifEmpty { all.take(1) }
+        val length = clean.firstOrNull { LENGTH.matches(it) }?.toInt(16)
         val indexed = clean.mapNotNull { INDEXED.matchEntire(it) }
-        if (lenLine != null && indexed.isNotEmpty()) {
-            val len = lenLine.toInt(16)
-            val data = indexed.flatMap { bytes(it.groupValues[2]) }
-            return data.take(len).takeIf { it.size == len }
+        if (length != null && indexed.isNotEmpty()) {
+            val data = mutableListOf<Int>()
+            indexed.forEachIndexed { n, m ->
+                if (m.groupValues[1].toInt(16) != n and 0x0F) return null
+                data += bytes(m.groupValues[2]) ?: return null
+            }
+            return data.take(length).takeIf { it.size == length }
         }
-
-        // Headers on, or CAF off: decode PCI bytes.
-        val framed = clean.mapNotNull { l -> WITH_ID.matchEntire(l)?.let { bytes(it.groupValues[2]) } }
-        if (framed.isNotEmpty()) return fromPci(framed)
-
-        // CAF1 + H0 single frame
-        val single = clean.firstOrNull { HEX_BYTES.matches(it) } ?: return null
-        return bytes(single)
+        return clean.firstNotNullOfOrNull { bytes(it) }
     }
 
+    /** One message from its frames: the first byte is the length, or the kind and number of the frame. */
     private fun fromPci(frames: List<List<Int>>): List<Int>? {
         val first = frames.first()
-        if (first.isEmpty()) return null
         return when (first[0] shr 4) {
-            0 -> first.drop(1).take(first[0] and 0x0F)
+            0 -> (first[0] and 0x0F).let { len -> if (len in 1..7 && first.size > len) first.subList(1, 1 + len) else null }
             1 -> {
+                if (first.size != 8) return null
                 val len = ((first[0] and 0x0F) shl 8) or first[1]
                 val data = first.drop(2).toMutableList()
-                frames.drop(1).filter { it.isNotEmpty() && it[0] shr 4 == 2 }.forEach { data += it.drop(1) }
+                var n = 1
+                for (f in frames.drop(1)) {
+                    if (data.size >= len) break
+                    if (f[0] != 0x20 or (n and 0x0F)) return null // one is missing, or came twice
+                    data += f.drop(1)
+                    n++
+                    if (f.size < 8 && data.size < len) return null
+                }
                 data.take(len).takeIf { it.size == len }
             }
             else -> null

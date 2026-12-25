@@ -54,7 +54,13 @@ sealed interface SessionState {
 }
 
 class NotConnectedException : IOException("Not connected to an adapter")
-class LinkLostException : IOException("The adapter link was lost")
+open class LinkLostException(message: String = "The adapter link was lost") : IOException(message)
+
+/** Still connected, but it says nothing at all any more: only the plug helps. */
+class AdapterSilentException : LinkLostException("The adapter does not answer any more. Unplug it, plug it in again and connect")
+
+/** The adapter lost its supply for a moment (cranking, a loose plug) and with it every setting. */
+class AdapterRestartedException : IOException("The adapter has started again. Is the plug fully in?")
 
 /**
  * Owns the adapter. Every byte to and from the adapter goes through here, and a single lock
@@ -95,6 +101,15 @@ class ElmSession(
     /** Text received after the last prompt; only touched while holding [lock]. */
     private val carry = StringBuilder()
 
+    /** The last command got no prompt in time: its reply may still come, and must not be taken for the next one's. */
+    private var outOfStep = false
+
+    /** The last command, without spaces: its late reply is no news from the adapter. */
+    private var lastCommand = ""
+
+    /** While connecting, a start-up message is normal. */
+    private var initialising = false
+
     // ---------------------------------------------------------------- connect / disconnect
 
     suspend fun connect(t: Transport, profile: VehicleProfile) {
@@ -128,7 +143,11 @@ class ElmSession(
             if (transport === t) onLinkLost(t)
         }
         try {
-            val info = locked { initialise(t, profile) }
+            val info = locked {
+                outOfStep = false
+                initialising = true
+                try { initialise(t, profile) } finally { initialising = false }
+            }
             _state.value = SessionState.Ready(info)
             logger.log(Source.SYS, name = "ready", rawHex = info.version, value = info.voltage)
         } catch (e: Exception) {
@@ -199,8 +218,36 @@ class ElmSession(
         AdapterLink(t).block()
     }
 
+    /**
+     * Runs [block] once more if the adapter started again meanwhile: what it asked after that was sent
+     * without its settings. [block] must set the adapter up itself.
+     */
+    suspend fun <T> evenIfRestarted(block: suspend () -> T): T = try {
+        block()
+    } catch (_: AdapterRestartedException) {
+        block()
+    }
+
     inner class AdapterLink internal constructor(private val t: Transport) {
         suspend fun exec(cmd: String, timeoutMs: Long = defaultTimeout(cmd)) = this@ElmSession.exec(t, cmd, timeoutMs)
+
+        /**
+         * For a read that counts: a reply that was disturbed or is not [complete] is asked for again, up
+         * to twice. One that never came, once.
+         */
+        suspend fun ask(cmd: String, timeoutMs: Long = defaultTimeout(cmd), beforeLast: suspend () -> Unit = {}, complete: (ElmResponse) -> Boolean): ElmResponse {
+            var r = exec(cmd, timeoutMs)
+            for (n in 1..2) {
+                if (if (r.error == null) complete(r) else !r.error.passing) break
+                if (r.error == ElmError.TIMEOUT && n == 2) break
+                if (n == 2) beforeLast()
+                r = exec(cmd, timeoutMs)
+            }
+            return r
+        }
+
+        /** Sends a setting, again if it was not confirmed. */
+        suspend fun set(cmd: String): ElmResponse = exec(cmd).let { if (it.isOk) it else exec(cmd) }
 
         /**
          * Listens to the bus (ATMA) for [windowMs], or until [stop]. [onText] gets everything the
@@ -210,8 +257,19 @@ class ElmSession(
          */
         suspend fun monitor(windowMs: Long, stop: () -> Boolean = { false }, onText: (String) -> Unit): Boolean {
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) { writeRaw(t, "ATMA\r") }
+            withContext(NonCancellable) {
+                backInStep(t)
+                writeRaw(t, "ATMA\r")
+            }
             var running = true
+            var last = ""
+            var restarted = false
+            @Suppress("NAME_SHADOWING")
+            val onText: (String) -> Unit = { s ->
+                last = (last + s).takeLast(80)
+                restarted = restarted || BANNER.containsMatchIn(last)
+                onText(s)
+            }
             try {
                 val end = System.nanoTime() + windowMs * 1_000_000
                 while (running && !stop()) {
@@ -225,6 +283,7 @@ class ElmSession(
                 throw e
             } finally {
                 if (running) withContext(NonCancellable) { stopMonitor(onText) }
+                if (restarted) generation++ // so that the filters are set again
             }
         }
 
@@ -322,14 +381,19 @@ class ElmSession(
 
     private suspend fun execNow(t: Transport, cmd: String, timeoutMs: Long): ElmResponse {
         generation++
-        discardPending(t)
         val start = clock()
+        val stray = discardPending(t)
+        if (ElmParser.PROMPT in stray) outOfStep = false // the late reply, complete
+        if (!initialising && lastCommand !in SAYS_ITS_NAME && BANNER.containsMatchIn(stray)) { lastCommand = ""; throw AdapterRestartedException() }
+        backInStep(t)
+        lastCommand = ElmParser.normalise(cmd)
         writeRaw(t, cmd + "\r")
         val raw = readUntilPrompt(t, timeoutMs)
         val elapsed = clock() - start
         val resp = if (raw == null) {
             val partial = ElmParser.parse(cmd, carry.toString(), elapsed)
             carry.setLength(0)
+            outOfStep = true
             partial.copy(error = ElmError.TIMEOUT)
         } else {
             ElmParser.parse(cmd, raw, elapsed)
@@ -341,7 +405,33 @@ class ElmSession(
             value = elapsed.toString(),
             unit = "ms",
         )
+        if (!initialising && lastCommand !in SAYS_ITS_NAME && BANNER.containsMatchIn(resp.raw)) throw AdapterRestartedException()
         return resp
+    }
+
+    /**
+     * After a reply that did not come in time. A harmless setting ends whatever the adapter is still
+     * doing; then everything it prints is thrown away until it is quiet. If it says nothing at all,
+     * the connection is given up: every further command would only wait for its timeout too.
+     */
+    private suspend fun backInStep(t: Transport) {
+        if (!outOfStep) return
+        writeRaw(t, "ATE0\r")
+        val answered = readUntilPrompt(t, 5000) != null
+        if (answered) while (readUntilPrompt(t, 300) != null) Unit
+        carry.setLength(0)
+        logger.log(Source.SYS, name = "back_in_step", rawHex = if (answered) "yes" else "no reply")
+        if (!answered) {
+            val e = AdapterSilentException()
+            if (transport === t) {
+                transport = null
+                watchJob?.cancel()
+                runCatching { t.close() }
+                _state.value = SessionState.Failed(e.message!!)
+            }
+            throw e
+        }
+        outOfStep = false
     }
 
     private suspend fun writeRaw(t: Transport, text: String) {
@@ -384,8 +474,8 @@ class ElmSession(
         return before
     }
 
-    /** Throws away anything that arrived between commands (logged, never silently lost). */
-    private fun discardPending(t: Transport) {
+    /** Throws away anything that arrived between commands (logged, never silently lost), and returns it. */
+    private fun discardPending(t: Transport): String {
         val sb = StringBuilder(carry)
         carry.setLength(0)
         while (true) {
@@ -396,6 +486,7 @@ class ElmSession(
         }
         val stray = sb.toString().trim()
         if (stray.isNotEmpty() && stray != ">") logger.log(Source.RX, name = "stray", rawHex = stray)
+        return stray
     }
 
     /** Collects input until nothing has arrived for [quietMs], or [maxMs] has passed. */
@@ -411,6 +502,10 @@ class ElmSession(
 
     companion object {
         private val ENDED_BY_ITSELF = Regex("FULL|ERROR", RegexOption.IGNORE_CASE)
+
+        /** What an adapter prints when it starts, and the commands that may have it in their reply. */
+        private val BANNER = Regex("ELM32\\d|LV RESET", RegexOption.IGNORE_CASE)
+        private val SAYS_ITS_NAME = setOf("ATI", "ATZ", "ATWS", "AT@1", "STI")
 
         fun defaultTimeout(cmd: String): Long {
             val n = ElmParser.normalise(cmd)

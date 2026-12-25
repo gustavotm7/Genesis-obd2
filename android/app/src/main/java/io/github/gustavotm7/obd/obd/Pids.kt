@@ -77,7 +77,7 @@ object Pids {
 
     fun decode(pid: Int, data: List<Int>): PidValue? {
         val p = ALL[pid] ?: return null
-        if (data.size < p.bytes.coerceAtMost(2)) return null
+        if (data.size < p.bytes) return null
         return PidValue(pid, p.name, p.decode(data), p.unit, data.take(p.bytes))
     }
 

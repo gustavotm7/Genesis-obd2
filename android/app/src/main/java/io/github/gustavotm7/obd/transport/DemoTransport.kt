@@ -229,8 +229,9 @@ class DemoTransport(
             val r = when {
                 bytes.size == 2 && bytes[0] == 0x01 -> pid(bytes[1])?.let { listOf(0x41, bytes[1]) + it }
                 bytes.size == 3 && bytes[0] == 0x05 -> mode05(bytes[1], bytes[2])
-                bytes == listOf(0x03) -> listOf(0x43, 0, 0, 0, 0, 0, 0)
-                bytes == listOf(0x04) -> listOf(0x44)
+                bytes == listOf(0x03) -> listOf(0x43) + kLineCodes(engineStored)
+                bytes == listOf(0x07) -> listOf(0x47) + kLineCodes(enginePending)
+                bytes == listOf(0x04) -> engineReply(bytes)
                 else -> null
             } ?: return searching + reply("NO DATA")
             return searching + reply(r.joinToString(if (spaces) " " else "") { "%02X".format(it) })
@@ -484,6 +485,9 @@ class DemoTransport(
             else -> null
         }
     }
+
+    /** Three codes in a line, filled up with zeros. */
+    private fun kLineCodes(codes: List<Int>) = (codes.take(3).flatMap { listOf(it shr 8, it and 0xFF) } + List(6) { 0 }).take(6)
 
     private fun padAscii(t: String, n: Int) = t.map { it.code }.take(n) + List(maxOf(0, n - t.length)) { 0 }
 

@@ -404,6 +404,8 @@ class ControllersTest {
         c.diag.autoScan.set(false)
         g.customPids = emptyList()
         g.connect(DemoTransport(speedKmh = 20.0, responseDelayMs = 1, startMonitoring = false))
+        // Own values are kept for each car, so it has to be known which one this is.
+        until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
         c.customPids.import("""{"commands":[
             {"hdr":"7D1","rax":"7D9","cmd":{"21":"01"},"signals":[
               {"id":"S","name":"Speed","fmt":{"bix":32,"len":8,"max":255,"unit":"kilometersPerHour"}},
@@ -419,7 +421,6 @@ class ControllersTest {
         c.customPids.saveTicked()
         val p = g.customPids.single()
         assertEquals("reported by others", p.trustLabel(c.customPids.car))
-        until("the VIN is read") { c.diag.engine.value.vin == DemoCar.GENESIS.vin && c.diag.scan.value.busy == null }
         assertEquals(" · not confirmed", c.customPids.warning(p.id))
         assertNull(c.customPids.save(p, confirmed = true))
         assertEquals("", c.customPids.warning(p.id))

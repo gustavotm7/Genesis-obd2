@@ -142,8 +142,9 @@ app/src/main/java/io/github/gustavotm7/obd/
 ### Nothing false with bad adapters
 
 Cheap adapters lose characters and whole lines, print errors, answer late or start again. A simulated one that does all
-of this found 379 false statements in the app: ECUs missing without a word, a pending code left out, a made-up code in
-the freeze frame, 2.4 V. Now there are none, in about 8,000 faults on four simulated cars (`BadAdapterTest`).
+of this, far more often than a real one, found 93 false statements in the app: ABS without codes although it had one, ECUs
+missing without a word, a pending code left out, values said to be not supported. Now there are none, in about 8,000
+faults on four simulated cars (`BadAdapterTest`).
 
 - **Each reply must be whole.** On CAN every line now says who sent it and how long it is, for all ECUs and not only the
   engine. A damaged reply is asked for again; if it stays damaged, the page says "could not be read" and why.

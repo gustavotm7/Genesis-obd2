@@ -32,7 +32,7 @@ monitor, custom PIDs, terminal) stays in the app but does not hold up a release.
 | Cancel did nothing while the Bluetooth link was opening | App looks frozen | Fixed |
 | One 1100-line class ran everything; three copies of the live-data loop | Each fix risked breaking something else | Fixed: one controller per area |
 | No first-run guidance, no crash record, no way to report a problem or delete logs | Testers give up silently | Fixed |
-| Damaged replies from cheap adapters were taken as they came: 379 false statements in a simulation of nine kinds of faults | ECUs left out, a made-up code, "no codes" on old cars | Fixed, and tested on every push |
+| Damaged replies from cheap adapters were taken as they came: 93 false statements in a simulation of nine kinds of faults | ABS "no codes" although it had one, ECUs left out | Fixed, and tested on every push |
 | Tested on one car and one adapter only | The biggest open risk | **The beta is for this** |
 
 ## Release gates

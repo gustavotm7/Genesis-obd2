@@ -77,6 +77,7 @@ class WheelMonitor(
 
     // Per-run state, touched only from the monitor coroutine (and [process] in tests).
     private var detector = FaultDetector()
+    private var check = FrameCheck(cfg)
     private var report = DriveReportBuilder(0, calc)
     private val history = ArrayDeque<HistPoint>()
     private val events = ArrayDeque<WheelEvent>()
@@ -159,6 +160,7 @@ class WheelMonitor(
     fun resetRun(startWall: Long) {
         calc.reset()
         detector = FaultDetector().also { it.lastClearMs = lastClearMs }
+        check = FrameCheck(cfg)
         report = DriveReportBuilder(startWall, calc)
         history.clear(); events.clear(); onsets.fill(0); stalls.fill(0); prompt = null
         fpsFrames = 0; fpsStart = monoClock(); fps = 0.0; lastStep = null
@@ -194,6 +196,7 @@ class WheelMonitor(
         }
         val final = report.build()
         logReport(final)
+        if (check.damaged > 0) logger.log(Source.SYS, name = "damaged_frames", id = cfg.canId, value = check.damaged.toString())
         logger.log(Source.SYS, name = "wheel_monitor_stop", rawHex = error ?: "")
         _state.value = _state.value.copy(
             running = false, stopping = false, report = final, error = error,
@@ -203,8 +206,7 @@ class WheelMonitor(
 
     /** Handles one wheel frame. [t] is monotonic ms. Public so recorded logs can be replayed. */
     fun process(data: IntArray, raw: String, t: Long, wall: Long) {
-        if (data.size <= cfg.byteIndex.max()) return
-        val counts = IntArray(4) { data[cfg.byteIndex[it]] }
+        val counts = check.counts(data) ?: return
         val step = calc.onFrame(t, counts)
         val fired = detector.onStep(step, wall, raw)
         report.onStep(step, fired, detector)

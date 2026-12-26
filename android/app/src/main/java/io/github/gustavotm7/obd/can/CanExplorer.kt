@@ -53,7 +53,9 @@ class CanExplorer(
         session.exclusive { for (c in restoreCommands()) exec(c) }
         monitor.invalidate()
         val result = seen.entries.sortedBy { it.key }.map { (id, data) ->
-            SeenId(id, data.size, data.last(), data.last().split(" ").size)
+            // Now and then a frame arrives cut: its usual length is the right one.
+            val length = data.groupingBy { it.length }.eachCount().maxBy { it.value }.key
+            data.last { it.length == length }.let { SeenId(id, data.size, it, it.split(" ").size) }
         }
         logger.log(Source.SYS, name = "can_discover", rawHex = result.joinToString(" ") { "${it.id}:${it.frames}" }, value = result.size.toString(), unit = "ids")
         return result

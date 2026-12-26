@@ -224,7 +224,7 @@ class ObdService(
     private suspend fun ElmSession.AdapterLink.ask(cmd: String): ElmResponse = ask(
         // If it was no accident, the adapter may have lost its settings without a word.
         cmd, beforeLast = { setUp() },
-    ) { r -> if (isCan) IsoTp.complete(r.lines) else r.lines.isNotEmpty() && r.lines.all { kLine(it) != null } }
+    ) { r -> if (isCan) IsoTp.complete(r.lines) else r.lines.isNotEmpty() && r.lines.all { l -> kLine(l).let { it != null && it.size == (kLineLength(cmd) ?: it.size) } } }
 
     /**
      * Finds the protocol, then whether it is CAN and 29-bit. If the likely one gets no answer, ATSP0
@@ -274,6 +274,30 @@ class ObdService(
         return IsoTp.reassemble(r.lines, id)
     }
 
+    /**
+     * The engine's reply to [cmd], or null if it has none to give. Silence counts the second time, since
+     * the request can be damaged too; the third time if the car [promised] an answer. Throws when the reply stays unreadable: what is missing from a list
+     * or a report must not look like "nothing there".
+     */
+    private suspend fun ElmSession.AdapterLink.tell(cmd: String, promised: Boolean = false): List<Int>? {
+        var r = ask(cmd)
+        repeat(if (promised) 2 else 1) { if (r.error == ElmError.NO_DATA) r = ask(cmd) }
+        if (r.error == ElmError.NO_DATA) return null
+        return message(r) ?: throw IOException("The replies are disturbed (${r.error?.text ?: "incomplete"})")
+    }
+
+    /** How long the K-line reply to a request for one value is, where that is known: nothing else tells a cut one. */
+    private fun kLineLength(cmd: String): Int? {
+        val pid = cmd.drop(2).take(2).toIntOrNull(16) ?: return null
+        val data = if (pid % 0x20 == 0) 4 else Pids.ALL[pid]?.bytes ?: return null
+        return when {
+            cmd.length == 4 && cmd.startsWith("01") -> 2 + data
+            cmd.length == 6 && cmd.startsWith("02") -> 3 + if (pid == 0x02) 2 else data
+            cmd.length == 6 && cmd.startsWith("0500") || cmd == "0902" -> 7
+            else -> null
+        }
+    }
+
     /** A K-line or J1850 message: one line, up to 7 bytes, without a length to check. */
     private fun kLine(line: String): List<Int>? = IsoTp.bytes(line)?.takeIf { it.size <= 7 }
 
@@ -303,21 +327,38 @@ class ObdService(
         out
     }
 
+    /** Single facts, such as the distance since the codes were cleared: each is asked for until it is whole. */
+    suspend fun readFacts(pids: List<Int>): Map<Int, PidValue> {
+        val known = supportedPids()
+        return withAdapter {
+            pids.filter { it in known }.mapNotNull { pid -> tell(request(listOf(pid)), promised = true)?.let { Pids.split(it.drop(1))?.get(pid) }?.let { Pids.decode(pid, it) } }.associateBy { it.pid }
+        }
+    }
+
     /** Mode 01 data bytes per PID, for [pids] (which may include custom-formula PIDs' sources). */
     private suspend fun readRaw(link: ElmSession.AdapterLink, todo: List<Int>): Map<Int, List<Int>> {
         if (todo.isEmpty()) return emptyMap()
         if (ecuCount == null) ecuCount = countEcus(link.exec("0100").also(::hear))
         if (multiPidWorks == null) {
-            multiPidWorks = if (todo.size > 1) !parse(link.exec(request(todo.take(6)))).isNullOrEmpty() else null
+            multiPidWorks = if (todo.size > 1) !parse(link.exec(request(wellBegun(todo.take(6))))).isNullOrEmpty() else null
         }
-        val chunks = if (multiPidWorks == true) todo.chunked(6) else todo.map { listOf(it) }
+        val chunks = if (multiPidWorks == true) todo.chunked(6).map(::wellBegun) else todo.map { listOf(it) }
         if (_tuning.value.digit == DigitMode.UNTESTED && ecuCount == 1) calibrateDigit(link, chunks.first())
         val out = LinkedHashMap<Int, List<Int>>()
         for (chunk in chunks) {
             val parts = readChunk(link, chunk) ?: continue
-            for ((pid, data) in parts) if (pid in chunk) out[pid] = data
+            for ((pid, data) in parts) if (pid in todo) out[pid] = data
         }
         return out
+    }
+
+    /**
+     * Requests that begin with 01 4x need a check of the echo (see [ElmSession.oneSlipFromClearing]). In a
+     * stream of values that takes too long, so another value comes first.
+     */
+    private fun wellBegun(chunk: List<Int>): List<Int> {
+        val first = chunk.firstOrNull { it shr 4 != 4 }
+        return if (first != null) listOf(first) + (chunk - first) else if (chunk.size < 6) listOf(0x0C) + chunk else chunk
     }
 
     private fun request(chunk: List<Int>) = "01" + chunk.joinToString("") { "%02X".format(it) }
@@ -452,11 +493,11 @@ class ObdService(
      * does not support them.
      */
     suspend fun misfireCounts(): List<MisfireCount> = withAdapter {
-        val bitmap = message(ask("06A0"))
+        val bitmap = tell("06A0")
         if (bitmap == null || bitmap.size < 6 || bitmap[0] != 0x46 || bitmap[1] != 0xA0) return@withAdapter emptyList()
         val mids = Pids.supported(0xA0, bitmap.subList(2, 6)).filter { it in 0xA2..0xAD }
         mids.flatMap { mid ->
-            val m = message(ask("06%02X".format(mid))) ?: return@flatMap emptyList()
+            val m = tell("06%02X".format(mid), promised = true) ?: return@flatMap emptyList()
             MisfireAnalysis.parse(m)
         }
     }.also { c -> log("mode06_misfire", c.joinToString(" ") { "#${it.cylinder}:${it.current}/${it.average}" }) }
@@ -472,8 +513,7 @@ class ObdService(
         while (base <= maxBase) {
             val request = "%02X%02X".format(mode, base)
             var r = link.ask(request)
-            // The car just said that there are more.
-            if (base > 0 && r.error == ElmError.NO_DATA) r = link.ask(request)
+            if (r.error == ElmError.NO_DATA) r = link.ask(request) // the request can be damaged too
             if (base == 0) onFirst(r)
             if (r.error?.passing == true || base > 0 && r.error != null && r.error != ElmError.NO_DATA) throw IOException("The replies are disturbed (${r.error?.text})")
             val m = message(r)
@@ -506,11 +546,11 @@ class ObdService(
             for (bit in 0 until 8) {
                 if (present and (1 shl bit) == 0) continue
                 val sensor = bit + 1
+                // The car lists the tests it has for each sensor. If it does not, each is tried.
+                val listed = tell("0500%02X".format(sensor))?.takeIf { it.size == 7 && it[0] == 0x45 && it[1] == 0 }?.let { Pids.supported(0, it.drop(3)) }
                 for (tid in 0x01..0x0A) {
-                    val r = ask("05%02X%02X".format(tid, sensor))
-                    if (r.error != null) continue
-                    r.lines.mapNotNull { l -> kLine(l)?.let(MonitorTests::parse05) }
-                        .firstOrNull()?.let { o2 += it }
+                    if (listed != null && tid !in listed) continue
+                    tell("05%02X%02X".format(tid, sensor))?.let(MonitorTests::parse05)?.let { o2 += it }
                 }
             }
             if (o2.isEmpty()) notes += "Mode 05: no O2 sensor results"
@@ -538,7 +578,7 @@ class ObdService(
             // Misfire monitors for cylinders the engine does not have are left out.
             if (mid in 0xA2..0xAD && mid - 0xA1 > (cylinders ?: 12)) return@flatMap emptyList()
             onMonitor(mid)
-            message(link.ask("06%02X".format(mid)))?.let { m -> MonitorTests.parse06(m).filter { it.mid == mid } }.orEmpty()
+            link.tell("06%02X".format(mid), promised = true)?.let { m -> MonitorTests.parse06(m).filter { it.mid == mid } }.orEmpty()
         }
 
     /** The oxygen sensors this engine has. */

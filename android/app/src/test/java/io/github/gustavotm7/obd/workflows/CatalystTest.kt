@@ -119,11 +119,32 @@ class CatalystTest {
         assertTrue(judge(wide(rear = trace(v = swinging(hz = 0.3)))).says("The catalyst is ageing"))
     }
 
+    /** A quick sensor, read five times a second: it only looks slow. */
+    @Test fun aQuickSensorIsNotCalledSlow() {
+        val f = judge(narrow(front = trace(30.0, 5.0, swinging(hz = 2.45)), fp = null, rp = null))
+        assertTrue(text(f), f.none { it.title == "The front sensor changes slowly" })
+        assertTrue(text(f), f.says("too slowly") || f.says("The front sensor works"))
+        assertTrue("read often enough, a slow one is called slow", judge(narrow(front = trace(v = swinging(hz = 0.2)))).says("The front sensor changes slowly"))
+    }
+
+    /** One reading a second, as on an old car: a short press falls between two of them, and a good sensor must not be blamed. */
+    @Test fun slowReadingsDoNotAccuseASensor() {
+        val seldom = trace(10.0, 1.0) { 0.7 }
+        for (b in listOf(narrow(rear = seldom, rp = seldom), narrow(front = trace(30.0, 1.0) { 0.45 }, fp = trace(10.0, 1.0) { 0.45 }), wide(rp = seldom))) {
+            val f = judge(b)
+            assertTrue(text(f), f.none { it.severity == Severity.BAD || it.title.contains("react") && !it.title.contains("too slowly") })
+            assertTrue(text(f), f.says("too slowly"))
+        }
+        // Slow, but it did move: that is proof enough.
+        assertTrue(judge(narrow(rp = trace(10.0, 1.0) { t -> if (t % 3 < 1) 0.85 else 0.1 })).says("The rear sensor works"))
+    }
+
     @Test fun openLoopAndSlowReading() {
         val f = judge(narrow(front = trace { 0.1 }, fp = frontPress), closedLoop = false)
         assertTrue(text(f), f.says("open loop"))
         assertFalse(text(f), f.says("catalyst works") || f.says("catalyst is") || f.says("changes slowly"))
-        val slow = judge(narrow(front = trace(rate = 2.0, v = swinging()), rear = trace(rate = 2.0) { 0.7 }))
+        // Swings twice a second and is read twice a second: hardly any change is seen.
+        val slow = judge(narrow(front = trace(rate = 2.0, v = swinging(hz = 1.95)), rear = trace(rate = 2.0) { 0.7 }))
         assertTrue(text(slow), slow.says("too slowly") && slow.says("The catalyst works"))
         assertTrue(text(slow), slow.none { it.severity == Severity.BAD || it.severity == Severity.WARN })
     }

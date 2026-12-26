@@ -80,6 +80,8 @@ android {
             // Test classes in parallel, leaving half the cores free: several tests check timing.
             t.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
             System.getenv("PDF_OUT")?.let { t.systemProperty("pdf.out", it) }
+            // The log says why a test failed, not only that it did.
+            t.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }
 }

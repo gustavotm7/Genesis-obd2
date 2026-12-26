@@ -107,6 +107,10 @@ class ElmSession(
     /** The last command, without spaces: its late reply is no news from the adapter. */
     private var lastCommand = ""
 
+    /** The adapter repeats what it gets (ATE1), and whether it does so at all before the CR. */
+    private var echoOn = false
+    private var echoes = true
+
     /** While connecting, a start-up message is normal. */
     private var initialising = false
 
@@ -145,6 +149,7 @@ class ElmSession(
         try {
             val info = locked {
                 outOfStep = false
+                echoes = true
                 initialising = true
                 try { initialise(t, profile) } finally { initialising = false }
             }
@@ -259,6 +264,7 @@ class ElmSession(
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 backInStep(t)
+                if (echoOn) execNow(t, "ATE0", 1000)
                 writeRaw(t, "ATMA\r")
             }
             var running = true
@@ -387,7 +393,9 @@ class ElmSession(
         if (!initialising && lastCommand !in SAYS_ITS_NAME && BANNER.containsMatchIn(stray)) { lastCommand = ""; throw AdapterRestartedException() }
         backInStep(t)
         lastCommand = ElmParser.normalise(cmd)
-        writeRaw(t, cmd + "\r")
+        if (lastCommand in ECHO_OFF) echoOn = false
+        val typed = if (oneSlipFromClearing(lastCommand)) type(t, cmd) else false
+        writeRaw(t, if (typed) "\r" else cmd + "\r")
         val raw = readUntilPrompt(t, timeoutMs)
         val elapsed = clock() - start
         val resp = if (raw == null) {
@@ -407,6 +415,36 @@ class ElmSession(
         )
         if (!initialising && lastCommand !in SAYS_ITS_NAME && BANNER.containsMatchIn(resp.raw)) throw AdapterRestartedException()
         return resp
+    }
+
+    /**
+     * Sends [cmd] without the CR that starts it, and looks at the adapter's echo first. Without its 1,
+     * "0140" (which values are there?) is "040": clear the codes, and wait for no reply. False if this
+     * adapter does not echo before the CR; then the command is still to be sent.
+     */
+    private suspend fun type(t: Transport, cmd: String): Boolean {
+        val want = ElmParser.normalise(cmd)
+        for (n in 1..3) {
+            if (!echoes) return false
+            if (!echoOn) echoOn = execNow(t, "ATE1", 1000).isOk
+            if (!echoOn) continue
+            writeRaw(t, cmd)
+            val echo = StringBuilder()
+            val end = System.nanoTime() + 500 * 1_000_000L
+            while (ElmParser.normalise(echo.toString()).length < want.length) echo.append(receive(t, (end - System.nanoTime()) / 1_000_000) ?: break)
+            if (ElmParser.normalise(echo.toString()) == want) {
+                lastCommand = want
+                return true
+            }
+            echo.append(drain(t, quietMs = 200, maxMs = 1000))
+            logger.log(Source.RX, name = "wrong_echo", id = cmd, rawHex = echo.toString().trim())
+            if (BANNER.containsMatchIn(echo)) throw AdapterRestartedException()
+            // With this it is no command any more: the adapter answers "?" and forgets it.
+            execNow(t, "ZZ", 2000)
+            if (echo.isEmpty() && n == 3) echoes = false
+        }
+        if (!echoes) return false
+        throw IOException("Commands arrive damaged at the adapter")
     }
 
     /**
@@ -501,6 +539,13 @@ class ElmSession(
     }
 
     companion object {
+        /** After these the echo is as it was set last: off. */
+        private val ECHO_OFF = setOf("ATE0")
+
+        /** One lost character makes [cmd] (without spaces) mode 04, which erases the codes. */
+        fun oneSlipFromClearing(cmd: String): Boolean =
+            !cmd.startsWith("04") && cmd.all { it in "0123456789ABCDEF" } && cmd.indices.any { cmd.removeRange(it, it + 1).startsWith("04") }
+
         private val ENDED_BY_ITSELF = Regex("FULL|ERROR", RegexOption.IGNORE_CASE)
 
         /** What an adapter prints when it starts, and the commands that may have it in their reply. */

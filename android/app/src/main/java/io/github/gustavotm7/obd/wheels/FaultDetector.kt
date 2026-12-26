@@ -51,7 +51,7 @@ class WheelEvent(
  *   dropouts however long it lasts;
  * - a latched counter that moves again: RESUMED, noting whether codes were just cleared.
  *
- * Deviation (RL vs RR > 2 % on a straight, FL/FR within 1 %, over 2 s, ≥ 20 km/h) is paused while
+ * Deviation (RL vs RR > 2 % on a straight, FL/FR within 1 %, over 2 s, ≥ 20 km/h, for half a second) is paused while
  * any episode is open and for 2.5 s after, because the 2 s window still holds the freeze.
  */
 class FaultDetector(
@@ -62,6 +62,8 @@ class FaultDetector(
     private val deviationLimit: Double = 0.02,
     private val minDeviationKmh: Double = 20.0,
     private val snapshotMs: Long = 2000,
+    /** A deviation must last: one jump, as at the start of a fault, is none. */
+    private val deviationMs: Long = 500,
 ) {
     private class Episode(val startT: Long, val startWall: Long) {
         var bigStep = false // others advanced ≥ 3 in some frame
@@ -76,6 +78,7 @@ class FaultDetector(
     private var lastPulses: LongArray? = null
     private var quietUntil = 0L
     private var deviationActive = false
+    private var deviationSince: Long? = null
 
     /** Monotonic time of the last ABS code clear, set by the monitor. */
     @Volatile var lastClearMs: Long = Long.MIN_VALUE
@@ -148,7 +151,8 @@ class FaultDetector(
             val straight = front >= minDeviationKmh && ls[FR] > 0 && abs(ls[FL] / ls[FR] - 1) <= straightTolerance
             if (straight && ls[RR] > 0) {
                 val dev = ls[RL] / ls[RR] - 1
-                if (abs(dev) > deviationLimit && !deviationActive) {
+                if (abs(dev) <= deviationLimit) deviationSince = null else if (deviationSince == null) deviationSince = s.tMs
+                if (!deviationActive && deviationSince.let { it != null && s.tMs - it >= deviationMs }) {
                     out += WheelEvent(
                         EventType.DEVIATION, RL, s.tMs, wallMs,
                         "RL vs RR %+.1f %% on a straight at %s".format(Locale.US, dev * 100, shown(front, "km/h")),
@@ -157,7 +161,11 @@ class FaultDetector(
                 } else if (abs(dev) < deviationLimit * 0.75) {
                     deviationActive = false
                 }
+            } else {
+                deviationSince = null
             }
+        } else {
+            deviationSince = null
         }
 
         // Remember the speeds from before a freeze opened, for the onset report. A wheel that

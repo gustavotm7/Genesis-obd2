@@ -48,6 +48,8 @@ data class WheelConfig(
     /** Counter steps per tooth: 2 when both edges are counted. */
     val pulsesPerTooth: Int,
     val defaultCircumferenceM: Double,
+    /** The last byte of a frame is the sum of the others: a damaged frame can be told. */
+    val sumInLastByte: Boolean = false,
 ) {
     val pulsesPerRev: List<Int> get() = teeth.map { it * pulsesPerTooth }
 }
@@ -76,6 +78,8 @@ object Vehicles {
             teeth = listOf(46, 46, 47, 47),
             pulsesPerTooth = 2,
             defaultCircumferenceM = 2.00,
+            // Byte 8 = the sum of bytes 1-7, in all 19,968 recorded frames.
+            sumInLastByte = true,
         ),
     )
 

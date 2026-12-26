@@ -132,14 +132,17 @@ object PullAnalysis {
 
         // Mixture: under boost the engine should run rich. Lean under boost is the dangerous case.
         val boosted = wot.filter { boost(it) > 0.3 && it.lambda != null }
-        if (boosted.isNotEmpty()) {
-            val leanest = boosted.maxOf { it.lambda!! }
+        if (boosted.size >= 2) {
+            // In two readings in a row: a single one can be the moment before the mixture is enriched.
+            val leanest = boosted.zipWithNext { a, b -> minOf(a.lambda!!, b.lambda!!) }.max()
             out += if (leanest > 0.85) Finding(Severity.BAD, "Lean under boost: λ up to ${f2(leanest)}", "Under boost λ should be ~0.75–0.82. Check fuel pressure, injectors, and for a boost leak after the MAF. Stop pulls until fixed.")
             else Finding(Severity.OK, "Mixture rich under boost (λ ≤ ${f2(leanest)})")
         }
         // Timing: a fast drop while RPM rises suggests knock retard.
-        val drops = wot.zipWithNext().filter { (a, b) -> a.timing != null && b.timing != null && b.tS - a.tS <= 0.6 && a.timing - b.timing >= 4 }
-        out += if (drops.isNotEmpty()) Finding(Severity.WARN, "Timing pulled ${f0(drops.maxOf { it.first.timing!! - it.second.timing!! })}° suddenly at ${f0(drops.first().second.rpm)} rpm", "A sudden drop at full throttle is usually knock retard: fuel quality, heat soak, or too much boost.")
+        val neighbours = wot.zipWithNext().filter { (a, b) -> a.timing != null && b.timing != null && b.tS - a.tS <= 0.6 }
+        val drops = neighbours.filter { (a, b) -> a.timing!! - b.timing!! >= 4 }
+        out += if (drops.isEmpty() && neighbours.size < 4) Finding(Severity.INFO, "The timing was not read often enough to see sudden drops")
+        else if (drops.isNotEmpty()) Finding(Severity.WARN, "Timing pulled ${f0(drops.maxOf { it.first.timing!! - it.second.timing!! })}° suddenly at ${f0(drops.first().second.rpm)} rpm", "A sudden drop at full throttle is usually knock retard: fuel quality, heat soak, or too much boost.")
         else Finding(Severity.OK, "No sudden timing drops")
         // Heat soak
         val iats = wot.mapNotNull { it.iat }

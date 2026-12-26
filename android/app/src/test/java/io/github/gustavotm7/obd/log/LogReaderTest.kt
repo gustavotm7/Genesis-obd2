@@ -48,7 +48,7 @@ class LogReaderTest {
             if (k == 50 * 30) frozen = sim.hold(RL)
             val (t, n) = sim.frame(kmh4(110.0))
             frozen?.let { sim.set(RL, it); n[RL] = it.toLong().toInt() and 0xFF }
-            rows += "$t,CAN,4B1,frame,${n.joinToString(" ") { "%02X".format(it) }} 00 00 00 ${"%02X".format(k and 0xFF)},,"
+            rows += "$t,CAN,4B1,frame,${n.joinToString(" ") { "%02X".format(it) }} 00 00 00 ${"%02X".format(n.sum() and 0xFF)},,"
         }
         val r = LogAnalysis.analyse(LogReader.readFrames(rows.joinToString("\n")), Vehicles.GenesisBK2.wheels!!, 2.0).report
         assertEquals(1, r.faults.size)

@@ -55,7 +55,7 @@ class AndroidVersionsTest : ScreenRig() {
         rule.waitUntil(60_000) { vm.workflows.running.value?.workflow?.state?.value?.findings != null }
         rule.waitForIdle()
         tap("Done")
-        for (t in ToolId.entries) { rule.runOnUiThread { vm.openTool(t) }; rule.waitForIdle() }
+        for (t in Tools.all.mapNotNull { it.page }) { rule.runOnUiThread { vm.openTool(t) }; rule.waitForIdle() }
         rule.runOnUiThread { vm.closeTool() }
 
         tap("Logs")

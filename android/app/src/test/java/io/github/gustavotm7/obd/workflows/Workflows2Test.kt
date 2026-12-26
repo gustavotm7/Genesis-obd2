@@ -43,6 +43,14 @@ class Analysis2Test {
         assertTrue(good.none { it.severity == Severity.BAD })
         assertEquals("Lean under boost: λ up to 0.92", top(PullAnalysis.evaluate(pull(0.92, false))).title)
         assertTrue(PullAnalysis.evaluate(pull(0.79, true)).any { it.title.startsWith("Timing pulled 8°") })
+        // One lean reading between rich ones is the start of the pull, not a lean engine.
+        val once = pull(0.79, false).let { l -> val n = l.indexOfFirst { it.map - it.baro > 30 }; l.mapIndexed { i, x -> if (i == n) x.copy(lambda = 1.0) else x } }
+        assertTrue(PullAnalysis.evaluate(once).any { it.title.startsWith("Mixture rich under boost") })
+        // Timing that was not read, or only now and then, is not "no drops".
+        for (p in listOf(pull(0.79, true).map { it.copy(timing = null) }, pull(0.79, true).filterIndexed { i, _ -> i % 4 == 0 })) {
+            val f = PullAnalysis.evaluate(p)
+            assertTrue(f.toString(), f.none { it.title == "No sudden timing drops" } && f.any { it.title.startsWith("The timing was not read often enough") })
+        }
         assertEquals("No full-throttle pull recorded", top(PullAnalysis.evaluate(pull(0.79, false).map { it.copy(tps = 20.0) })).title)
     }
 

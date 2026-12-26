@@ -43,7 +43,7 @@ VIN `KMHHT6KD4EU100000`. ISO 15765-4 CAN, 11-bit, 500 kbps (`ATSP6`). The OBD po
 
 **Wheel data (confirmed): ID `4B1` = wheel pulse counters**
 - Byte 1 = FL, byte 2 = FR, byte 3 = RL, byte 4 = RR (1-based). Each is an 8-bit counter that wraps at 255 and holds steady when the car is stationary.
-- Byte 8 changes constantly: a counter or checksum. Bytes 5–7 are 00.
+- Byte 8 is a checksum: the sum of bytes 1–7 (low byte), in all 19,968 recorded frames. Bytes 5–7 are 00.
 - About 50 Hz on the bus, about **47 frames/s over BLE**. Example frame: `4B1 F0 09 33 CD 00 00 00 F9`.
 - **The counters count 2 pulses per tooth** (both edges). Using teeth alone made highway driving read about 200 km/h. Speed = Δcount (mod 256) ÷ Δt ÷ (2 × teeth) × tire circumference. Teeth from the shop manual: **46 front, 47 rear**, so 92 and 94 pulses per revolution. The circumference is about 2.0 m, not yet calibrated. Add a calibration: steady speed against GPS or a user-entered speedometer reading.
 - City driving (3 logs, about 16 min, up to about 85 km/h real): RL/RR on straights 0.999, no stalls; RL low only in left turns.

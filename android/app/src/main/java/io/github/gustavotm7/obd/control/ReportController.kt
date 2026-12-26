@@ -92,8 +92,7 @@ class ReportController(
                 if (!fresh(_state.value.extra)) {
                     val now = System.currentTimeMillis()
                     _state.update { it.copy(busy = "Reading monitor tests") }
-                    val sup = g.obd.supportedPids()
-                    val v = g.obd.readLive(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E).filter { it in sup }).mapValues { it.value.value.toInt() }
+                    val v = g.obd.readFacts(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E)).mapValues { it.value.value.toInt() }
                     val volts = g.obd.voltage()
                     // Modes 05, 06 and 09 are optional on many cars.
                     val monitors = try {
@@ -123,7 +122,7 @@ class ReportController(
             vinEcu = e.vin, vinOnCar = st.vin.ifBlank { diag.plateVin.value.orEmpty() }.ifBlank { null }, dashKm = st.dash.toDoubleOrNull()?.let { valueTyped(it, "km").roundToInt() },
             ecus = ecus, readiness = e.readiness, info = e.info,
             distanceSinceClearKm = st.extra?.distanceSinceClearKm, warmupsSinceClear = st.extra?.warmupsSinceClear, minutesSinceClear = st.extra?.minutesSinceClear,
-            distanceWithMilKm = st.extra?.distanceWithMilKm, batteryV = st.extra?.batteryV, monitors = st.extra?.monitors,
+            distanceWithMilKm = st.extra?.distanceWithMilKm, batteryV = st.extra?.batteryV, monitors = st.extra?.monitors, monitorsUnread = st.extra != null && st.extra.monitors == null,
             cleared = s.cleared?.compare(ecus),
         )
     }

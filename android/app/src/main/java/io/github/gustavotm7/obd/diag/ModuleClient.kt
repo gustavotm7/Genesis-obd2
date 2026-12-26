@@ -1,5 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
+import io.github.gustavotm7.obd.elm.AdapterRestartedException
+import io.github.gustavotm7.obd.elm.ElmResponse
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.elm.LinkLostException
 import io.github.gustavotm7.obd.elm.NotConnectedException
@@ -28,7 +30,7 @@ data class DiagResult(
  * Talks to diagnostic modules on CAN by their request/response IDs (e.g. 7D1/7D9), with KWP2000
  * first and UDS as the fallback, or the other way round for a module known to use UDS. Read-only
  * apart from [clearCodes], which the caller must confirm with the user. Each call takes the
- * adapter exclusively, sets headers off, CAN auto formatting on, the request header and a receive
+ * adapter exclusively, sets the request header and a receive
  * filter on the response ID, and re-initialises the adapter afterwards. That setting up takes
  * longer than reading codes, so several modules can share one turn.
  */
@@ -58,9 +60,10 @@ class ModuleClient(
         private val normal = restore()
         private var on29 = false
         private var slow = false
+        private var from = ""
 
         suspend fun setUp(c: String) {
-            val r = link.exec(c)
+            val r = link.set(c)
             if (!r.isOk) throw IOException("Setup failed: $c → ${r.text}")
         }
 
@@ -86,33 +89,41 @@ class ModuleClient(
                 on29 = a.is29
             }
             for (c in addressing(a.req, a.resp)) setUp(c)
+            from = a.resp
         }
 
-        /** The reply's bytes (null when there was none), and its text for messages. */
+        private fun read(r: ElmResponse) = if (r.error != null) null else IsoTp.reassemble(r.lines, from)
+
+        /**
+         * The reply's bytes (null when there was none), and its text for messages. Headers are on: each
+         * line says who sent it and how long it is, so neither another ECU's reply nor half of one counts.
+         */
         suspend fun message(cmd: String, timeoutMs: Long = 3000): Pair<List<Int>?, String> {
-            var r = link.exec(cmd, timeoutMs)
-            var msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+            var r = link.ask(cmd, timeoutMs) { read(it) != null }
+            var msg = read(r)
             if (IsoTp.isPending(msg)) {
                 // The module asked for more time than the adapter waits: ask again with the longest
                 // timeout (about 1 s). Repeating a read or a code clear does no harm.
                 waitLonger("FF")
-                r = link.exec(cmd, timeoutMs)
-                msg = if (r.error != null) null else IsoTp.reassemble(r.lines)
+                r = link.ask(cmd, timeoutMs) { read(it) != null }
+                msg = read(r)
             }
             return msg to r.text.ifEmpty { r.error?.text ?: "" }
         }
     }
 
-    private suspend fun <T> turn(timeoutHex: String = WAIT, adaptive: Boolean = false, block: suspend Turn.() -> T): T = session.exclusive {
-        try {
-            Turn(this, timeoutHex, adaptive).run {
-                for (c in listOf("ATH0", "ATCAF1")) setUp(c)
-                waitNormally()
-                block()
+    private suspend fun <T> turn(timeoutHex: String = WAIT, adaptive: Boolean = false, block: suspend Turn.() -> T): T = session.evenIfRestarted {
+        session.exclusive {
+            try {
+                Turn(this, timeoutHex, adaptive).run {
+                    for (c in listOf("ATH1", "ATCAF1")) setUp(c)
+                    waitNormally()
+                    block()
+                }
+            } finally {
+                // Back to the normal state (ATD clears ATCRA, ATCP, ATST and ATAT), even if the scan was stopped.
+                withContext(NonCancellable) { for (c in restore()) set(c) }
             }
-        } finally {
-            // Back to the normal state (ATD clears ATCRA, ATCP, ATST and ATAT), even if the scan was stopped.
-            withContext(NonCancellable) { for (c in restore()) exec(c) }
         }
     }
 
@@ -148,8 +159,8 @@ class ModuleClient(
         }
     }
 
-    /** The link is gone: nothing else can be read either. */
-    private fun fatal(e: Throwable) = e is LinkLostException || e is NotConnectedException || e is CancellationException
+    /** The link or the adapter's settings are gone: nothing else can be read either. */
+    private fun fatal(e: Throwable) = e is LinkLostException || e is NotConnectedException || e is AdapterRestartedException || e is CancellationException
 
     /**
      * Sends read-only [requests] (services 21 and 22) one after the other. [onReply] gets the reply

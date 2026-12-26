@@ -98,9 +98,9 @@ object Ecus {
         out += Ecu(
             ENGINE, EcuKind.ENGINE, EcuKind.ENGINE.label, EcuKind.ENGINE.label,
             address = engineModule?.address, module = engineModule, obd = true, readAt = engineReadAt,
-            state = when { engine == null -> Ecu.State.UNKNOWN; engine.storedRead -> Ecu.State.READ; else -> Ecu.State.UNREAD },
+            state = when { engine == null -> Ecu.State.UNKNOWN; engine.read -> Ecu.State.READ; else -> Ecu.State.UNREAD },
             codes = merge(engine?.let { obdCodes(it.stored, it.pending, it.permanent) }.orEmpty(), engineModule),
-            problem = if (engine?.storedRead == false) engine.notes.firstOrNull() ?: "no reply" else null,
+            problem = engine?.problem,
         )
         // Other ECUs that answered over OBD-II (gearbox, hybrid …): their own module is the same box.
         for (o in engine?.others.orEmpty()) {
@@ -109,7 +109,8 @@ object Ecus {
             val name = m?.name ?: o.name
             out += Ecu(
                 req, kind(name, m?.address, brand), "", name, address = m?.address ?: Address(req, o.ecu), module = m, obd = true,
-                state = Ecu.State.READ, codes = merge(obdCodes(o.stored, o.pending, o.permanent), m), readAt = engineReadAt,
+                state = if (o.problem == null) Ecu.State.READ else Ecu.State.UNREAD, codes = merge(obdCodes(o.stored, o.pending, o.permanent), m), readAt = engineReadAt,
+                problem = o.problem,
             )
         }
         for (m in left.values) {

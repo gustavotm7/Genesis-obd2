@@ -44,8 +44,30 @@ Console before sending it off.
 > codes work on every OBD-II car. Other ECUs answer on many cars from about 2008, not on all. Cheap adapters differ; the
 > app has a test that shows what yours can do.
 
-**Category:** Auto & Vehicles. **Tags, screenshots and the feature graphic** are still to be made: from the release build,
-with the demo car, after the car tests.
+**Category:** Auto & Vehicles. **Tags** are still to be chosen in Play Console.
+
+## Pictures
+
+In [store/](store), made by the store version of the app itself with the demo car ("Demo data" stays visible, so nobody takes it for a real
+car). After a change of the design, make them again:
+
+```bash
+cd android && PDF_OUT="$PWD/../docs/store" ./gradlew testReleaseUnitTest \
+  -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false --tests '*StorePicturesTest'
+```
+
+| File | Shows | Size ([Google's rules](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en)) |
+|---|---|---|
+| `store-1-codes` | The car page: ECUs and their codes | 1080 × 1920 |
+| `store-2-report` | The report | 1080 × 1920 |
+| `store-3-live` | Live data in large numbers | 1080 × 1920 |
+| `store-4-tools` | The tools | 1080 × 1920 |
+| `store-5-guided-test` | A guided test | 1080 × 1920 |
+| `store-banner` | Feature graphic | 1024 × 500 |
+| `store-icon` | App icon | 512 × 512 |
+
+**Check:** the pictures name the Genesis Coupe. That is the demo car's name, not a claim to be from Hyundai; if you want to
+be safe, leave car names out. From April 2027 Google also wants three pictures from a foldable phone.
 
 ## How Google's reviewers can test it without a car
 

@@ -24,7 +24,7 @@ class ReportTest {
     @After fun reset() = DtcDescriptions.useFor(Brand.OTHER, emptyMap())
 
     private val engine = EngineCodes(
-        listOf(Dtc("P0301", 0, Dtc.Protocol.OBD)), emptyList(), emptyList(), emptyList(),
+        listOf(Dtc("P0301", 0, Dtc.Protocol.OBD)), emptyList(), emptyList(),
         others = listOf(EcuCodes("7E9", "Transmission (TCM)", listOf(Dtc("P0715", 0, Dtc.Protocol.OBD)), emptyList(), emptyList())),
     )
     private val modules = listOf(
@@ -65,7 +65,7 @@ class ReportTest {
     }
 
     @Test fun unreadIsNeverReportedAsClean() {
-        val none = EngineCodes(emptyList(), emptyList(), emptyList(), emptyList(), storedRead = false)
+        val none = EngineCodes(emptyList(), emptyList(), emptyList(), problem = "no reply")
         val airbag = ModuleInfo("7D2", "7DA", "Airbag (SRS)", NameSource.LIKELY, null, emptyList(), DiagResult(false, message = "no reply"))
         val s = InspectionReport.sections(ReportInput(0, "x", InspectionData(ecus = Ecus.of(none, 1, listOf(airbag), complete = true))))
         val items = s.flatMap { it.lines }.filterIsInstance<Line.Item>()

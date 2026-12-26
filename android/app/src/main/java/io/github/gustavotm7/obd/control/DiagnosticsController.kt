@@ -278,7 +278,7 @@ class DiagnosticsController(
     private fun readRest(resumed: Boolean) = work("Reading codes", after = true, keepMessage = resumed) {
         val since = System.currentTimeMillis() - FRESH_MS
         val e = _engine.value
-        if ((e.readAt ?: 0) < since || e.codes?.storedRead != true || e.readiness == null) readEngine()
+        if ((e.readAt ?: 0) < since || e.codes?.read != true || e.readiness == null) readEngine()
         val fresh = _scan.value.modules.filter { it.readAt >= since && it.codes?.ok == true }.map { it.address }.toSet()
         readModules(everyKnownModule = true, skip = { it in fresh })
         val unknown = _scan.value.modules.filter { !it.identified }

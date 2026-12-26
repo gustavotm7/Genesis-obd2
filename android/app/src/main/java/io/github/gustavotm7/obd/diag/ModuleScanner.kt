@@ -181,7 +181,11 @@ class ModuleScanner(
         run.plan(list.size, 0)
         // The usual places first, read at once: ABS and airbag do not wait for the whole search.
         val usual = ScanPlan.usual(run.brand, busy, is29).map { it.second }.toSet()
-        for (part in listOf(list.filter { it in usual }, list.filter { it !in usual })) run.read(run.probe(part.filterNot(skip)))
+        val (first, rest) = list.filterNot(skip).partition { it in usual }
+        for (part in listOf(first, rest)) run.read(run.probe(part))
+        // Once more where ABS, airbag and so on usually are: an ECU may have slept through the first question,
+        // and what is missing now would be missing from every later scan of this car.
+        run.read(run.probe(first.filter { a -> run.modules.none { it.address == a } }))
         return list.size
     }
 
@@ -248,6 +252,7 @@ class ModuleScanner(
 
         suspend fun probe(plan: List<Address>): List<Address> {
             val start = probed
+            toProbe = maxOf(toProbe, start + plan.size)
             val hits = sweep(plan) { n -> probed = start + n; progress(ScanProgress.Phase.PROBING, probed, toProbe) }
             return hits.filter { it !in byAddress }.also { toRead += it.size }
         }
@@ -284,41 +289,48 @@ class ModuleScanner(
      */
     private suspend fun sweep(plan: List<Address>, onProgress: (Int) -> Unit): List<Address> {
         val found = mutableListOf<Address>()
-        var done = 0
-        for (batch in plan.chunked(BATCH)) {
+        for ((n, batch) in plan.chunked(BATCH).withIndex()) {
             currentCoroutineContext().ensureActive()
-            session.exclusive {
-                try {
-                    // Headers off, auto formatting on, a 100 ms answer window (UDS/KWP modules answer within 50 ms).
-                    // A fixed one: adaptive timing (ATAT1) learns from the quickest module and would miss a slower one,
-                    // which would then be left out of every later scan too.
-                    for (c in listOf("ATH0", "ATCAF1", "ATAT0", "ATST19")) exec(c)
-                    var cp: String? = null
-                    var on29 = false
-                    for (a in batch) {
-                        val sw = switchTo29()
-                        if (sw != null && a.is29 != on29) {
-                            // Switch between 11-bit and 29-bit frames on the same bus.
-                            exec(if (a.is29) sw else "ATSP" + protocol())
-                            on29 = a.is29
-                            cp = null
-                        }
-                        for (c in ModuleClient.addressing(a.req, a.resp)) {
-                            if (c.startsWith("ATCP")) {
-                                if (c == cp) continue // priority byte already set
-                                cp = c
-                            }
-                            exec(c)
-                        }
-                        val r = exec("3E00", 1000)
-                        val m = if (r.error == null) IsoTp.reassemble(r.lines) else null
-                        if (m?.firstOrNull() == 0x7E || m?.firstOrNull() == 0x7F) found += a
-                        done++
-                        onProgress(done)
+            found += session.evenIfRestarted { probe(batch) { onProgress(n * BATCH + it) } }
+        }
+        return found
+    }
+
+    /** One turn of the adapter. */
+    private suspend fun probe(batch: List<Address>, onProgress: (Int) -> Unit): List<Address> {
+        val found = mutableListOf<Address>()
+        var done = 0
+        session.exclusive {
+            try {
+                // Headers on, to know who answered; auto formatting on; a 100 ms answer window (UDS/KWP modules
+                // answer within 50 ms). A fixed one: adaptive timing (ATAT1) learns from the quickest module and
+                // would miss a slower one, which would then be left out of every later scan too.
+                for (c in listOf("ATH1", "ATCAF1", "ATAT0", "ATST19")) set(c)
+                var cp: String? = null
+                var on29 = false
+                for (a in batch) {
+                    val sw = switchTo29()
+                    if (sw != null && a.is29 != on29) {
+                        // Switch between 11-bit and 29-bit frames on the same bus.
+                        set(if (a.is29) sw else "ATSP" + protocol())
+                        on29 = a.is29
+                        cp = null
                     }
-                } finally {
-                    withContext(NonCancellable) { for (c in restore()) exec(c) }
+                    for (c in ModuleClient.addressing(a.req, a.resp)) {
+                        if (c.startsWith("ATCP")) {
+                            if (c == cp) continue // priority byte already set
+                            cp = c
+                        }
+                        set(c)
+                    }
+                    val r = ask("3E00", 1000) { IsoTp.reassemble(it.lines, a.resp) != null }
+                    val m = if (r.error == null) IsoTp.reassemble(r.lines, a.resp) else null
+                    if (m?.firstOrNull() == 0x7E || m?.firstOrNull() == 0x7F) found += a
+                    done++
+                    onProgress(done)
                 }
+            } finally {
+                withContext(NonCancellable) { for (c in restore()) set(c) }
             }
         }
         return found

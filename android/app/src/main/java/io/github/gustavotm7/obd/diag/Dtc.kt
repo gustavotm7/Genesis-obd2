@@ -72,10 +72,8 @@ data class Dtc(
         fun parseKwp(msg: List<Int>): List<Dtc>? {
             if (msg.size < 2 || msg[0] != 0x58) return null
             val n = msg[1]
-            return (0 until n).mapNotNull { k ->
-                val o = 2 + k * 3
-                if (o + 2 < msg.size) Dtc(code(msg[o], msg[o + 1]), msg[o + 2], Protocol.KWP) else null
-            }
+            if (msg.size < 2 + 3 * n) return null // some are missing: not a list to rely on
+            return (0 until n).map { k -> (2 + k * 3).let { o -> Dtc(code(msg[o], msg[o + 1]), msg[o + 2], Protocol.KWP) } }
         }
 
         /**
@@ -87,8 +85,8 @@ data class Dtc(
 
         /** UDS 59 02 reply: 59, 02, availability mask, then (b1, b2, b3, status) per code. */
         fun parseUds(msg: List<Int>): List<Dtc>? {
-            if (msg.size < 3 || msg[0] != 0x59 || msg[1] != 0x02) return null
-            return msg.drop(3).chunked(4).filter { it.size == 4 && it[3] and UDS_FAILED != 0 }.map {
+            if (msg.size < 3 || msg[0] != 0x59 || msg[1] != 0x02 || (msg.size - 3) % 4 != 0) return null
+            return msg.drop(3).chunked(4).filter { it[3] and UDS_FAILED != 0 }.map {
                 Dtc(code(it[0], it[1]), it[3], Protocol.UDS, failureType = it[2])
             }
         }

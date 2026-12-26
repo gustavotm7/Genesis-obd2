@@ -13,7 +13,7 @@ import org.junit.Test
 class EcuTest {
     private fun obd(code: String) = Dtc(code, 0, Dtc.Protocol.OBD)
     private fun engine(vararg stored: String, pending: List<String> = emptyList(), others: List<EcuCodes> = emptyList(), read: Boolean = true) =
-        EngineCodes(stored.map(::obd), pending.map(::obd), emptyList(), emptyList(), others, read)
+        EngineCodes(stored.map(::obd), pending.map(::obd), emptyList(), others, if (read) null else "no reply")
 
     private fun module(req: String, name: String, vararg codes: Dtc, ok: Boolean = true, source: NameSource = NameSource.STANDARD) =
         ModuleInfo(req, Address.of(req).resp, name, source, "KWP", emptyList(), DiagResult(ok, codes.toList(), "KWP", if (ok) "" else "no reply"), readAt = 5)

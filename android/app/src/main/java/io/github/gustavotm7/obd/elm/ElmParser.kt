@@ -6,6 +6,7 @@ enum class ElmError(val text: String) {
     NO_DATA("NO DATA"),
     UNKNOWN_COMMAND("?"),
     ERROR("ERROR"),
+    FATAL_CAN_ERROR("ERR9"),
     STOPPED("STOPPED"),
     BUFFER_FULL("BUFFER FULL"),
     UNABLE_TO_CONNECT("UNABLE TO CONNECT"),
@@ -18,7 +19,12 @@ enum class ElmError(val text: String) {
     RX_ERROR("<RX ERROR"),
     LV_RESET("LV RESET"),
     ACT_ALERT("ACT ALERT"),
+    LP_ALERT("LP ALERT"),
     TIMEOUT("TIMEOUT"),
+    ;
+
+    /** Something went wrong on the way: worth asking again. The others are an answer of a kind. */
+    val passing: Boolean get() = this != NO_DATA && this != UNABLE_TO_CONNECT && this != BUS_INIT_ERROR
 }
 
 /** One parsed reply: the command, the meaningful lines, and an error if the adapter reported one. */
@@ -71,10 +77,9 @@ object ElmParser {
         for (line in lines) {
             val u = line.uppercase()
             if (u == "?") return ElmError.UNKNOWN_COMMAND
-            for (e in ElmError.entries) {
-                if (e == ElmError.UNKNOWN_COMMAND || e == ElmError.TIMEOUT) continue
-                if (u.contains(e.text)) return e
-            }
+            if (u.startsWith("BUS INIT") && "ERROR" in u) return ElmError.BUS_INIT_ERROR
+            // The most exact one: "CAN ERROR" is also an "ERROR".
+            ElmError.entries.filter { it != ElmError.UNKNOWN_COMMAND && it != ElmError.TIMEOUT && it.text in u }.maxByOrNull { it.text.length }?.let { return it }
         }
         return null
     }

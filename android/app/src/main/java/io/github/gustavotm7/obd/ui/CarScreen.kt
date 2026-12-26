@@ -94,7 +94,7 @@ private fun CarScreen(vm: MainViewModel, onConnect: () -> Unit, onDetails: () ->
             (session as? SessionState.Failed)?.let { item { Text(it.message, Modifier.padding(bottom = 6.dp), color = Palette.warn, style = MaterialTheme.typography.bodyMedium) } }
             if (info?.simulated == true) item { Text("Demo data: not a real car", Modifier.padding(bottom = 4.dp), color = Palette.warn, style = MaterialTheme.typography.labelMedium) }
             // The adapter works but the car is silent: the one thing people hit first.
-            if (info != null && !info.vehicleResponds && !info.simulated && engine.codes?.storedRead != true && vm.diag.detectedProtocol() == null) {
+            if (info != null && !info.vehicleResponds && !info.simulated && engine.codes?.read != true && vm.diag.detectedProtocol() == null) {
                 item { SilentCar(info.voltage, searching = scan.busy != null, vm.connection::connectLast) }
             }
 

@@ -143,8 +143,8 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 The bad adapter again, now for what the app concludes: wheel faults, guided tests, the report.
 
-- **Wheel speeds: no false sensor fault from a damaged line.** With a bad link, a clean city drive showed wheel faults and
-  stalls that never were. Byte 8 of the car's wheel message turned out to be the sum of the others, so a damaged frame is
+- **Wheel speeds: no false sensor fault from a damaged line.** With a bad link, 77 of 192 replays of the two recorded drives
+  showed wheel faults or stalls that never were, also the clean city drive. Byte 8 of the car's wheel message turned out to be the sum of the others, so a damaged frame is
   recognised and left out. The recorded drives keep exactly their three real faults, however much is lost.
 - **The deviation alarm** (rear left against rear right) needs half a second, not one jump.
 - **Top speed in the drive report** was up to 8 % too high, because frames arrive unevenly. It is measured over 2 seconds now.
@@ -153,6 +153,10 @@ The bad adapter again, now for what the app concludes: wheel faults, guided test
   the adapter's echo is right.
 - **Lists are whole, or the app says so:** misfire counts, the ECU's own tests, supported values, and what the report knows
   about the last code clear.
+- **Catalyst / O2 on slow cars:** "the sensor does not react" needs enough readings per second. A short throttle press can fall
+  between two readings, and a good sensor was blamed.
+- **Turbo pull:** "no sudden timing drops" only if the timing was read often enough, "lean under boost" only from two readings
+  in a row.
 - **Battery test:** an adapter that restarts several times while cranking no longer counts as a lost connection.
 
 ### Nothing false with bad adapters

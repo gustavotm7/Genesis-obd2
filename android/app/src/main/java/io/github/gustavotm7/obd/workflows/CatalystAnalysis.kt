@@ -70,9 +70,13 @@ object CatalystAnalysis {
     private const val AGEING = 0.5
     private const val FRONT_CHANGES = 8
     private const val REACTS_V = 0.2
+    private const val REACTS_LAMBDA = 0.03
 
     /** Slower than this, changes are missed. */
     private const val MIN_RATE = 3.0
+
+    /** A sensor may change six times a second. Read less often than that, a quick one looks slow. */
+    private const val SURE_RATE = 7.0
 
     private const val BEFORE_REPLACING = " Before replacing it: no misfire codes, no exhaust leak up to the rear sensor, normal fuel trims. They imitate a worn catalyst, or ruin the next one."
 
@@ -97,14 +101,18 @@ object CatalystAnalysis {
         return ((if (fine) listOf(Finding(Severity.OK, "Catalyst and oxygen sensors work")) else emptyList()) + all).sorted()
     }
 
-    /** How far a sensor moved in all; null when the throttle presses were skipped, because standing still proves nothing. */
-    private fun moved(steady: O2Trace, press: O2Trace?): Double? = press?.let { maxOf(it.max, steady.max) - minOf(it.min, steady.min) }
+    /**
+     * How far a sensor moved in all. Null when nothing is proven: the throttle presses were skipped, or it
+     * moved less than [enough] but was read so slowly that a short press fits between two readings.
+     */
+    private fun moved(steady: O2Trace, press: O2Trace?, enough: Double): Double? =
+        press?.let { maxOf(it.max, steady.max) - minOf(it.min, steady.min) }?.takeIf { it >= enough || press.rate >= MIN_RATE }
 
     private fun front(b: BankO2, closedLoop: Boolean?): Finding? {
         val s = b.front ?: return null
-        val moved = moved(s, b.frontPress)
+        val moved = moved(s, b.frontPress, if (b.wideFront) REACTS_LAMBDA else REACTS_V)
         if (b.wideFront) return when {
-            moved != null && moved < 0.03 -> Finding(Severity.BAD, "The front sensor does not react", "Lambda stayed at ${f2(s.mean)} while the throttle was pressed. Check its plug and wiring, then the sensor.")
+            moved != null && moved < REACTS_LAMBDA -> Finding(Severity.BAD, "The front sensor does not react", "Lambda stayed at ${f2(s.mean)} while the throttle was pressed. Check its plug and wiring, then the sensor.")
             closedLoop != false && s.mean !in 0.95..1.05 ->
                 Finding(Severity.WARN, "The front sensor reads lambda ${f2(s.mean)} at steady speed", "It should be about 1.00. Compare with the fuel trims: they show whether the mixture or the sensor is off.")
             else -> Finding(Severity.OK, "The front sensor works", "Lambda ${f2(s.mean)} at steady speed" + (b.frontPress?.let { ", ${f2(it.min)} to ${f2(it.max)} during the throttle presses." } ?: "."))
@@ -120,8 +128,8 @@ object CatalystAnalysis {
                 },
             )
             closedLoop == false -> null
-            s.rate < MIN_RATE -> Finding(Severity.INFO, "The front sensor was read too slowly to count its changes", "${f1(s.rate)} readings per second.")
             s.changes >= FRONT_CHANGES -> Finding(Severity.OK, "The front sensor works", often)
+            s.rate < SURE_RATE -> Finding(Severity.INFO, "The front sensor was read too slowly to count its changes", "${f1(s.rate)} readings per second.")
             else -> Finding(
                 Severity.WARN, "The front sensor changes slowly",
                 "$often $FRONT_CHANGES or more is normal at 2,500 rpm. Some cars report a wide-band sensor this way; then it is in order.",
@@ -132,7 +140,9 @@ object CatalystAnalysis {
     private fun rear(b: BankO2): Finding? {
         if (!b.hasRear) return Finding(Severity.INFO, "This engine does not report a rear sensor", "The catalyst can only be judged by the ECU's own test.")
         val s = b.rear ?: return null
-        val moved = moved(s, b.rearPress) ?: return null
+        if (b.rearPress == null) return null
+        val moved = moved(s, b.rearPress, REACTS_V)
+            ?: return Finding(Severity.INFO, "The rear sensor was read too slowly to see whether it reacts", "${f1(b.rearPress.rate)} readings per second. Hold each throttle press for two seconds, and test again.")
         val range = "It moved by ${f2(moved)} V during the throttle presses; more than ${f1(REACTS_V)} V is normal."
         return when {
             // A cold or broken sensor makes no voltage: it reads 0 V, or the 0.45 V that the ECU puts on the wire.
@@ -143,7 +153,7 @@ object CatalystAnalysis {
             )
             moved < REACTS_V / 2 -> Finding(Severity.BAD, "The rear sensor does not react", "$range Check its plug, wiring and heater first: without it the catalyst cannot be judged.")
             moved < REACTS_V -> Finding(Severity.WARN, "The rear sensor reacts weakly", range)
-            else -> Finding(Severity.OK, "The rear sensor works", "${f2(minOf(s.min, b.rearPress!!.min))} to ${f2(maxOf(s.max, b.rearPress.max))} V during the throttle presses.")
+            else -> Finding(Severity.OK, "The rear sensor works", "${f2(minOf(s.min, b.rearPress.min))} to ${f2(maxOf(s.max, b.rearPress.max))} V during the throttle presses.")
         }
     }
 
@@ -165,7 +175,7 @@ object CatalystAnalysis {
         }
         val unproven = when {
             b.rearPress == null -> " Whether the rear sensor itself works was not checked."
-            (moved(rear, b.rearPress) ?: 0.0) < REACTS_V / 2 -> " That holds only if the rear sensor itself works."
+            (moved(rear, b.rearPress, REACTS_V) ?: 0.0) < REACTS_V / 2 -> " That holds only if the rear sensor itself works."
             else -> ""
         }
         return when (level) {

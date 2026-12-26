@@ -33,7 +33,7 @@ def sh(cmd):
 
 def fail(why):
     print(f"FAILED: {why}\n--- on the screen: {' | '.join(texts())[:1500]}\n--- crash log:\n{crashes() or 'none'}")
-    print("--- last lines of the app:\n" + "\n".join(sh(f"logcat -d -t 300 --pid=$(pidof {APP}) | grep -v 'zygote\\|EGL\\|OpenGL\\|GC freed'").splitlines()[-25:]))
+    print("--- last lines of the app:\n" + "\n".join(sh(f"logcat -d -t 300 --pid=$(pidof {APP}) | grep -vE 'zygote|EGL|OpenGL|GC freed'").splitlines()[-25:]))
     shot("failed")
     sys.exit(1)
 
@@ -131,13 +131,17 @@ def back():
 def answer_android():
     """Says yes to Android's own questions (permissions, Bluetooth), which lie over the app."""
     for _ in range(6):
-        if APP in sh("dumpsys window | grep mCurrentFocus"):
+        focus = sh("dumpsys window | grep mCurrentFocus")
+        if APP in focus and "Application Error" not in focus:
             return
         on_top = [n for n in nodes() if n[3] not in (APP, "com.android.systemui")]
+        if not on_top and "Application Error" in focus:
+            time.sleep(1)
+            continue
         if not on_top:
             return
         print("          Android asks: " + " | ".join(t for t, *_ in on_top)[:160], flush=True)
-        for yes in ("while using the app", "allow", "yes", "ok", "close app", "close"):
+        for yes in ("while using the app", "allow", "yes", "ok", "open app again", "close app", "close"):
             at = next(((x, y) for t, x, y, _ in on_top if t.lower() == yes), None)
             if at:
                 sh(f"input tap {at[0]} {at[1]}")

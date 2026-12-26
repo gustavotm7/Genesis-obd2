@@ -132,7 +132,7 @@ jobs:
       matrix:
         include:
           - { api: 26, image: "default;x86" }
-          - { api: 34, image: "google_atd;x86_64" }
+          - { api: 34, image: "default;x86_64" }
     defaults:
       run:
         working-directory: android
@@ -162,12 +162,18 @@ jobs:
           IMAGE="system-images;android-${{ matrix.api }};${{ matrix.image }}"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SDK/sdkmanager" --install "$IMAGE" emulator platform-tools > /dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" # avdmanager and the emulator look in different places
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$SDK/avdmanager" create avd -n tour -k "$IMAGE" -d pixel_2 > /dev/null
           "$ANDROID_HOME/emulator/emulator" -avd tour -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
             -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' \
-            || { tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          for i in $(seq 1 120); do
+            kill -0 $! 2>/dev/null || break
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 2
+          done
+          [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0'
 
       - name: Tour

@@ -114,6 +114,15 @@ def tap(label, exact=True, wait=20, scroll=False):
     alive(label)
 
 
+def press(at, name):
+    """Taps a place that is known already. A page whose values change all the time cannot be read."""
+    global count
+    sh(f"input tap {at[0]} {at[1]}")
+    count += 1
+    time.sleep(3 * SLOW)
+    alive(name)
+
+
 def back():
     sh("input keyevent BACK")
     time.sleep(0.5 * SLOW)
@@ -145,6 +154,8 @@ tap("Try a demo car")
 see("P0301", 90)
 see("ABS / ESC", 60)
 shot("2-car")
+TAB = {t: see(t, exact=True) for t in ("Car", "Live", "Tools", "Logs")}
+RIGHT = see("Report", exact=True)  # the last button of the bar at the bottom, on every page
 
 step("car page")
 tap("P0301")
@@ -166,12 +177,12 @@ see("Share PDF", 40)
 tap("‹ Car")
 
 step("live values")
-tap("Live")
-see("RPM", 60)
-tap("Large")
-see("Reset min/max")
+press(TAB["Live"], "Live")
 shot("4-live")
-tap("List")
+press(RIGHT, "Live, large numbers")
+shot("5-live-large")
+press(RIGHT, "Live, as a list")
+press(TAB["Tools"], "from Live to Tools")
 
 step("every tool")
 TOOLS = [
@@ -179,20 +190,16 @@ TOOLS = [
     "Battery", "Turbo pull", "Track", "Capture", "Custom PIDs", "Value finder", "CAN explorer", "Terminal", "Adapter check", "Link speed",
 ]
 for t in TOOLS:
-    tap("Tools")
-    if not find(t, True) and (find("✕ Cancel", True) or find("Cancel", False)):
-        back()
     tap(t, scroll=True)
-    time.sleep(2 * SLOW)
+    time.sleep(3 * SLOW)
     alive(t)
-    print(f"          {t}: {' | '.join(x for x in texts() if x not in ('Car', 'Live', 'Tools', 'Logs'))[:150]}", flush=True)
+    shot("tool-" + re.sub(r"\W+", "-", t.lower()))
+    print(f"          {t}", flush=True)
     back()
-    time.sleep(1 * SLOW)
     alive(f"leaving {t}")
-shot("5-tools")
 
 step("logs, connection page, units")
-tap("Logs")
+press(TAB["Logs"], "Logs")
 see("OBD_", 30)
 tap("Demo", exact=False)
 see("Units", 30)
@@ -201,7 +208,7 @@ tap("Metric")
 back()
 
 step("on its side, in the background, and started again by the system")
-tap("Car")
+press(TAB["Car"], "Car")
 for r in (1, 0):
     sh(f"settings put system user_rotation {r}")
     time.sleep(3 * SLOW)
@@ -220,6 +227,6 @@ launch()
 see("Car", 60, exact=True)
 time.sleep(2 * SLOW)
 alive("start after the system ended it")
-shot("6-again")
+shot("7-again")
 
 print(f"OK: {count} taps, no crash, {time.time() - start:.0f} s")

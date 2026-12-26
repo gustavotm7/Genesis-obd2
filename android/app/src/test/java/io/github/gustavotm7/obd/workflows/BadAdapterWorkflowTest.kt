@@ -88,8 +88,8 @@ class BadAdapterWorkflowTest {
                             var link: BadLink? = null
                             val said = turns.withPermit { run(g) { car -> BadLink(car, fault, if (fault == Fault.RESTART) 100 else 12, seed).also { link = it } } }
                             assertTrue(link!!.count > 0 || fault == Fault.RESTART)
-                            // On a slow machine there are fewer readings: to say so is honest.
-                            val new = (said.orEmpty() - truth.await().toSet()).filterNot { it.startsWith("INFO") && ("too slowly" in it || "not read often enough" in it) || "Not measured" in it }
+                            // Fewer readings on a slow machine, or a lost answer to "clear": to say so is honest.
+                            val new = (said.orEmpty() - truth.await().toSet()).filterNot { it.startsWith("INFO") && ("too slowly" in it || "not read often enough" in it) || "Not measured" in it || "did not confirm the clear" in it }
                             val missing = truth.await() - said.orEmpty().toSet()
                             if (said == null) println("$g $fault $seed: error")
                             if (new.isEmpty()) null else "$g $fault $seed: said $new instead of $missing"

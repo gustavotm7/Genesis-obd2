@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gustavotm7.obd.control.WorkflowId
 import io.github.gustavotm7.obd.diag.EcuKind
 import io.github.gustavotm7.obd.diag.Ecus
+import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
@@ -65,7 +66,7 @@ class ScreensSmokeTest : ScreenRig() {
         val lines = gridLines(Tools.all, 3).map { l -> l.map { it.label } }
         assertEquals(Tools.all.map { it.label }, lines.flatten())
         assertEquals(listOf("Monitor tests", "Wheel sensor", "Wheel speeds"), lines[2])
-        assertTrue(lines.toString(), lines.count { it.size < 3 } <= 1)
+        assertEquals("no line more than needed: $lines", (Tools.all.size + 2) / 3, lines.size)
         assertEquals("nothing is split without need", 2, gridLines(Tools.all.filter { it.group == ToolGroup.ANY }, 3).size)
     }
 
@@ -288,6 +289,7 @@ class ScreensSmokeTest : ScreenRig() {
         shows("Vehicle speed (ESC)")
         shot("22-obdb")
 
+        if (!BuildConfig.DEBUG) return // not in the store version
         open(ToolId.PROCEDURES)
         rule.runOnUiThread { vm.procedures.choose(vm.diag.scan.value.modules.first { it.req == "7D1" }); vm.procedures.record(io.github.gustavotm7.obd.procedures.EngineState.RUNNING) }
         rule.waitUntil(30_000) { vm.procedures.state.value.heard.lastOrNull()?.let { it.request.first() == 0x10 && it.request[1] == 1 && it.reply != null } == true }
@@ -311,7 +313,7 @@ class ScreensSmokeTest : ScreenRig() {
     @Test fun everyKindOfEcuHasItsOwnSymbol() {
         assertEquals(EcuKind.entries.size, EcuKind.entries.map { it.symbol }.toSet().size)
         assertEquals("one symbol per tool", Tools.all.size, Tools.all.map { it.symbol }.toSet().size)
-        assertEquals("one tile per page", ToolId.entries.toSet(), Tools.all.mapNotNull { it.page }.toSet())
+        assertEquals("one tile per page", ToolId.entries.filter { it != ToolId.PROCEDURES || BuildConfig.DEBUG }.toSet(), Tools.all.mapNotNull { it.page }.toSet())
         assertEquals("one tile per guided test", WorkflowId.entries.toSet(), Tools.all.mapNotNull { it.test }.toSet())
         assertEquals("Misfire", Tools.forCode("P0304")!!.label)
         assertEquals("Fuel trims", Tools.forCode("P0171")!!.label)

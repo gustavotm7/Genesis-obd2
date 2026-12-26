@@ -184,6 +184,22 @@ shot("5-live-large")
 press(RIGHT, "Live, as a list")
 press(TAB["Tools"], "from Live to Tools")
 
+step("another car, connected by hand")
+tap("Demo", exact=False)
+tap("Disconnect", scroll=True)
+time.sleep(2 * SLOW)
+for _ in range(3):  # Android may ask to switch Bluetooth on
+    if any(p == APP for *_, p in nodes()):
+        break
+    back()
+tap("Without a car", exact=False, scroll=True)
+tap("Demo: Genesis Coupe", scroll=True)
+see("2014 Genesis", 60)
+time.sleep(20 * SLOW)  # the scan
+if find("Disconnect", True):
+    back()
+press(TAB["Tools"], "Tools")
+
 step("every tool")
 TOOLS = [
     "Misfire", "Fuel trims", "Catalyst / O2", "Sensors", "Warm-up", "Readiness", "Monitor tests", "Wheel sensor", "Wheel speeds",
@@ -203,6 +219,22 @@ for t in TOOLS:
             break
     else:
         fail(f"no way back from {t}")
+
+step("wheel speeds with the screen off")
+tap("Wheel speeds", scroll=True)
+time.sleep(4 * SLOW)
+service = sh(f"dumpsys activity services {APP}")
+if "WheelService" not in service or "isForeground=true" not in service:
+    fail("the wheel monitor has no foreground service")
+sh("input keyevent HOME; input keyevent SLEEP")
+time.sleep(5 * SLOW)
+alive("screen off")
+sh("input keyevent WAKEUP; wm dismiss-keyguard")
+launch()
+time.sleep(2 * SLOW)
+shot("6-wheel-speeds")
+back()
+alive("leaving wheel speeds")
 
 step("logs, connection page, units")
 press(TAB["Logs"], "Logs")

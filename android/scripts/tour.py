@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Taps through the app on a phone or emulator, with the demo car, and fails at the first crash.
+
+    python3 scripts/tour.py app.apk [folder for screenshots]
+
+Made for the release build: it is shrunk by R8, which no unit test sees. Needs only adb and Python.
+SLOW=<factor> multiplies every wait, for an emulator without hardware acceleration.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+APP = "io.github.gustavotm7.obd"
+SLOW = float(os.environ.get("SLOW", "1"))
+shots = sys.argv[2] if len(sys.argv) > 2 else None
+start = time.time()
+count = 0
+
+
+def adb(*args, check=False, binary=False):
+    r = subprocess.run(["adb", *args], capture_output=True, timeout=180 * SLOW)
+    if check and r.returncode != 0:
+        sys.exit(f"adb {' '.join(args)}: {r.stdout.decode()} {r.stderr.decode()}")
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def sh(cmd):
+    return adb("shell", cmd)
+
+
+def fail(why):
+    print(f"FAILED: {why}\n--- on the screen: {' | '.join(texts())[:1500]}\n--- crash log:\n{crashes() or 'none'}")
+    print("--- last lines of the app:\n" + "\n".join(sh(f"logcat -d -t 300 --pid=$(pidof {APP})").splitlines()[-40:]))
+    shot("failed")
+    sys.exit(1)
+
+
+def crashes():
+    log = sh("logcat -d -b crash")
+    return log if APP in log else ""
+
+
+def nodes():
+    """What the screen says, with the middle of each text. Also what a screen reader would read."""
+    for _ in range(4):
+        sh("uiautomator dump /sdcard/tour.xml > /dev/null 2>&1")
+        xml = sh("cat /sdcard/tour.xml; rm -f /sdcard/tour.xml")
+        if "<hierarchy" in xml:
+            out = []
+            for n in ET.fromstring(xml[xml.index("<hierarchy"):]).iter("node"):
+                x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+                for t in {n.get("text"), n.get("content-desc")} - {"", None}:
+                    if x2 > x1 and y2 > y1:
+                        out.append((t, (x1 + x2) // 2, (y1 + y2) // 2, n.get("package")))
+            return out
+        time.sleep(1)
+    return []
+
+
+def texts():
+    return [t for t, *_ in nodes()]
+
+
+def find(label, exact):
+    for t, x, y, _ in nodes():
+        if t == label or not exact and label in t:
+            return x, y
+    return None
+
+
+def alive(step):
+    if crashes():
+        fail(f"crash at “{step}”")
+    if not sh(f"pidof {APP}").strip():
+        fail(f"the app is gone at “{step}”")
+
+
+def see(label, wait=20, exact=False):
+    end = time.time() + wait * SLOW
+    while time.time() < end:
+        at = find(label, exact)
+        if at:
+            return at
+        alive(label)
+    fail(f"“{label}” did not appear")
+
+
+def size():
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    return w, h
+
+
+def tap(label, exact=True, wait=20, scroll=False):
+    """Taps what says [label]; with [scroll], looks for it further down, then further up."""
+    global count
+    if scroll:
+        w, h = size()
+        for a, b in [(0, 0)] + [(0.7, 0.35)] * 6 + [(0.35, 0.7)] * 7:
+            if a:
+                sh(f"input swipe {w // 2} {int(h * a)} {w // 2} {int(h * b)} 400")
+            at = find(label, exact)
+            if at and at[1] < h * 0.86:
+                break
+        else:
+            fail(f"“{label}” not found")
+    else:
+        at = see(label, wait, exact)
+    sh(f"input tap {at[0]} {at[1]}")
+    count += 1
+    time.sleep(0.5 * SLOW)
+    alive(label)
+
+
+def back():
+    sh("input keyevent BACK")
+    time.sleep(0.5 * SLOW)
+
+
+def shot(name):
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+        with open(f"{shots}/{name}.png", "wb") as f:
+            f.write(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def step(what):
+    print(f"{time.time() - start:6.0f} s  {what}", flush=True)
+
+
+def launch():
+    sh(f"am start -W -n {APP}/.MainActivity")
+
+
+adb("install", "-r", "-g", sys.argv[1], check=True)
+sh(f"pm clear {APP}; logcat -c; logcat -b crash -c; settings put system accelerometer_rotation 0; settings put system user_rotation 0")
+
+step("first start")
+launch()
+see("Start here", 60)
+shot("1-first-start")
+tap("Try a demo car")
+see("P0301", 90)
+see("ABS / ESC", 60)
+shot("2-car")
+
+step("car page")
+tap("P0301")
+see("FREEZE FRAME")
+tap("Close")
+tap("Car details")
+see("‹ Car")
+tap("‹ Car")
+
+step("report and PDF")
+tap("Report")
+see("codes in", 120)
+shot("3-report")
+tap("Share PDF", wait=60)
+time.sleep(6 * SLOW)
+alive("Share PDF")
+launch()
+see("Share PDF", 40)
+tap("‹ Car")
+
+step("live values")
+tap("Live")
+see("RPM", 60)
+tap("Large")
+see("Reset min/max")
+shot("4-live")
+tap("List")
+
+step("every tool")
+TOOLS = [
+    "Misfire", "Fuel trims", "Catalyst / O2", "Sensors", "Warm-up", "Readiness", "Monitor tests", "Wheel sensor", "Wheel speeds",
+    "Battery", "Turbo pull", "Track", "Capture", "Custom PIDs", "Value finder", "CAN explorer", "Terminal", "Adapter check", "Link speed",
+]
+for t in TOOLS:
+    tap("Tools")
+    if not find(t, True) and (find("✕ Cancel", True) or find("Cancel", False)):
+        back()
+    tap(t, scroll=True)
+    time.sleep(2 * SLOW)
+    alive(t)
+    print(f"          {t}: {' | '.join(x for x in texts() if x not in ('Car', 'Live', 'Tools', 'Logs'))[:150]}", flush=True)
+    back()
+    time.sleep(1 * SLOW)
+    alive(f"leaving {t}")
+shot("5-tools")
+
+step("logs, connection page, units")
+tap("Logs")
+see("OBD_", 30)
+tap("Demo", exact=False)
+see("Units", 30)
+tap("US")
+tap("Metric")
+back()
+
+step("on its side, in the background, and started again by the system")
+tap("Car")
+for r in (1, 0):
+    sh(f"settings put system user_rotation {r}")
+    time.sleep(3 * SLOW)
+    alive("rotation")
+see("P0301", 60)
+sh("input keyevent HOME")
+time.sleep(2 * SLOW)
+alive("background")
+launch()
+see("P0301", 60)
+sh("input keyevent HOME")
+time.sleep(2 * SLOW)
+sh(f"am kill {APP}")
+time.sleep(1 * SLOW)
+launch()
+see("Car", 60, exact=True)
+time.sleep(2 * SLOW)
+alive("start after the system ended it")
+shot("6-again")
+
+print(f"OK: {count} taps, no crash, {time.time() - start:.0f} s")

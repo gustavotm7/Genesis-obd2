@@ -60,7 +60,9 @@ class FixtureAcceptanceTest {
         // its own method gives 0.9996. See testdata/APP_RESULTS.md.)
         assertEquals(summary(r), 0.999, r.rlRrStraight!!, 0.002)
         assertEquals(summary(r), 0.999, r.flFrStraight!!, 0.0015)
-        assertEquals(126.0, r.maxKmh, 4.0)
+        // The script says 126, from short windows: frames arrive unevenly over Bluetooth. The car sends one every
+        // 20 ms, and counting frames instead of trusting their arrival gives 117 to 119.
+        assertEquals(118.0, r.maxKmh, 2.0)
         assertEquals(3, res.events.count { it.type == EventType.FAULT_ONSET })
     }
 
@@ -76,6 +78,6 @@ class FixtureAcceptanceTest {
         assertEquals(0, r.deviations)
         assertEquals(summary(r), 0.9997, r.rlRrStraight!!, 0.0015)
         assertEquals(summary(r), 0.999, r.flFrStraight!!, 0.0015)
-        assertEquals(86.0, r.maxKmh, 4.0)
+        assertEquals(85.0, r.maxKmh, 2.0)
     }
 }

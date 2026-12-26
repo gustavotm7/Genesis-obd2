@@ -209,8 +209,9 @@ class DriveReportBuilder(
 
         s.speeds?.let { sp ->
             val healthy = (0 until 4).filter { !det.latched(it) }
-            if (healthy.isNotEmpty()) maxKmh = max(maxKmh, healthy.maxOf { sp[it] })
             val avg = if (healthy.isEmpty()) 0.0 else healthy.map { sp[it] }.average()
+            // The car's speed, not one wheel's, and over 2 s: frames arrive unevenly, which exaggerates a short window.
+            s.longSpeeds?.let { l -> if (healthy.isNotEmpty()) maxKmh = max(maxKmh, healthy.map { l[it] }.average()) }
             if (avg > 0.5 && avg < lowSpeedKmh) {
                 if (lowStart < 0) { lowStart = s.tMs; lowCounted = false }
                 if (!lowCounted && s.tMs - lowStart >= 1000) { lowSegments++; lowCounted = true }

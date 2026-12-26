@@ -94,7 +94,6 @@ class DemoTransport(
     // Wheel pulse simulation (front 46 teeth, rear 47, 2.00 m circumference). The counters run
     // on real time, also between monitor windows, like a car that keeps driving.
     private val counters = doubleArrayOf(0xF0.toDouble(), 0x09.toDouble(), 0x33.toDouble(), 0xCD.toDouble())
-    private var byte8 = 0xF9
     private val t0 = System.nanoTime()
     private var lastWheelNs = 0L
     private var owedRl = 0.0 // RL pulses held back to simulate a one-frame stall
@@ -116,6 +115,10 @@ class DemoTransport(
 
     /** The made-up output of the demo ESC, for tests of the procedure player. */
     val demoOutputOn: Boolean get() = synchronized(lock) { escTimeout(); escOutput }
+
+    /** How often the codes of an OBD-II ECU were cleared. */
+    @Volatile var clears = 0
+        private set
 
     /** Tests: the link drops as soon as this command arrives. */
     @Volatile var cutLinkOn: String? = null
@@ -159,6 +162,15 @@ class DemoTransport(
         incoming.close()
     }
 
+    /** Tests: the supply drops for a moment. The adapter forgets its settings and what it was sent, and says its name. */
+    fun restart() = synchronized(lock) {
+        monitorJob?.let { stopMonitor() }
+        input.setLength(0)
+        lastLine = ""
+        defaults()
+        emit("${eol()}${eol()}ELM327 v1.5${eol()}${eol()}>")
+    }
+
     // ------------------------------------------------------------------ input handling
 
     private fun onChar(c: Char) {
@@ -173,7 +185,7 @@ class DemoTransport(
             '\r' -> {
                 val line = input.toString()
                 input.setLength(0)
-                if (echo) emit(line + "\r")
+                if (echo) emit("\r")
                 val cmd = (if (line.isBlank()) lastLine else line).filterNot { it.isWhitespace() }.uppercase()
                 lastLine = cmd
                 if (cmd == cutLinkOn) {
@@ -184,7 +196,10 @@ class DemoTransport(
                 respondLater(cmd)
             }
             '\n', ' ' -> Unit
-            else -> input.append(c)
+            else -> {
+                input.append(c)
+                if (echo) emit(c.toString()) // as it comes in, not only after the CR
+            }
         }
     }
 
@@ -465,7 +480,7 @@ class DemoTransport(
             req == listOf(0x03) -> listOf(0x43, engineStored.size) + engineStored.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x07) -> listOf(0x47, enginePending.size) + enginePending.flatMap { listOf(it shr 8, it and 0xFF) }
             req == listOf(0x0A) -> listOf(0x4A, 0x00)
-            req == listOf(0x04) -> { engineStored.clear(); enginePending.clear(); clearedKm = 0; listOf(0x44) }
+            req == listOf(0x04) -> { clears++; engineStored.clear(); enginePending.clear(); clearedKm = 0; listOf(0x44) }
             // Freeze frame: stored by the first stored code, values as at idle.
             req.size == 3 && req[0] == 0x02 && req[2] != 0 -> null // only frame 0 is kept
             req.size == 3 && req[0] == 0x02 && req[1] == 0x02 ->
@@ -752,9 +767,8 @@ class DemoTransport(
             owedRl = 0.0
         }
         counters[3] += rev * 94 * (1 - k)
-        byte8 = (byte8 + 0x11) and 0xFF
         val c = counters.map { it.toLong().toInt() and 0xFF }
-        return frameText("4B1", c + listOf(0, 0, 0, byte8))
+        return frameText("4B1", c + listOf(0, 0, 0, c.sum() and 0xFF))
     }
 
     private var aliveCounter = 0

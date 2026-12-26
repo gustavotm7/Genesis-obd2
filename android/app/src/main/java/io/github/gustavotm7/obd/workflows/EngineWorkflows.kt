@@ -1,5 +1,6 @@
 package io.github.gustavotm7.obd.workflows
 
+import io.github.gustavotm7.obd.elm.AdapterRestartedException
 import io.github.gustavotm7.obd.obd.ObdService
 import io.github.gustavotm7.obd.util.differenceShown
 import io.github.gustavotm7.obd.util.shown
@@ -84,7 +85,8 @@ class BatteryWorkflow(private val obd: ObdService) :
         try {
             await(
                 sample = {
-                    val v = obd.voltage()
+                    // The dip can restart a cheap adapter, even several times: then this reading is missing, not the link.
+                    val v = try { obd.voltage() } catch (_: AdapterRestartedException) { null }
                     if (v != null && v < low) low = v
                     if (low < rest - DIP) dippedAt = dippedAt ?: System.nanoTime()
                     // With a dead alternator the voltage never rises: ask the engine instead.
@@ -102,7 +104,6 @@ class BatteryWorkflow(private val obd: ObdService) :
         } catch (_: IOException) {
             return low.takeIf { dippedAt != null } to true
         }
-        // The dip can restart a cheap adapter, which then has forgotten its settings.
         obd.setUpAgain()
         return low.takeIf { dippedAt != null } to false
     }

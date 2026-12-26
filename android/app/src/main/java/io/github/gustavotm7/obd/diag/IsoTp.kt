@@ -85,22 +85,27 @@ object IsoTp {
         return clean.firstNotNullOfOrNull { bytes(it) }
     }
 
-    /** One message from its frames: the first byte is the length, or the kind and number of the frame. */
+    /**
+     * One message from its frames: the first byte is the length, or the kind and number of the frame. A
+     * frame is filled up to 8 bytes, or ends exactly with the data: any other length is damage.
+     */
     private fun fromPci(frames: List<List<Int>>): List<Int>? {
         val first = frames.first()
         return when (first[0] shr 4) {
-            0 -> (first[0] and 0x0F).let { len -> if (len in 1..7 && first.size > len) first.subList(1, 1 + len) else null }
+            0 -> (first[0] and 0x0F).let { len ->
+                if (len in 1..7 && (first.size == 8 || first.size == len + 1) && frames.all { it == first }) first.subList(1, 1 + len) else null
+            }
             1 -> {
                 if (first.size != 8) return null
                 val len = ((first[0] and 0x0F) shl 8) or first[1]
                 val data = first.drop(2).toMutableList()
                 var n = 1
                 for (f in frames.drop(1)) {
-                    if (data.size >= len) break
+                    if (data.size >= len) return null // more than there can be
                     if (f[0] != 0x20 or (n and 0x0F)) return null // one is missing, or came twice
+                    if (f.size != 8 && f.size - 1 != len - data.size) return null
                     data += f.drop(1)
                     n++
-                    if (f.size < 8 && data.size < len) return null
                 }
                 data.take(len).takeIf { it.size == len }
             }

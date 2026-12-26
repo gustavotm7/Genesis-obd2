@@ -30,6 +30,8 @@ data class InspectionData(
     val batteryV: Double? = null,
     /** Mode 06 / 09 results: failing monitor tests, ignition count, calibration. */
     val monitors: MonitorTests.Report? = null,
+    /** They were asked for, and the replies could not be read. */
+    val monitorsUnread: Boolean = false,
     /** Includes the engine ECU's own odometer (PID A6, cars from about 2019). */
     val info: VehicleInfo? = null,
     /** Codes cleared with this app, and what became of them. */
@@ -187,7 +189,7 @@ object Inspection {
     }
 
     private fun monitors(d: InspectionData): List<Finding> {
-        val m = d.monitors ?: return emptyList()
+        val m = d.monitors ?: return if (d.monitorsUnread) listOf(Finding(Severity.WARN, "The ECU's own test results could not be read")) else emptyList()
         val out = mutableListOf<Finding>()
         m.failed.forEach { out += Finding(Severity.BAD, "Monitor test failing: ${it.midName}", it.limits()) }
         m.close.forEach { out += Finding(Severity.WARN, "Close to its limit: ${it.midName}", it.limits() + ". May set a code soon.") }

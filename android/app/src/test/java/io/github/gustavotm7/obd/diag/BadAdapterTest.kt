@@ -70,7 +70,9 @@ class BadAdapterTest {
             ask("live") { obd.readLive(listOf(0x0C, 0x05, 0x0F, 0x0B, 0x42)).takeIf { it.isNotEmpty() }?.mapValues { it.value.value } }
             ask("facts") { obd.vehicleInfo() }
             ask("supported") { obd.supportedPids().takeIf { it.isNotEmpty() } }
-            ask("tests") { obd.monitorReport().tests.map { it.toString() }.takeIf { it.isNotEmpty() } }
+            ask("tests") { obd.monitorReport().let { it.tests + it.o2 }.map { it.toString() } }
+            ask("misfires") { obd.misfireCounts().map { it.toString() } }
+            ask("since the last clear") { obd.readFacts(listOf(0x21, 0x30, 0x31, 0x4D, 0x4E)).map { (pid, v) -> pid to v.value } }
         } finally {
             session.disconnect()
             scope.cancel()
@@ -87,7 +89,7 @@ class BadAdapterTest {
             value == null || value == really -> null
             // Some of several values: fine, as long as they are right.
             value is Map<*, *> && really is Map<*, *> && value.all { really[it.key] == it.value } -> null
-            what == "tests" && (value as List<*>).all { it in really as List<*> } -> null
+            value is Collection<*> && really is Collection<*> -> "$what: said also ${value - really.toSet()}, not ${really - value.toSet()}"
             else -> "$what: said $value, really $really"
         }
     } + truth.keys.filter { it.startsWith("codes of") && it !in said }.filter {
@@ -103,8 +105,10 @@ class BadAdapterTest {
                 val truth = async { read(demo(car), car) }
                 (1L..seeds).map { seed ->
                     async {
-                        val link = BadLink(demo(car), fault, oneIn, seed)
+                        val demo = demo(car)
+                        val link = BadLink(demo, fault, oneIn, seed)
                         val said = read(link, car)
+                        assertEquals("$car $fault $seed: codes cleared without being asked to", 0, demo.clears)
                         Triple("$car seed $seed", link.count, lies(truth.await(), said) to said.count { it.value == null })
                     }
                 }

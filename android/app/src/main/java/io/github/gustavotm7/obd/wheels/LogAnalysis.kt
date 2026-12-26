@@ -22,12 +22,12 @@ object LogAnalysis {
         val det = FaultDetector()
         val report = DriveReportBuilder(frames.firstOrNull()?.tMs ?: 0, calc)
         val events = ArrayList<WheelEvent>()
+        val check = FrameCheck(cfg)
         val clears = clearTimesMs.sorted()
         var ci = 0
         for (f in frames) {
-            if (f.data.size <= cfg.byteIndex.max()) continue
+            val counts = check.counts(f.data) ?: continue
             while (ci < clears.size && clears[ci] <= f.tMs) det.lastClearMs = clears[ci++]
-            val counts = IntArray(4) { f.data[cfg.byteIndex[it]] }
             val step = calc.onFrame(f.tMs, counts)
             val e = det.onStep(step, f.tMs, f.raw)
             report.onStep(step, e, det)

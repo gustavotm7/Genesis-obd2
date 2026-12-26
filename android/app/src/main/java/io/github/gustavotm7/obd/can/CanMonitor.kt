@@ -75,11 +75,12 @@ class CanMonitor(
             val other = mutableListOf<String>()
             val lines = LineBuffer { line ->
                 val f = ElmParser.parseFrame(line)
-                if (f != null) {
+                // A damaged line can look like a frame with another ID.
+                if (f != null && f.id.length == id.length && f.id.indices.all { id[it] == 'X' || id[it] == f.id[it] }) {
                     frames++
                     logger.log(Source.CAN, id = f.id, name = "frame", rawHex = f.rawData)
                     onFrame(f, clock())
-                } else {
+                } else if (f == null) {
                     other += line
                 }
             }

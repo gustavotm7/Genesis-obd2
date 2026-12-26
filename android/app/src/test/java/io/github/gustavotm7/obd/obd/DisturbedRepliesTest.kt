@@ -29,6 +29,13 @@ import org.junit.Test
 class DisturbedRepliesTest {
     /** Answers each command with the next of its replies; the last one again and again. */
     private class Script(private val replies: Map<String, List<String?>>) : Transport {
+        /** Repeats what it gets, as it gets it, if it was told to (ATE1). */
+        @Volatile var canEcho = true
+        private var echo = false
+        private var line = ""
+
+        /** Changes what arrives at the adapter, once. */
+        @Volatile var damage: ((String) -> String)? = null
         override val label = "Script"
         override val details = ""
         override val state = MutableStateFlow(LinkState.CONNECTED)
@@ -41,8 +48,16 @@ class DisturbedRepliesTest {
         override suspend fun connect() = Unit
         override suspend fun close() { state.value = LinkState.DISCONNECTED }
         override suspend fun write(bytes: ByteArray) {
-            val cmd = String(bytes).trim()
-            if (cmd == "X" || hung) return
+            var text = String(bytes)
+            if (text == "X" || hung) return
+            damage?.let { d -> d(text).takeIf { it != text }?.let { text = it; damage = null } }
+            if (echo) incoming.send(text.toByteArray())
+            line += text
+            if ('\r' !in line) return
+            val cmd = line.trim()
+            line = ""
+            if (cmd == "ATE0") echo = false
+            if (cmd == "ATE1") echo = canEcho
             val n = sent.count { it == cmd }
             sent += cmd
             val r = replies[cmd]?.let { it.getOrElse(n) { _ -> it.last() } } ?: if (cmd.startsWith("AT")) "OK" else "NO DATA"
@@ -141,6 +156,45 @@ class DisturbedRepliesTest {
         t.incoming.send("ELM327 v1.5\r\r>".toByteArray())
         assertEquals("7E8 04 41 0C 0C 80", s.command("010C").text)
         assertFalse("ATE0" in t.sent)
+    }
+
+    private val supported = arrayOf("0100" to listOf("7E8 06 41 00 80 00 00 01"), "0120" to listOf("7E8 06 41 20 80 00 00 01"), "0140" to listOf("7E8 06 41 40 40 00 00 00"))
+
+    /** "0140" without its 1 is "040", which an ELM327 takes for mode 04: it would erase the codes. */
+    @Test fun aLostCharacterNeverClearsTheCodes() {
+        for (i in 0..3) with(can, *supported) { obd, t, _ ->
+            t.damage = { text -> if (text.startsWith("0140")) text.removeRange(i, i + 1) else text }
+            assertTrue("a value of the last list", 0x42 in obd.supportedPids())
+            assertNull("the damage happened", t.damage)
+            // "040ZZ" is the damaged one, spoiled so that the adapter answers "?".
+            assertTrue(t.sent.toString(), t.sent.none { Regex("04[0-9A-F]*").matches(it) })
+            assertEquals(1, t.sent.count { it == "0140" })
+        }
+    }
+
+    /** An adapter that does not echo in time still works; it only cannot be checked. */
+    @Test fun withoutEcho() = with(can, *supported, "0142" to listOf("7E8 04 41 42 30 70")) { obd, t, s ->
+        t.canEcho = false
+        assertTrue(0x42 in obd.supportedPids())
+        val tries = t.sent.count { it == "ATE1" }
+        assertTrue(s.command("0142").ok)
+        assertEquals("not tried again", tries, t.sent.count { it == "ATE1" })
+    }
+
+    @Test fun commandsNextToClearing() {
+        for (c in listOf("0140", "0142", "0142440C", "0641", "014D1", "024200", "0940")) assertTrue(c, ElmSession.oneSlipFromClearing(c))
+        for (c in listOf("04", "0100", "0104", "010C42", "0904", "03", "ATST04", "3E00", "22F190", "0A")) assertFalse(c, ElmSession.oneSlipFromClearing(c))
+        // Whatever the app reads: no single lost character may leave "04" without a check of the echo.
+        for (mode in listOf("01", "02", "05", "06", "09")) for (pid in 0..255) for (end in listOf("", "00", "1", "0C0D")) {
+            val c = mode + "%02X".format(pid) + end
+            if (c.indices.any { Regex("04[0-9A-F]?").matches(c.removeRange(it, it + 1)) }) assertTrue(c, ElmSession.oneSlipFromClearing(c))
+        }
+    }
+
+    /** A stream of values does not wait for echoes: such a value is not asked for first. */
+    @Test fun liveValuesNeedNoCheck() = with(can, "0100" to listOf("7E8 06 41 00 80 00 00 00"), "010C42" to listOf("7E8 07 41 0C 0C 80 42 30 70"), "010C421" to listOf("7E8 07 41 0C 0C 80 42 30 70")) { obd, t, _ ->
+        assertEquals(setOf(0x42, 0x0C), obd.readLive(listOf(0x42, 0x0C)).keys)
+        assertFalse("ATE1" in t.sent)
     }
 
     /** A hung adapter ends the connection instead of a timeout for every further command. */

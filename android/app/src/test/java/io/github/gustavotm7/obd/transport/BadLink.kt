@@ -52,6 +52,9 @@ class BadLink(private val demo: DemoTransport, private val fault: Fault, private
     /** The adapter works well from now on. */
     @Volatile var healed = false
 
+    /** A command was sent without its CR: the echo is wanted before the prompt. */
+    @Volatile private var typing = false
+
     private fun hit() = !healed && random.nextInt(oneIn) == 0
 
     override suspend fun connect() {
@@ -60,6 +63,10 @@ class BadLink(private val demo: DemoTransport, private val fault: Fault, private
             val reply = StringBuilder()
             for (piece in demo.incoming) {
                 reply.append(String(piece, Charsets.ISO_8859_1))
+                if (typing && '>' !in reply) {
+                    incoming.send(reply.toString().toByteArray(Charsets.ISO_8859_1))
+                    reply.setLength(0)
+                }
                 while (true) {
                     val end = reply.indexOf(">")
                     if (end < 0) break
@@ -102,12 +109,13 @@ class BadLink(private val demo: DemoTransport, private val fault: Fault, private
 
     override suspend fun write(bytes: ByteArray) {
         val text = String(bytes, Charsets.ISO_8859_1)
+        typing = text.length > 1 && '\r' !in text
         val hit = (fault == Fault.LOST_IN_COMMAND || fault == Fault.RESTART) && text.length > 1 && hit()
         if (hit) count++
+        if (hit && fault == Fault.RESTART) return demo.restart()
         demo.write(
             when {
                 !hit -> bytes
-                fault == Fault.RESTART -> "ATZ\r".toByteArray()
                 else -> random.nextInt(text.length - 1).let { text.removeRange(it, it + 1) }.toByteArray(Charsets.ISO_8859_1)
             },
         )

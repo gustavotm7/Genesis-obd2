@@ -12,7 +12,7 @@ from `genesis_highway_abs_events.csv`. Expected values are from `README.md` (`an
 | Stalls / deviation alarms | — | **0 / 0** | — | **0 / 0** |
 | RL/RR on straights while alive | ~0.998 | **0.9998** (see below) | ~0.9997 | **0.9997** |
 | FL/FR on straights while alive | ~0.999 | **0.9988** | ~0.999 | **0.9989** |
-| Max speed | ~126 km/h | **129 km/h** | ~86 km/h | **89 km/h** |
+| Max speed | ~118 km/h | **119 km/h** | ~85 km/h | **85 km/h** |
 
 ## What the fixtures showed
 

@@ -54,7 +54,7 @@ object ElmParser {
     const val PROMPT = '>'
 
     private val SPLIT = Regex("[\r\n]+")
-    private val FRAME_SPACED = Regex("^([0-9A-F]{3})\\s+((?:[0-9A-F]{2}\\s*){1,8})$", RegexOption.IGNORE_CASE)
+    private val FRAME_SPACED = Regex("^([0-9A-F]{3})\\s+([0-9A-F]{2}(?:\\s+[0-9A-F]{2}){0,7})$", RegexOption.IGNORE_CASE)
     private val FRAME_PACKED = Regex("^([0-9A-F]{3})((?:[0-9A-F]{2}){1,8})$", RegexOption.IGNORE_CASE)
 
     /**
@@ -87,7 +87,10 @@ object ElmParser {
     /** Upper-case without spaces: "at sh 7d1" -> "ATSH7D1". */
     fun normalise(command: String): String = command.filterNot { it.isWhitespace() }.uppercase()
 
-    /** Parses a monitored frame line (headers on, spaces on or off). Returns null for anything else. */
+    /**
+     * Parses a monitored frame line (headers on, spaces on or off). Returns null for anything else, also
+     * for a line in which a space or a digit is missing.
+     */
     fun parseFrame(line: String): CanFrame? {
         val clean = line.substringBefore('<').trim()
         val m = FRAME_SPACED.matchEntire(clean) ?: FRAME_PACKED.matchEntire(clean) ?: return null

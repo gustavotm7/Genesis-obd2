@@ -42,7 +42,8 @@ monitor, custom PIDs, terminal) stays in the app but does not hold up a release.
 A build goes to testers only when all of these hold:
 
 - Unit, demo-car and screen tests pass, and lint has no errors (CI, every push).
-- The **release** build (not only the debug one) has been through the 10-minute check below on a phone.
+- The **release** build (not only the debug one) has been through the 10-minute check below on a phone. The part
+  without a car is done by the [tour](../android/README.md) on every push, on Android 8 and 14.
 - No open bug where the app says something false about a car. These block a release; missing
   features and looks do not.
 

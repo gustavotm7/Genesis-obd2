@@ -33,7 +33,7 @@ def sh(cmd):
 
 def fail(why):
     print(f"FAILED: {why}\n--- on the screen: {' | '.join(texts())[:1500]}\n--- crash log:\n{crashes() or 'none'}")
-    print("--- last lines of the app:\n" + "\n".join(sh(f"logcat -d -t 300 --pid=$(pidof {APP})").splitlines()[-40:]))
+    print("--- last lines of the app:\n" + "\n".join(sh(f"logcat -d -t 300 --pid=$(pidof {APP}) | grep -v 'zygote\\|EGL\\|OpenGL\\|GC freed'").splitlines()[-25:]))
     shot("failed")
     sys.exit(1)
 
@@ -128,6 +128,26 @@ def back():
     time.sleep(0.5 * SLOW)
 
 
+def answer_android():
+    """Says yes to Android's own questions (permissions, Bluetooth), which lie over the app."""
+    for _ in range(6):
+        if APP in sh("dumpsys window | grep mCurrentFocus"):
+            return
+        on_top = [n for n in nodes() if n[3] not in (APP, "com.android.systemui")]
+        if not on_top:
+            return
+        print("          Android asks: " + " | ".join(t for t, *_ in on_top)[:160], flush=True)
+        for yes in ("while using the app", "allow", "yes", "ok"):
+            at = next(((x, y) for t, x, y, _ in on_top if t.lower() == yes), None)
+            if at:
+                sh(f"input tap {at[0]} {at[1]}")
+                break
+        else:
+            sh("input keyevent BACK")
+        time.sleep(2 * SLOW)
+        alive("Android's questions")
+
+
 def shot(name):
     if shots:
         os.makedirs(shots, exist_ok=True)
@@ -187,11 +207,8 @@ press(TAB["Tools"], "from Live to Tools")
 step("another car, connected by hand")
 tap("Demo", exact=False)
 tap("Disconnect", scroll=True)
-time.sleep(2 * SLOW)
-for _ in range(3):  # Android may ask to switch Bluetooth on
-    if any(p == APP for *_, p in nodes()):
-        break
-    back()
+time.sleep(3 * SLOW)
+answer_android()
 tap("Without a car", exact=False, scroll=True)
 tap("Demo: Genesis Coupe", scroll=True)
 see("2014 Genesis", 60)
@@ -209,6 +226,7 @@ for t in TOOLS:
     tap(t, scroll=True)
     time.sleep(3 * SLOW)
     alive(t)
+    answer_android()
     shot("tool-" + re.sub(r"\W+", "-", t.lower()))
     print(f"          {t}", flush=True)
     # Once closes the page; with a keyboard open, twice.
@@ -222,6 +240,10 @@ for t in TOOLS:
 
 step("wheel speeds with the screen off")
 tap("Wheel speeds", scroll=True)
+time.sleep(2 * SLOW)
+# After a drive with a fault it shows that result, and starts again only when told to.
+if find("Start", True):
+    tap("Start")
 time.sleep(4 * SLOW)
 service = sh(f"dumpsys activity services {APP}")
 if "WheelService" not in service or "isForeground=true" not in service:

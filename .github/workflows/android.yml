@@ -90,37 +90,6 @@ jobs:
           # The app was called Genesis OBD before; drop the old file so only one APK is offered.
           gh release delete-asset android-debug GenesisOBD-debug.apk -y 2>/dev/null || true
 
-      # On main, also a release build (R8-optimised, about 3 MB) signed with the release key, if
-      # the key is set up as repository secrets (see android/README.md, "Release build"). The key
-      # file only exists on the runner for this step.
-      - name: Release build (signed)
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          if [ -z "$RELEASE_KEYSTORE_B64" ]; then
-            echo "::notice::No release key in the repository secrets: release build skipped. See android/README.md."
-            exit 0
-          fi
-          export RELEASE_KEYSTORE="$RUNNER_TEMP/release.keystore"
-          echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
-          ./gradlew --no-daemon assembleRelease bundleRelease
-          rm -f "$RELEASE_KEYSTORE"
-          mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/OBDBench.apk
-          cp app/build/outputs/bundle/release/app-release.aab out/OBDBench.aab
-          NOTES="$(printf '<img src="https://github.com/%s/raw/main/docs/logo.png" width="96" alt="OBD Bench">\n\n**OBD Bench** release build %s from %s, signed with the release key. Install OBDBench.apk (it cannot install over the debug build: uninstall that first). OBDBench.aab is the bundle for the Play Store.\n\nNew here? Read the [tester guide](https://github.com/%s/blob/main/docs/tester_guide.md).' "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY")"
-          if gh release view android-release >/dev/null 2>&1; then
-            gh release edit android-release --title "OBD Bench (latest release build)" --notes "$NOTES"
-          else
-            gh release create android-release --target "$GITHUB_SHA" --title "OBD Bench (latest release build)" --notes "$NOTES"
-          fi
-          gh release upload android-release out/OBDBench.apk out/OBDBench.aab --clobber
-
   # The release build is shrunk by R8, which no unit test sees. This taps through it with the demo
   # car, on the oldest Android the app supports and on a current one, and fails at the first crash.
   tour:
@@ -188,3 +157,52 @@ jobs:
           name: tour-${{ matrix.api }}-${{ github.run_number }}
           path: ${{ runner.temp }}/shots
           if-no-files-found: ignore
+
+  # On main, also a release build (R8-optimised, about 3 MB) signed with the release key, if the key
+  # is set up as repository secrets (see android/README.md, "Release build"). Only after the tests
+  # and the tours: this is what testers install. The key file only exists on the runner for one step.
+  release:
+    needs: [build, tour]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Release build (signed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ]; then
+            echo "::notice::No release key in the repository secrets: release build skipped. See android/README.md."
+            exit 0
+          fi
+          export RELEASE_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RELEASE_KEYSTORE"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease bundleRelease
+          rm -f "$RELEASE_KEYSTORE"
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/OBDBench.apk
+          cp app/build/outputs/bundle/release/app-release.aab out/OBDBench.aab
+          NOTES="$(printf '<img src="https://github.com/%s/raw/main/docs/logo.png" width="96" alt="OBD Bench">\n\n**OBD Bench** release build %s from %s, signed with the release key. Install OBDBench.apk (it cannot install over the debug build: uninstall that first). OBDBench.aab is the bundle for the Play Store.\n\nNew here? Read the [tester guide](https://github.com/%s/blob/main/docs/tester_guide.md).' "$GITHUB_REPOSITORY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY")"
+          if gh release view android-release >/dev/null 2>&1; then
+            gh release edit android-release --title "OBD Bench (latest release build)" --notes "$NOTES"
+          else
+            gh release create android-release --target "$GITHUB_SHA" --title "OBD Bench (latest release build)" --notes "$NOTES"
+          fi
+          gh release upload android-release out/OBDBench.apk out/OBDBench.aab --clobber

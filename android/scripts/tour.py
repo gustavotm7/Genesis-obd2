@@ -160,7 +160,7 @@ RIGHT = see("Report", exact=True)  # the last button of the bar at the bottom, o
 step("car page")
 tap("P0301")
 see("FREEZE FRAME")
-tap("Close")
+back()
 tap("Car details")
 see("‹ Car")
 tap("‹ Car")
@@ -195,16 +195,21 @@ for t in TOOLS:
     alive(t)
     shot("tool-" + re.sub(r"\W+", "-", t.lower()))
     print(f"          {t}", flush=True)
-    back()
-    alive(f"leaving {t}")
+    # Once closes the page; with a keyboard open, twice.
+    for _ in range(3):
+        back()
+        alive(f"leaving {t}")
+        if sum(x in TOOLS for x in texts()) >= 3:
+            break
+    else:
+        fail(f"no way back from {t}")
 
 step("logs, connection page, units")
 press(TAB["Logs"], "Logs")
 see("OBD_", 30)
 tap("Demo", exact=False)
-see("Units", 30)
-tap("US")
-tap("Metric")
+tap("US", scroll=True)
+tap("Metric", scroll=True)
 back()
 
 step("on its side, in the background, and started again by the system")

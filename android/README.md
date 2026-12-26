@@ -139,6 +139,18 @@ app/src/main/java/io/github/gustavotm7/obd/
 
 ## Changelog
 
+### Other adapters
+
+Cheap adapters differ: some lack commands and answer "?", some print their replies in another way. Simulated now
+(`OtherAdapterTest`): seven ways to print, and adapters without `ATDPN`, `ATCRA`, `ATAT` / `ATST` or long replies.
+
+- **Without `ATDPN`** the app said "the car does not answer", although it had. Now it finds the protocol by trying the few
+  that fit the look of the reply.
+- **Without `ATCRA`** ABS, airbag and the others were missing, as if the car had none. Now the page and the report say that
+  this adapter cannot reach them. Cars with 29-bit addresses, such as many Hondas, are read all the same.
+- **The report on an old car** (K-line) or with such an adapter no longer says "No codes" with a green tick. It says that
+  only the engine was read.
+
 ### No false conclusions with bad adapters either
 
 The bad adapter again, now for what the app concludes: wheel faults, guided tests, the report.

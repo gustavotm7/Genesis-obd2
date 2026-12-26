@@ -22,6 +22,8 @@ data class InspectionData(
     /** Odometer typed in from the dash, km. */
     val dashKm: Int? = null,
     val ecus: List<Ecu> = emptyList(),
+    /** Why only the engine and what answers with it could be read: an old car, or an adapter that cannot do more. */
+    val onlyEngine: String? = null,
     val readiness: Readiness? = null,
     val distanceSinceClearKm: Int? = null,
     val warmupsSinceClear: Int? = null,
@@ -60,19 +62,22 @@ object Inspection {
                 d.withCodes.joinToString("; ") { e -> "${e.name}: ${e.codes.joinToString { it.dtc.code }}" },
             )
             read == 0 -> Finding(Severity.WARN, "No ECU could be read")
-            d.unread.isNotEmpty() -> Finding(Severity.WARN, "No codes found, but not everything could be read")
+            d.unread.isNotEmpty() || d.onlyEngine != null -> Finding(Severity.WARN, "No codes found, but not everything could be read")
             else -> Finding(Severity.OK, "No codes in the ${plural(read, "ECU")} read")
         }
     }
 
     fun evaluate(d: InspectionData): List<Finding> {
         val out = mutableListOf(codes(d))
-        if (d.unread.isNotEmpty()) {
+        // Where only the engine can be reached, that is said once, below.
+        val unread = if (d.onlyEngine == null) d.unread else d.unread.filter { it.obd }
+        if (unread.isNotEmpty()) {
             out += Finding(
-                Severity.WARN, "Could not be read: ${d.unread.joinToString { it.name }}",
+                Severity.WARN, "Could not be read: ${unread.joinToString { it.name }}",
                 "They may have codes. Check that the ignition is on and read them again before deciding.",
             )
         }
+        d.onlyEngine?.let { out += Finding(Severity.WARN, "ABS, airbag and the other ECUs were not read", it) }
         out += sinceClearing(d)
         out += vin(d)
         if (d.readiness?.milOn == true) out += Finding(Severity.BAD, "Check-engine light is on")
@@ -113,7 +118,7 @@ object Inspection {
         val out = mutableListOf<Finding>()
         val onCar = d.vinOnCar?.uppercase()?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() }
         out += when {
-            d.vinEcu == null -> Finding(Severity.WARN, "The engine ECU did not report a VIN")
+            d.vinEcu == null -> Finding(Severity.WARN, "No VIN was read from the engine ECU")
             onCar == null -> Finding(Severity.INFO, "VIN from the engine ECU", d.vinEcu)
             onCar.length != 17 -> Finding(Severity.WARN, "VIN not compared", "The VIN typed in has ${onCar.length} characters instead of 17. Engine ECU: ${d.vinEcu}")
             onCar != d.vinEcu -> Finding(Severity.BAD, "VIN mismatch", "Car: $onCar · engine ECU: ${d.vinEcu}. The ECU may have been swapped.")

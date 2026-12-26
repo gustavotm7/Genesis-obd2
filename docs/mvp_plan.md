@@ -34,6 +34,7 @@ monitor, custom PIDs, terminal) stays in the app but does not hold up a release.
 | No first-run guidance, no crash record, no way to report a problem or delete logs | Testers give up silently | Fixed |
 | Damaged replies from cheap adapters were taken as they came: 93 false statements in a simulation of nine kinds of faults | ABS "no codes" although it had one, ECUs left out | Fixed, and tested on every push |
 | A damaged line looked like a wheel that stands still; one lost character could turn a read into "clear codes" | False wheel faults; codes erased without a yes | Fixed, and tested on every push |
+| An adapter that lacks a command: "the car does not answer", or ABS and airbag missing without a word | Wrong advice; a car called clean after reading the engine only | Fixed: worked around, or said |
 | Tested on one car and one adapter only | The biggest open risk | **The beta is for this** |
 
 ## Release gates
@@ -92,7 +93,8 @@ connect on the first try, cars where the protocol was found, modules found per m
 
 ## Next, in this order
 
-1. Whatever rounds A and B show. Real cars outrank everything below.
+1. Whatever rounds A and B show. Real cars outrank everything below. Round A starts with the
+   [car test](car_test.md), 15 minutes.
 2. ~~Imperial units (mph, °F, psi) and hp, before testers in the US or UK join.~~ Done: Connection → Units.
 3. Translations: move the texts to string resources first; Portuguese is the likely first one.
 4. The gaps to a professional scanner: [`closing_gaps_plan.md`](closing_gaps_plan.md).

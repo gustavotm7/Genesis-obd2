@@ -120,7 +120,7 @@ class ReportController(
         val ecus = diag.ecus(e, s)
         return InspectionData(
             vinEcu = e.vin, vinOnCar = st.vin.ifBlank { diag.plateVin.value.orEmpty() }.ifBlank { null }, dashKm = st.dash.toDoubleOrNull()?.let { valueTyped(it, "km").roundToInt() },
-            ecus = ecus, readiness = e.readiness, info = e.info,
+            ecus = ecus, onlyEngine = s.summary?.takeIf { it.mode == "none" }?.notes?.firstOrNull(), readiness = e.readiness, info = e.info,
             distanceSinceClearKm = st.extra?.distanceSinceClearKm, warmupsSinceClear = st.extra?.warmupsSinceClear, minutesSinceClear = st.extra?.minutesSinceClear,
             distanceWithMilKm = st.extra?.distanceWithMilKm, batteryV = st.extra?.batteryV, monitors = st.extra?.monitors, monitorsUnread = st.extra != null && st.extra.monitors == null,
             cleared = s.cleared?.compare(ecus),

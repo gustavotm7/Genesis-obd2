@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
 import io.github.gustavotm7.obd.elm.AdapterRestartedException
+import io.github.gustavotm7.obd.elm.ElmError
 import io.github.gustavotm7.obd.elm.ElmResponse
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.elm.LinkLostException
@@ -62,6 +63,10 @@ class ModuleClient(
         private var slow = false
         private var from = ""
 
+        /** A command that this adapter does not know, and that is needed to reach the module. */
+        var unknown: String? = null
+            private set
+
         suspend fun setUp(c: String) {
             val r = link.set(c)
             if (!r.isOk) throw IOException("Setup failed: $c → ${r.text}")
@@ -88,7 +93,11 @@ class ModuleClient(
                 setUp(if (a.is29) sw else normal.last { it.startsWith("ATSP") })
                 on29 = a.is29
             }
-            for (c in addressing(a.req, a.resp)) setUp(c)
+            unknown = null
+            for (c in addressing(a.req, a.resp)) {
+                // Without the filter some adapters hear the module all the same, and its reply says who sent it.
+                if (c.startsWith("ATCRA")) { if (link.set(c).error == ElmError.UNKNOWN_COMMAND) unknown = c } else setUp(c)
+            }
             from = a.resp
         }
 
@@ -228,6 +237,7 @@ class ModuleClient(
             }
             if (refused) break
         }
+        unknown?.let { return DiagResult(false, message = "this adapter cannot reach it (it has no ${it.take(5)})", raw = raw) }
         return DiagResult(false, message = "No valid reply. " + refusals.entries.joinToString(" · ") { (service, why) -> "$service: $why" }, raw = raw)
     }
 

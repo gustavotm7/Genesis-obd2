@@ -7,7 +7,8 @@ and is anything it says about your car wrong?**
 
 - **A car with an OBD-II socket:** US cars from 1996; in Europe petrol cars from 2001 and diesels from 2004.
 - **An ELM327-type adapter,** Bluetooth or Wi-Fi. So far only one has been tried, a Veepeak OBDCheck BLE. If yours
-  does not work, that is a useful result too.
+  does not work, that is a useful result too. Some cheap ones, often sold as "v2.1", can read the engine only. The app
+  then says so.
 - **A phone with Android 8 or newer.**
 
 ## Install

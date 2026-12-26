@@ -17,6 +17,7 @@ import io.github.gustavotm7.obd.BuildConfig
 import io.github.gustavotm7.obd.graph
 import io.github.gustavotm7.obd.transport.DemoCar
 import io.github.gustavotm7.obd.transport.DemoTransport
+import io.github.gustavotm7.obd.transport.OtherAdapter
 import io.github.gustavotm7.obd.transport.Transport
 import io.github.gustavotm7.obd.workflows.Ask
 import org.junit.Assert.assertEquals
@@ -153,6 +154,23 @@ class ScreensSmokeTest : ScreenRig() {
         rule.waitForIdle()
         shows("Try again")
         shot("29-silent")
+    }
+
+    /** An adapter that cannot reach ABS and airbag: the page and the report say so, instead of calling the car clean. */
+    @Test fun limitedAdapter() {
+        val adapter = OtherAdapter(DemoTransport(responseDelayMs = 2, startMonitoring = false), Regex("ATCRA.*"))
+        kotlinx.coroutines.runBlocking { rule.activity.application.graph.connect(adapter) }
+        rule.waitUntil(60_000) { idle() }
+        rule.waitForIdle()
+        shows("This adapter cannot reach ABS, airbag and the other ECUs")
+        shot("30-limited")
+        tap("Report")
+        rule.waitUntil(60_000) { vm.reports.state.value.let { it.busy == null && it.extra != null } }
+        rule.waitForIdle()
+        shows("No codes found, but not everything could be read")
+        shows("ABS, airbag and the other ECUs were not read")
+        assertFalse("said once", has("Could not be read: ABS"))
+        shot("31-limited-report")
     }
 
     @Test fun beforeTheFirstScan() {

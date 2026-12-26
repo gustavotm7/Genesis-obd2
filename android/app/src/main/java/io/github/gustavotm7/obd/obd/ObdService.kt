@@ -240,7 +240,8 @@ class ObdService(
             adapter.set("ATSP0")
             r = look()
         }
-        val dpn = adapter.ask("ATDPN") { PROTOCOL.matches(it.text.trim()) }.text.trim().uppercase().let { if (it.length == 2) it.drop(1) else it }
+        val told = adapter.ask("ATDPN") { PROTOCOL.matches(it.text.trim()) }.text.trim().uppercase().let { if (it.length == 2) it.drop(1) else it }
+        val dpn = if (told in PROTOCOLS || r.error != null) told else tryLikeliest(adapter, r) { look() }
         if (dpn !in PROTOCOLS || r.error != null) {
             log("protocol", "not found yet (${r.error?.text ?: dpn})")
             return
@@ -253,6 +254,20 @@ class ObdService(
         detectedConn = session.connectionId
         foundProtocol(dpn)
         log("protocol", "ATSP$dpn ${PROTOCOLS[dpn] ?: ""}".trim() + if (is29) " (29-bit)" else "")
+    }
+
+    /**
+     * For an adapter that does not know ATDPN. The car answered, and the look of its reply leaves only a
+     * few protocols: the first with which it answers again is the one. Empty if none does.
+     */
+    private suspend fun tryLikeliest(adapter: ElmSession.AdapterLink, reply: ElmResponse, look: suspend () -> ElmResponse): String {
+        val id = reply.lines.firstNotNullOfOrNull { IsoTp.frame(it)?.id }
+        for (p in when (id?.length) { 3 -> listOf("6", "8"); 8 -> listOf("7", "9"); else -> listOf("3", "5", "4", "2", "1") }) {
+            adapter.set("ATSP$p")
+            if (look().error == null) return p
+        }
+        adapter.set("ATSP0")
+        return ""
     }
 
     /** The IDs of the OBD-II ECUs that answered since the car was connected. CAN only. */

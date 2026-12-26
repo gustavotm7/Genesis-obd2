@@ -1,6 +1,7 @@
 package io.github.gustavotm7.obd.diag
 
 import io.github.gustavotm7.obd.can.LineBuffer
+import io.github.gustavotm7.obd.elm.ElmError
 import io.github.gustavotm7.obd.elm.ElmParser
 import io.github.gustavotm7.obd.elm.ElmSession
 import io.github.gustavotm7.obd.log.SessionLogger
@@ -102,6 +103,9 @@ class ModuleScanner(
     @Volatile var lastSummary: ScanSummary? = null
         private set
 
+    /** An addressing command that this adapter does not know, met in the running scan. */
+    private var unknown: String? = null
+
     /** The Hyundai ranges: 11-bit request IDs, never a broadcast ID. */
     fun candidates(broadcastIds: Set<String> = emptySet()): List<String> =
         ScanPlan.quick(Brand.HYUNDAI_KIA, broadcastIds, include29 = false).map { it.req }
@@ -125,6 +129,7 @@ class ModuleScanner(
         onModule: (ModuleInfo) -> Unit = {},
     ): List<ModuleInfo> {
         lastSummary = null
+        unknown = null
         // The VIN read comes first: on "any car" it is also what detects the protocol.
         val vin = readVin()
         val (can, is29) = bus()
@@ -160,7 +165,10 @@ class ModuleScanner(
             store?.merge(vin, run.modules, full = false, complete = false)
             throw e
         }
-        store?.merge(vin, run.modules, full, complete = pick == null)
+        // Not found, because the adapter cannot ask: that says nothing about the car.
+        val deaf = unknown?.takeIf { run.modules.none { it.codes?.ok == true && !isObd(it.address) } }
+        if (deaf != null) lastSummary = lastSummary?.copy(mode = "none", absent = emptySet(), notes = listOf(CANNOT_REACH.format(deaf.take(5))))
+        store?.merge(vin, run.modules, full, complete = pick == null && deaf == null)
         val found = run.modules.sortedBy { it.req }
         logger.log(Source.SYS, name = "module_scan_done", rawHex = found.joinToString(" ") { "${it.req}:${it.name}" }, value = found.size.toString(), unit = "modules")
         return found
@@ -182,12 +190,18 @@ class ModuleScanner(
         // The usual places first, read at once: ABS and airbag do not wait for the whole search.
         val usual = ScanPlan.usual(run.brand, busy, is29).map { it.second }.toSet()
         val (first, rest) = list.filterNot(skip).partition { it in usual }
-        for (part in listOf(first, rest)) run.read(run.probe(part))
+        run.read(run.probe(first))
+        // The adapter cannot ask, and nothing came through: the other addresses would only cost time.
+        if (unknown != null && run.modules.none { !isObd(it.address) }) return first.size
+        run.read(run.probe(rest))
         // Once more where ABS, airbag and so on usually are: an ECU may have slept through the first question,
         // and what is missing now would be missing from every later scan of this car.
         run.read(run.probe(first.filter { a -> run.modules.none { it.address == a } }))
         return list.size
     }
+
+    /** Answers like the engine does, so every adapter hears it. */
+    private fun isObd(a: Address) = a.resp.startsWith("7E") || a.resp == "18DAF110" || a.resp == "18DAF118"
 
     private suspend fun readVin(): String? = try {
         vinSource()
@@ -321,7 +335,7 @@ class ModuleScanner(
                             if (c == cp) continue // priority byte already set
                             cp = c
                         }
-                        set(c)
+                        if (set(c).error == ElmError.UNKNOWN_COMMAND) unknown = c
                     }
                     val r = ask("3E00", 1000) { IsoTp.reassemble(it.lines, a.resp) != null }
                     val m = if (r.error == null) IsoTp.reassemble(r.lines, a.resp) else null
@@ -387,6 +401,8 @@ class ModuleScanner(
     }
 
     companion object {
+        const val CANNOT_REACH = "This adapter cannot reach ABS, airbag and the other ECUs (it has no %s). Try another one."
+
         /** Addresses per adapter turn during probing; the rest of the app gets the adapter in between. */
         const val BATCH = 12
 

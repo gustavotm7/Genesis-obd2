@@ -93,7 +93,8 @@ connect on the first try, cars where the protocol was found, modules found per m
 
 ## Next, in this order
 
-1. Whatever rounds A and B show. Real cars outrank everything below.
+1. Whatever rounds A and B show. Real cars outrank everything below. Round A starts with the
+   [car test](car_test.md), 15 minutes.
 2. ~~Imperial units (mph, °F, psi) and hp, before testers in the US or UK join.~~ Done: Connection → Units.
 3. Translations: move the texts to string resources first; Portuguese is the likely first one.
 4. The gaps to a professional scanner: [`closing_gaps_plan.md`](closing_gaps_plan.md).

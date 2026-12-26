@@ -137,7 +137,7 @@ def answer_android():
         if not on_top:
             return
         print("          Android asks: " + " | ".join(t for t, *_ in on_top)[:160], flush=True)
-        for yes in ("while using the app", "allow", "yes", "ok"):
+        for yes in ("while using the app", "allow", "yes", "ok", "close app", "close"):
             at = next(((x, y) for t, x, y, _ in on_top if t.lower() == yes), None)
             if at:
                 sh(f"input tap {at[0]} {at[1]}")
@@ -164,7 +164,7 @@ def launch():
 
 
 adb("install", "-r", "-g", sys.argv[1], check=True)
-sh(f"pm clear {APP}; logcat -c; logcat -b crash -c; settings put system accelerometer_rotation 0; settings put system user_rotation 0")
+sh(f"pm clear {APP}; logcat -c; logcat -b crash -c; settings put global hide_error_dialogs 1; settings put system accelerometer_rotation 0; settings put system user_rotation 0")
 
 step("first start")
 launch()
@@ -287,5 +287,17 @@ see("Car", 60, exact=True)
 time.sleep(2 * SLOW)
 alive("start after the system ended it")
 shot("7-again")
+
+step("a crash on purpose: is it noticed, and offered to report?")
+sh(f"am crash {APP}")
+time.sleep(4 * SLOW)
+if not crashes():
+    fail("this tour would not notice a crash")
+sh("logcat -b crash -c")
+launch()
+time.sleep(2 * SLOW)
+answer_android()
+see("The app closed unexpectedly", 40)
+tap("Dismiss")
 
 print(f"OK: {count} taps, no crash, {time.time() - start:.0f} s")

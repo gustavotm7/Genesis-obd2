@@ -98,8 +98,9 @@ On a computer with Java: `keytool -genkeypair -keystore release.keystore -alias 
 R8 shrinks and renames the release build, and no unit test sees the result. So every push also starts Android 8 (the oldest
 the app supports) and Android 14 in an emulator on GitHub, installs the release build and taps through it with
 [`scripts/tour.py`](scripts/tour.py): first start, scan, codes, report and PDF, live values, every tool, the wheel monitor
-with the screen off, logs, units, rotation, and a restart after Android has ended the app. The first crash stops it. The
-signed release is only published after both tours.
+with the screen off, logs, units, rotation, and a restart after Android has ended the app. The first crash stops it. At
+the end it crashes the app on purpose, to prove that a crash is noticed and that the app offers to report it. The signed
+release is only published after both tours. Bluetooth, camera and GPS are not part of it.
 
 It works on a phone, too, with USB debugging on. **It deletes the app's data there**:
 
@@ -152,6 +153,14 @@ app/src/main/java/io/github/gustavotm7/obd/
 ```
 
 ## Changelog
+
+### The release build runs on a real Android
+
+Nothing in the app has changed here.
+
+- **[The tour](#the-tour-the-release-build-on-a-real-android):** the release build, which nobody had run before, is started
+  on Android 8 and 14 on every push and tapped through with the demo cars.
+- **The signed release is published only after the tests and both tours.**
 
 ### Other adapters
 
